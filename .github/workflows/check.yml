@@ -33,3 +33,53 @@ jobs:
           start=$SECONDS; make check
           echo "make check took $((SECONDS - start)) seconds" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: make check-full
+
+  # The app without Docker, on real Linux and Windows servers.
+  downloads:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run: { working-directory: app }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: app/go.mod, cache: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26 }
+      - run: make package
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: downloads, path: app/bin/*.tar.gz }
+
+  linux-server:
+    needs: downloads
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run: { working-directory: app }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: downloads, path: app/bin }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q postgresql nginx
+      - run: sudo scripts/test-server.sh bin/myapp-linux-amd64.tar.gz --throwaway
+
+  windows-server:
+    needs: downloads
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run: { shell: powershell, working-directory: app }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: downloads, path: app/bin }
+      - name: Start Postgres and install IIS
+        run: |
+          Get-Service postgresql* | Set-Service -StartupType Automatic -PassThru | Start-Service
+          Install-WindowsFeature Web-Server -IncludeManagementTools | Out-Null
+          choco install urlrewrite iis-arr -y --no-progress
+      - run: .\scripts\test-server.ps1 bin\myapp-windows-amd64.tar.gz -Throwaway
+        env: { PGPASSWORD: root } # the standard password on GitHub's computers

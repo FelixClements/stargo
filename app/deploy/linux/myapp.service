@@ -1,0 +1,41 @@
+[Unit]
+Description=myapp
+Wants=network-online.target
+After=network-online.target postgresql.service
+# Keep trying, for example while the database is still starting.
+StartLimitIntervalSec=0
+
+[Service]
+User=myapp
+ExecStart=/opt/myapp/app serve
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+
+# The app only needs the network and its own folder, which it can read but not change.
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateUsers=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

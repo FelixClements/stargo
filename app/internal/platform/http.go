@@ -101,7 +101,12 @@ func ClientIP(r *http.Request, proxies []netip.Prefix) netip.Addr {
 	ip = ip.Unmap()
 	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	for i := len(hops) - 1; i >= 0 && isTrusted(ip, proxies); i-- {
-		previous, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		hop := strings.TrimSpace(hops[i])
+		// IIS adds the port of the visitor to the address.
+		if withPort, err := netip.ParseAddrPort(hop); err == nil {
+			hop = withPort.Addr().String()
+		}
+		previous, err := netip.ParseAddr(hop)
 		if err != nil {
 			break
 		}

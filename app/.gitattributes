@@ -1,3 +1,5 @@
+# The same line endings everywhere, also after a checkout on Windows.
+* text=auto eol=lf
 *.gen.go linguist-generated
 *.gen.ts linguist-generated
 internal/store/gen/* linguist-generated

@@ -19,7 +19,7 @@ response_fields() {
 size() {
   local limit=10000 lines
   lines=$(find . \( -name node_modules -o -path ./web/dist -o -path ./web/src/components/ui -o -path ./bin -o -path ./spec/tsp-output -o -name gen \) -prune -o -type f \
-    \( -name '*.go' -o -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.css' -o -name '*.sql' -o -name '*.tsp' -o -name '*.sh' -o -name 'Makefile' -o -name '*.yaml' -o -name '*.yml' \) \
+    \( -name '*.go' -o -name '*.ts' -o -name '*.tsx' -o -name '*.js' -o -name '*.css' -o -name '*.sql' -o -name '*.tsp' -o -name '*.sh' -o -name '*.ps1' -o -name 'Makefile' -o -name '*.yaml' -o -name '*.yml' \) \
     ! -name '*.gen.*' ! -name openapi.yaml -print0 | xargs -0 cat | wc -l)
   echo "$lines of at most $limit lines"
   (( lines <= limit ))

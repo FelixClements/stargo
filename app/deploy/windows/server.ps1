@@ -1,0 +1,203 @@
+<#
+Runs the app on a Windows server as a service with Postgres, without Docker.
+In PowerShell as administrator, start each command with: powershell -ExecutionPolicy Bypass -File
+
+  .\server.ps1 install                       Install, or update to the version in this folder
+  .\server.ps1 iis app.example.com           Let IIS pass visitors of this domain to the app
+  & "$env:ProgramFiles\myapp\server.ps1" backup            Make a backup now. This also happens every day
+  & "$env:ProgramFiles\myapp\server.ps1" restore <file>    Replace all data with a backup
+#>
+#Requires -RunAsAdministrator
+param(
+  [Parameter(Mandatory)][ValidateSet('install', 'iis', 'backup', 'restore')][string]$Command,
+  [string]$Target,
+  [switch]$Yes
+)
+$ErrorActionPreference = 'Stop'
+
+$name = 'myapp'
+$folder = "$env:ProgramFiles\$name"
+$app = "$folder\app.exe"
+# The passwords of the owner and backup roles are in this file, which only administrators can read.
+$passwords = "$folder\pgpass"
+
+# Runs a program and stops when it fails. PowerShell does not do that by itself.
+function Invoke-Program([string]$Program, [string[]]$Arguments) {
+  & $Program @Arguments
+  if ($LASTEXITCODE) { throw "$(Split-Path -Leaf $Program) failed with code $LASTEXITCODE" }
+}
+
+function Get-PostgresProgram([string]$Program) {
+  $service = Get-CimInstance Win32_Service -Filter "Name LIKE 'postgresql%'" | Sort-Object Name | Select-Object -Last 1
+  if (-not $service) { throw 'Postgres is missing. Install it from https://www.postgresql.org/download/windows/' }
+  $folderOfService = Split-Path ([regex]::Match($service.PathName, '^"?(.+?\.exe)').Groups[1].Value)
+  Join-Path $folderOfService "$Program.exe"
+}
+
+# Lets the Postgres programs and `app migrate` connect with the passwords in the file.
+function Use-Passwords {
+  Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+  $env:PGPASSFILE = $passwords
+  $env:PGHOST = '127.0.0.1'
+  $env:PGPORT = (Get-Content $passwords -TotalCount 1).Split(':')[1]
+}
+
+function New-Password {
+  $bytes = New-Object byte[] 24
+  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  -join ($bytes | ForEach-Object { $_.ToString('x2') })
+}
+
+function New-Database {
+  $psql = Get-PostgresProgram psql
+  if (-not $env:PGPASSWORD) {
+    $secret = Read-Host 'Password of the Postgres user "postgres"' -AsSecureString
+    $env:PGPASSWORD = (New-Object Net.NetworkCredential('', $secret)).Password
+  }
+  $env:PGHOST = '127.0.0.1'
+  $port = Invoke-Program $psql @('-U', 'postgres', '-Atqc', 'SHOW port')
+  $owner, $appPassword, $backup = (New-Password), (New-Password), (New-Password)
+  # Through standard input, so that the passwords are not visible in the list of processes.
+  @"
+BEGIN;
+CREATE ROLE ${name}_owner LOGIN CREATEDB PASSWORD '$owner';
+CREATE ROLE ${name}_app LOGIN PASSWORD '$appPassword';
+CREATE ROLE ${name}_backup LOGIN PASSWORD '$backup';
+GRANT pg_read_all_data TO ${name}_backup;
+COMMIT;
+CREATE DATABASE $name OWNER ${name}_owner;
+"@ | & $psql -U postgres -q -v ON_ERROR_STOP=1
+  if ($LASTEXITCODE) { throw 'The database could not be created.' }
+  $settings = @"
+# Settings of the app. After a change: Restart-Service $name
+ADDR=127.0.0.1:8080
+# IIS on this computer may tell the app the address of the visitor.
+TRUSTED_PROXIES=127.0.0.1/32 ::1/128
+DATABASE_URL=postgres://${name}_app:$appPassword@127.0.0.1:$port/$name
+
+
+"@
+  [IO.File]::WriteAllText("$folder\app.env", $settings + [IO.File]::ReadAllText("$PSScriptRoot\settings.env.example"))
+  [IO.File]::WriteAllText($passwords, "127.0.0.1:${port}:*:${name}_owner:$owner`n127.0.0.1:${port}:*:${name}_backup:$backup`n")
+}
+
+function Update-Database([string]$Program) {
+  $env:MIGRATE_DATABASE_URL = "postgres://${name}_owner@127.0.0.1:$env:PGPORT/$name"
+  Invoke-Program $Program @('migrate')
+}
+
+function Wait-UntilReady {
+  foreach ($attempt in 1..30) {
+    & $app health | Out-Null
+    if (-not $LASTEXITCODE) { return }
+    Start-Sleep 1
+  }
+  Get-Content "$folder\logs\app.log" -Tail 20 | Write-Host
+  throw 'The app does not answer. The last lines of its log are above.'
+}
+
+function Install-App {
+  if ($PSScriptRoot -eq $folder) { throw 'Run this from the folder of the version that you downloaded.' }
+  Get-PostgresProgram psql | Out-Null
+  New-Item -ItemType Directory -Force $folder, "$folder\logs", "$folder\backups" | Out-Null
+  # Only administrators (S-1-5-32-544) and Windows itself (S-1-5-18).
+  Invoke-Program icacls @($folder, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/q') | Out-Null
+  if (-not (Test-Path $passwords)) {
+    New-Database
+    Write-Host "The database is ready. Now fill in $folder\app.env and run this command again."
+    return
+  }
+  # The running version stays in use when one of these steps fails.
+  Use-Passwords
+  Backup-Database
+  Copy-Item "$PSScriptRoot\app.exe" "$folder\app.new.exe" -Force
+  Update-Database "$folder\app.new.exe"
+
+  if (Get-Service $name -ErrorAction SilentlyContinue) {
+    Stop-Service $name
+  } else {
+    New-Service $name -BinaryPathName "`"$app`" serve" -StartupType Automatic -DependsOn (Get-Service postgresql* | Sort-Object Name | Select-Object -Last 1).Name | Out-Null
+    # An account of its own, without a password and with access only to what it is given.
+    Invoke-Program sc.exe @('config', $name, 'obj=', "NT SERVICE\$name") | Out-Null
+    Invoke-Program sc.exe @('failure', $name, 'reset=', '86400', 'actions=', 'restart/2000') | Out-Null
+    Invoke-Program sc.exe @('failureflag', $name, '1') | Out-Null
+  }
+  Move-Item "$folder\app.new.exe" $app -Force
+  Copy-Item "$PSScriptRoot\server.ps1" $folder -Force
+  # The app can read its program and settings, and write only its log.
+  Invoke-Program icacls @($folder, '/grant:r', "NT SERVICE\${name}:(RX)", '/q') | Out-Null
+  Invoke-Program icacls @($app, '/grant:r', "NT SERVICE\${name}:(RX)", '/q') | Out-Null
+  Invoke-Program icacls @("$folder\app.env", '/grant:r', "NT SERVICE\${name}:(R)", '/q') | Out-Null
+  Invoke-Program icacls @("$folder\logs", '/grant:r', "NT SERVICE\${name}:(OI)(CI)M", '/q') | Out-Null
+  Start-Service $name
+
+  $run = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$folder\server.ps1`" backup"
+  # StartWhenAvailable: catch up when the server was off at that time.
+  Register-ScheduledTask "$name backup" -Action $run -Trigger (New-ScheduledTaskTrigger -Daily -At 3am) `
+    -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable) -User 'S-1-5-18' -RunLevel Highest -Force | Out-Null
+  Wait-UntilReady
+  Write-Host 'The app runs at 127.0.0.1:8080, for the web server on this computer.'
+}
+
+function Backup-Database {
+  $file = "$folder\backups\$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHHmmssZ')).dump"
+  Invoke-Program (Get-PostgresProgram pg_dump) @('-U', "${name}_backup", '-d', $name, '--format=custom', "--file=$file.part")
+  Move-Item "$file.part" $file
+  Write-Host "backup made: $file"
+  $days = (Get-Content "$folder\app.env") -match '^BACKUP_DAYS=\d+' -replace '\D' | Select-Object -Last 1
+  if (-not $days) { $days = 14 }
+  Get-ChildItem "$folder\backups\*.dump*" | Where-Object LastWriteTime -lt (Get-Date).AddDays(-$days) | Remove-Item
+}
+
+function Restore-Database([string]$File) {
+  if (-not $File) { throw 'Give the backup file: server.ps1 restore <file>' }
+  $File = (Resolve-Path $File).Path
+  if (-not $Yes -and (Read-Host "This replaces ALL current data with $File. Type yes to continue") -ne 'yes') { return }
+  $psql, $restore = (Get-PostgresProgram psql), (Get-PostgresProgram pg_restore)
+  $sql = @('-q', '-U', "${name}_owner", '-d', 'postgres', '-v', 'ON_ERROR_STOP=1')
+  # Refuse an unreadable file before touching the current data.
+  Invoke-Program $restore @('--list', $File) | Out-Null
+  Stop-Service $name
+  try {
+    Invoke-Program $psql ($sql + @('-c', "DROP DATABASE IF EXISTS ${name}_restoring", '-c', "CREATE DATABASE ${name}_restoring"))
+    Invoke-Program $restore @('-U', "${name}_owner", '-d', "${name}_restoring", '--no-owner', '--no-privileges', '--exit-on-error', $File)
+    # Swap only after the backup was loaded completely. Both names change together or not at all.
+    Invoke-Program $psql ($sql + @('-c', "DROP DATABASE IF EXISTS ${name}_before_restore", '-c',
+        "ALTER DATABASE $name RENAME TO ${name}_before_restore; ALTER DATABASE ${name}_restoring RENAME TO $name"))
+    # Also gives the app role its access again.
+    Update-Database $app
+  } finally {
+    # Whatever happens, start the app again. After an error it still has the current data.
+    Start-Service $name
+  }
+  Wait-UntilReady
+  Write-Host "Restored $File. The replaced data is in the database ${name}_before_restore until the next restore."
+}
+
+function Install-Site([string]$Domain) {
+  if (-not $Domain) { throw 'Give the domain: server.ps1 iis app.example.com' }
+  if (-not (Get-Module -ListAvailable WebAdministration)) { throw 'IIS is missing. Install it with: Install-WindowsFeature Web-Server -IncludeManagementTools' }
+  Import-Module WebAdministration
+  $modules = (Get-WebGlobalModule).Name
+  if ($modules -notcontains 'RewriteModule') { throw 'Install URL Rewrite: https://www.iis.net/downloads/microsoft/url-rewrite' }
+  if ($modules -notcontains 'ApplicationRequestRouting') { throw 'Install Application Request Routing: https://www.iis.net/downloads/microsoft/application-request-routing' }
+  # These two settings belong to the whole of IIS. The second one would send visitors
+  # back to this server when the app sends them to the sign-in provider.
+  $proxy = @{ PSPath = 'MACHINE/WEBROOT/APPHOST'; Filter = 'system.webServer/proxy' }
+  Set-WebConfigurationProperty @proxy -Name enabled -Value $true
+  Set-WebConfigurationProperty @proxy -Name reverseRewriteHostInResponseHeaders -Value $false
+  $site = "$env:SystemDrive\inetpub\$name"
+  New-Item -ItemType Directory -Force $site | Out-Null
+  Copy-Item "$PSScriptRoot\web.config" $site -Force
+  if (-not (Get-Website | Where-Object Name -eq $name)) {
+    New-Website $name -HostHeader $Domain -Port 80 -PhysicalPath $site | Out-Null
+  }
+  Write-Host "IIS passes $Domain to the app. Now add an https binding with a certificate to the site $name."
+}
+
+switch ($Command) {
+  'install' { Install-App }
+  'iis' { Install-Site $Target }
+  'backup' { Use-Passwords; Backup-Database }
+  'restore' { Use-Passwords; Restore-Database $Target }
+}

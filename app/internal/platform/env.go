@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -16,7 +17,52 @@ type Env struct {
 	errs   []error
 }
 
-func NewEnv() *Env { return &Env{lookup: os.Getenv} }
+// NewEnv also reads the file app.env next to the program, if there is one. An
+// installation without Docker keeps its settings there. Environment variables
+// win over that file.
+func NewEnv() *Env {
+	env := &Env{lookup: os.Getenv}
+	program, err := os.Executable()
+	if err != nil {
+		return env
+	}
+	settings, err := readSettings(filepath.Join(filepath.Dir(program), "app.env"))
+	if err != nil {
+		env.Fail("app.env", "cannot be read: "+err.Error())
+	}
+	env.lookup = func(name string) string {
+		if value := os.Getenv(name); value != "" {
+			return value
+		}
+		return settings[name]
+	}
+	return env
+}
+
+// readSettings reads lines of the form NAME=value. A missing file has no settings.
+func readSettings(path string) (map[string]string, error) {
+	content, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	settings := map[string]string{}
+	// Some Windows editors put an invisible mark at the start of the file.
+	for line := range strings.Lines(strings.TrimPrefix(string(content), "\ufeff")) {
+		name, value, found := strings.Cut(strings.TrimSpace(line), "=")
+		if !found || strings.HasPrefix(name, "#") {
+			continue
+		}
+		value = strings.TrimSpace(value)
+		if len(value) >= 2 && value[0] == '"' && value[len(value)-1] == '"' {
+			value = value[1 : len(value)-1]
+		}
+		settings[strings.TrimSpace(name)] = value
+	}
+	return settings, nil
+}
 
 // Optional returns the setting, or fallback when it is not set.
 func (e *Env) Optional(name, fallback string) string {

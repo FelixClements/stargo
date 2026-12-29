@@ -34,6 +34,9 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if runAsService() {
+		return
+	}
 	if err := run(ctx, os.Args[1:]); err != nil {
 		slog.Error("stopped", "error", err)
 		os.Exit(1)
@@ -108,7 +111,7 @@ func serve(ctx context.Context) error {
 	case <-ctx.Done():
 		slog.Info("stopping: finishing open requests and jobs")
 	}
-	// Docker stops waiting after 10 seconds by default; compose.yaml allows 30.
+	// compose.yaml, systemd and the Windows service all wait 30 seconds.
 	ending, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	for _, server := range servers {

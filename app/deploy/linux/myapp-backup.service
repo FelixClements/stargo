@@ -1,0 +1,7 @@
+[Unit]
+Description=Backup of myapp
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/myapp/server.sh backup
