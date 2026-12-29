@@ -1,0 +1,98 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"example.com/myapp/internal/store/gen"
+)
+
+type [[.Type]] struct {
+	ID        uuid.UUID
+	Name      string
+	Version   int32
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+func (s *Store) Create[[.Type]](ctx context.Context, actor Actor, name string) ([[.Type]], error) {
+	row, err := s.q.Create[[.Type]](ctx, gen.Create[[.Type]]Params{ID: newID(), OwnerID: actor.UserID, Name: name, Now: now()})
+	if err != nil {
+		return [[.Type]]{}, fmt.Errorf("create [[.LabelOne]]: %w", err)
+	}
+	return [[.Var]](row), nil
+}
+
+// List[[.Types]] returns the actor's records, newest first, and the cursor for the
+// next page. The cursor is empty on the last page.
+func (s *Store) List[[.Types]](ctx context.Context, actor Actor, cursor string, limit int32) ([][[.Type]], string, error) {
+	beforeTime, beforeID, err := decodeCursor(cursor)
+	if err != nil {
+		return nil, "", err
+	}
+	// One extra row tells whether there is a next page.
+	rows, err := s.q.List[[.Types]](ctx, gen.List[[.Types]]Params{
+		OwnerID: actor.UserID, BeforeCreatedAt: beforeTime, BeforeID: beforeID, MaxRows: limit + 1,
+	})
+	if err != nil {
+		return nil, "", fmt.Errorf("list [[.LabelOne]] records: %w", err)
+	}
+	next := ""
+	if len(rows) > int(limit) {
+		rows = rows[:limit]
+		last := rows[limit-1]
+		next = encodeCursor(last.CreatedAt, last.ID)
+	}
+	result := make([][[.Type]], len(rows))
+	for i, row := range rows {
+		result[i] = [[.Var]](row)
+	}
+	return result, next, nil
+}
+
+func (s *Store) Get[[.Type]](ctx context.Context, actor Actor, id uuid.UUID) ([[.Type]], error) {
+	row, err := s.q.Get[[.Type]](ctx, gen.Get[[.Type]]Params{ID: id, OwnerID: actor.UserID})
+	if isNoRows(err) {
+		return [[.Type]]{}, ErrNotFound
+	}
+	if err != nil {
+		return [[.Type]]{}, fmt.Errorf("get [[.LabelOne]]: %w", err)
+	}
+	return [[.Var]](row), nil
+}
+
+// Update[[.Type]] changes the record if it still has the given version. Otherwise it returns a VersionConflictError.
+func (s *Store) Update[[.Type]](ctx context.Context, actor Actor, id uuid.UUID, version int32, name string) ([[.Type]], error) {
+	row, err := s.q.Update[[.Type]](ctx, gen.Update[[.Type]]Params{
+		ID: id, OwnerID: actor.UserID, Version: version, Name: name, Now: now(),
+	})
+	if isNoRows(err) {
+		current, err := s.Get[[.Type]](ctx, actor, id)
+		if err != nil {
+			return [[.Type]]{}, err
+		}
+		return [[.Type]]{}, VersionConflictError{Current: current.Version}
+	}
+	if err != nil {
+		return [[.Type]]{}, fmt.Errorf("update [[.LabelOne]]: %w", err)
+	}
+	return [[.Var]](row), nil
+}
+
+func (s *Store) Delete[[.Type]](ctx context.Context, actor Actor, id uuid.UUID) error {
+	count, err := s.q.Delete[[.Type]](ctx, gen.Delete[[.Type]]Params{ID: id, OwnerID: actor.UserID})
+	if err != nil {
+		return fmt.Errorf("delete [[.LabelOne]]: %w", err)
+	}
+	if count == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func [[.Var]](row gen.[[.Type]]) [[.Type]] {
+	return [[.Type]]{ID: row.ID, Name: row.Name, Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
+}

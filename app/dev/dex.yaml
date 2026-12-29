@@ -1,0 +1,32 @@
+# Test sign-in service for development and tests. Never use it in production.
+# Both users have the password: password
+issuer: http://localhost:5556/dex
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+oauth2:
+  skipApprovalScreen: true
+staticClients:
+  - id: myapp
+    name: myapp
+    secret: dev-secret
+    redirectURIs:
+      - http://localhost:5173/auth/callback
+      - http://localhost:4100/auth/callback
+enablePasswordDB: true
+staticPasswords:
+  - email: admin@example.com
+    username: admin
+    name: Ada Admin
+    emailVerified: true
+    userID: 0b1d6a52-7a3f-4a57-9d43-1f0c5ab1c001
+    hash: "$2a$14$iLwhfEUSz6NLitFXugpLt.g41XfVyVZBjiMk7mi0RnH2TPSnLqj1G"
+    groups: [admins]
+  - email: user@example.com
+    username: user
+    name: Uma User
+    emailVerified: true
+    userID: 0b1d6a52-7a3f-4a57-9d43-1f0c5ab1c002
+    hash: "$2a$14$iLwhfEUSz6NLitFXugpLt.g41XfVyVZBjiMk7mi0RnH2TPSnLqj1G"
+    groups: [staff]

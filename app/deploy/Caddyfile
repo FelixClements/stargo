@@ -1,0 +1,13 @@
+# HTTPS certificates are requested and renewed automatically.
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8080
+}
+
+# To allow only an internal network, replace the reverse_proxy line above with:
+#
+#	@internal remote_ip 10.0.0.0/8 192.168.0.0/16
+#	handle @internal {
+#		reverse_proxy app:8080
+#	}
+#	respond 403

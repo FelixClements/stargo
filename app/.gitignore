@@ -1,0 +1,8 @@
+/bin/
+/backups/
+/.env
+node_modules/
+/spec/tsp-output/
+/web/dist/*
+!/web/dist/.gitkeep
+/e2e/results/

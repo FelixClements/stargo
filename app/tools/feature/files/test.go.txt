@@ -1,0 +1,59 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"testing"
+
+	"example.com/myapp/internal/api/gen"
+)
+
+func create[[.Type]](b browser, name string) gen.[[.Type]] {
+	b.t.Helper()
+	var created gen.[[.Type]]
+	b.want(http.StatusCreated, "POST", "/api/v1/[[.Path]]", fmt.Sprintf(`{"name":%q}`, name), &created)
+	return created
+}
+
+func init() {
+	onlyOwn := func(t *testing.T, owner, stranger browser) {
+		create[[.Type]](owner, "mine")
+		create[[.Type]](stranger, "theirs")
+		var list gen.[[.Type]]List
+		stranger.want(http.StatusOK, "GET", "/api/v1/[[.Path]]", "", &list)
+		if len(list.Items) != 1 || list.Items[0].Name != "theirs" {
+			t.Errorf("got %+v, want only the stranger's own record", list.Items)
+		}
+	}
+	ownership["[[.Types]]_create"] = onlyOwn
+	ownership["[[.Types]]_list"] = onlyOwn
+	ownership["[[.Types]]_get"] = func(t *testing.T, owner, stranger browser) {
+		path := "/api/v1/[[.Path]]/" + create[[.Type]](owner, "mine").Id.String()
+		stranger.want(http.StatusNotFound, "GET", path, "", nil)
+	}
+	ownership["[[.Types]]_update"] = func(t *testing.T, owner, stranger browser) {
+		path := "/api/v1/[[.Path]]/" + create[[.Type]](owner, "mine").Id.String()
+		stranger.want(http.StatusNotFound, "PUT", path, `{"name":"stolen","version":1}`, nil)
+		var current gen.[[.Type]]
+		owner.want(http.StatusOK, "GET", path, "", &current)
+		if current.Name != "mine" {
+			t.Errorf("the stranger changed the name to %q", current.Name)
+		}
+	}
+	ownership["[[.Types]]_delete"] = func(t *testing.T, owner, stranger browser) {
+		path := "/api/v1/[[.Path]]/" + create[[.Type]](owner, "mine").Id.String()
+		stranger.want(http.StatusNotFound, "DELETE", path, "", nil)
+		owner.want(http.StatusOK, "GET", path, "", nil)
+	}
+}
+
+func Test[[.Type]]Rules(t *testing.T) {
+	owner, _, _ := newApp(t)
+	owner.want(http.StatusBadRequest, "POST", "/api/v1/[[.Path]]", `{"name":""}`, nil)
+
+	path := "/api/v1/[[.Path]]/" + create[[.Type]](owner, "first").Id.String()
+	owner.want(http.StatusOK, "PUT", path, `{"name":"second","version":1}`, nil)
+	owner.want(http.StatusConflict, "PUT", path, `{"name":"third","version":1}`, nil)
+	owner.want(http.StatusNoContent, "DELETE", path, "", nil)
+	owner.want(http.StatusNotFound, "GET", path, "", nil)
+}

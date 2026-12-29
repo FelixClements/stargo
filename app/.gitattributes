@@ -1,0 +1,4 @@
+*.gen.go linguist-generated
+*.gen.ts linguist-generated
+internal/store/gen/* linguist-generated
+spec/openapi.yaml linguist-generated

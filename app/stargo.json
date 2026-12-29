@@ -1,0 +1,5 @@
+{
+  "stargo": "0.1.0-dev",
+  "db": "postgres",
+  "auth": "oidc"
+}

@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Downloaded and built files, and the public settings for development"
+paths = ['''node_modules/''', '''web/dist/''', '''bin/''', '''dev/''', '''\.sum$''']
