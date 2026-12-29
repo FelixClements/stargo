@@ -48,7 +48,7 @@ A mistake that agents make repeatedly gets a new check, not a new paragraph in `
 - A mobile app with offline use, and multi-tenancy (separate companies in one app). These come first in v2. Section 6 describes how v1 prepares for them.
 - Billing, passkeys, magic links and social login. Passkeys are the first of these to add later.
 - `add` and `update` commands for existing projects.
-- Kubernetes, cloud-specific deployment and native Windows.
+- Kubernetes and cloud-specific deployment. Developing on Windows without WSL2.
 - Any stack choice other than the two in section 2.
 
 ## 2. What the user chooses
@@ -89,9 +89,12 @@ my-app/
 ├── Makefile                # Every command
 ├── stargo.json             # Choices and Stargo version
 ├── compose.yaml            # Production: app, migrations, Caddy, backups, Postgres if chosen
+├── compose.own-proxy.yaml  # Addition for a server that already has a web server
 ├── compose.dev.yaml        # Development: mail catcher, plus test OIDC provider and Postgres if chosen
 ├── Dockerfile
 ├── deploy/                 # Caddy, database roles and backup script
+│   ├── linux/              # Install script, systemd services and nginx example
+│   └── windows/            # Install script and IIS configuration
 ├── scripts/                # Checks, restore and other longer commands
 ├── tools.mod               # Pinned Go tools
 ├── spec/
@@ -329,6 +332,7 @@ River's SQLite support is officially experimental and its schema may still chang
 | `make check-full` | Adds real database tests, browser tests, a test of the production setup, and vulnerability and secret scans |
 | `make test-db`, `make test-e2e`, `make test-production`, `make scan` | The separate parts of `make check-full` |
 | `make build` | Builds the frontend, then one Go binary containing it |
+| `make package` | Makes the downloads for Linux and Windows servers without Docker |
 | `make feature NAME=...` | Creates the starting files for a new feature |
 | `make remove-example` | Removes the example feature |
 
@@ -352,6 +356,19 @@ Vite forwards `/api` and `/auth` to the Go server, so the browser sees one addre
 
 ## 9. Production
 
+The same binary runs in four ways. This is not a choice in the command-line tool: every app contains all of them, because the difference is a few files.
+
+| Way | HTTPS | Service and backups |
+|---|---|---|
+| Docker | Caddy, included | Compose |
+| Docker behind another web server | That web server | Compose |
+| Linux without Docker | nginx example | systemd |
+| Windows without Docker | IIS | Windows service and Task Scheduler |
+
+The database is Postgres in each of them. SQLite will also make sense on servers without Docker, once phase 5 has built it.
+
+### Docker
+
 The Compose file runs:
 
 1. **Migrate**: runs `app migrate` once. The app starts only if it succeeds.
@@ -361,6 +378,23 @@ The Compose file runs:
 5. **Backup**:
    - Postgres: a separate container with the matching Postgres client runs `pg_dump` on a schedule, with a read-only role.
    - SQLite: a scheduled job inside the app makes a consistent copy. The app image has no shell or scheduler, and a second container could cause file permission problems.
+
+With a web server that is already there, `compose.own-proxy.yaml` leaves out Caddy and opens the app only to the server itself.
+
+### Without Docker
+
+One script per system does all the work: `server.sh` on Linux and `server.ps1` on Windows, each with `install`, `backup` and `restore`. `server.ps1 iis` also sets up IIS.
+
+- **`install` also updates.** The first run creates the database and a settings file. After filling in that file, the same command starts the app. An update makes a backup and runs the migrations with the new version before it replaces the old one. If one of these steps fails, the old version keeps running.
+- **Everything is in one folder:** `/opt/myapp` or `C:\Program Files\myapp`. The app reads its settings from `app.env` in that folder, also for commands that an administrator types.
+- **The app has its own account**, which can read its program and settings but not change them. The passwords of the owner and backup roles are in a file that only administrators can read.
+- **The app listens only on `127.0.0.1`.** The web server in front of it provides HTTPS.
+- On Windows, the app writes a log file of at most 20 MB and keeps one older file. On Linux, the system keeps the log.
+- The scripts need a Postgres on the same server. They do not install Postgres or the web server.
+
+Pushing a version tag makes a release: GitHub builds the downloads, installs them on a Linux and a Windows server, runs the tests, and only then publishes them.
+
+### All ways
 
 Backup files are readable only by their owner. Old backups are deleted after a configurable time (default: 14 days).
 
@@ -457,10 +491,11 @@ Each phase ends with something that can be checked.
 | Phase | Result | Done when |
 |---|---|---|
 | 1 | Postgres + `oidc` app, written by hand, including `make feature` | `make check-full` passes on a fresh clone and after `make feature`, the app deploys with Compose, and it is within the size limit |
+| 1b | The app also runs behind another web server, and on Linux and Windows without Docker | The tests pass on a Linux and a Windows server in CI |
 | 2 | The five development tasks, in our app and in Grit | Results recorded, weak spots fixed, and a decision to continue |
 | 3 | The command-line tool | It reproduces the phase 1 app, and works without a terminal |
 | 4 | `accounts` | Postgres + `accounts` passes, including a security review of sign-up and reset |
-| 5 | SQLite | Both SQLite combinations pass, or SQLite moves to v2 |
+| 5 | SQLite, also on servers without Docker | Both SQLite combinations pass, or SQLite moves to v2 |
 | 6 | Release v0.1 | Every shipped combination passes and the release bar in section 10 is met |
 
 The owner reserves `create-stargo` on npm and a GitHub name, because this needs their accounts. `npm create stargo` installs `create-stargo`, so that is the only npm name the project needs. On 2026-12-29 it was free, but `stargo` was taken on both npm and GitHub. `stargostack` was free on GitHub.
@@ -488,7 +523,7 @@ The owner reserves `create-stargo` on npm and a GitHub name, because this needs 
 - **Test OIDC provider:** Dex. Its users and groups come from one file, and it has a simple sign-in form.
 - **Only the owner writes to a table:** each query file starts with `-- owns: <table>`. A test fails when another file writes to that table, or when a table has no owner.
 - **`exhaustruct`:** its option to check only some types does not work in version 4.0.0. `make check` filters its output instead.
-- **Size:** about 4,600 lines written by hand, of at most 10,000.
+- **Size:** about 5,400 lines written by hand, of at most 10,000.
 
 ### Tested on a real server on 2026-12-29
 
@@ -498,6 +533,13 @@ A server with 1 processor and 843 MB of memory (plus swap), with Authentik as th
 - Sign-in, granting and removing admin rights through a group, revoking sessions, sign-out, and the message when the provider is down all worked.
 - Building needs about 1.1 GB of memory, so a small server needs swap.
 - Not tested yet: a public certificate, because the hosting provider blocked ports 80 and 443.
+
+### Decided for the ways without Docker on 2026-12-29
+
+- **Postgres, not SQLite,** is the database on servers without Docker. The owner chose this. SQLite stays in phase 5.
+- **IIS** is the web server on Windows, and nginx is the example on Linux.
+- **IIS adds the visitor's port to `X-Forwarded-For`.** The app reads that form too. Otherwise, all visitors would share one rate limit.
+- **Memory and disk,** measured once on the test server: about 80 MB and 130 MB without Docker, including Postgres. With Docker about 120 MB and 900 MB.
 
 ### Risks
 
@@ -532,7 +574,7 @@ The owner did not choose these in the interview. Approving this document approve
 | 8 | `make` and `npm` as the standard tools | Agrees |
 | 9 | Metrics stay in v1 | Suggested cutting them. Kept, because the owner had already chosen them |
 | 10 | Old backups are deleted after 14 days, and unverified accounts after 7 days | Not reviewed; added afterwards |
-| 11 | Size limit of 10,000 lines written by hand | Not reviewed; the phase 1 app has about 4,600 |
+| 11 | Size limit of 10,000 lines written by hand | Not reviewed; the phase 1 app has about 5,400 |
 | 12 | `make feature` takes only a name, without field options | Not reviewed; idea taken from Grit |
 | 13 | Version numbers on editable records, and `/api/v1/` addresses | Not reviewed; prepares for mobile and offline use |
 | 14 | The project stops for reconsideration after phase 2 if Grit does better on most tasks | Not reviewed |

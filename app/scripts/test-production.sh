@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts compose.yaml on this computer with test settings, then checks HTTPS, the
-# database roles, and that a backup can be restored. Removes everything afterwards.
+# database roles, that a backup can be restored, and that it works without Caddy.
+# Removes everything afterwards.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -44,3 +45,12 @@ check "replaced data is kept" docker compose exec -T postgres psql -U myapp_owne
 check "app works after restoring" status 401 /api/v1/me
 check "app role works after restoring" app_role 'SELECT count(*) FROM users'
 check "app role is still restricted" refuses app_role 'CREATE TABLE x (y int)'
+
+# The same installation behind another web server.
+docker compose rm -sf caddy >/dev/null 2>&1
+export COMPOSE_FILE=compose.yaml:compose.own-proxy.yaml APP_PORT=8481
+docker compose --progress quiet up -d --wait
+check "works without Caddy" [ "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' http://127.0.0.1:8481/own-proxy)" = 200 ]
+check "Caddy is off" refuses status 200 /
+check "own proxy can pass on the visitor's address" bash -c "docker compose logs app | grep own-proxy | grep -q '\"ip\":\"203.0.113.9\"'"
+check "only this computer can reach the app" bash -c "docker compose port app 8080 | grep -q '^127.0.0.1:'"

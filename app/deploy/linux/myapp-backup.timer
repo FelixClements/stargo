@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily backup of myapp
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+# Catch up when the server was off at that time.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

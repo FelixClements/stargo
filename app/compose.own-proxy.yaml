@@ -1,0 +1,7 @@
+# For a server where another web server already uses ports 80 and 443: leaves out
+# Caddy and opens the app only to this server. Turn it on with COMPOSE_FILE in .env.
+services:
+  caddy:
+    profiles: [unused]
+  app:
+    ports: ["127.0.0.1:${APP_PORT:-8080}:8080"]

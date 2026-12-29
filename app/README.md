@@ -11,6 +11,7 @@ make dev              # run the app at http://localhost:5173
 make feature NAME=invoices
 make check            # after every change
 make check-full       # before a release
+make package          # downloads for servers without Docker
 make remove-example   # when you no longer need the items example
 ```
 
@@ -18,52 +19,84 @@ Sign in as `admin@example.com` or `user@example.com`, password `password`. These
 
 ## Put it in production
 
-You need a server with Docker, a DNS name that points to it, and ports 80 and 443 open, also in the firewall of your hosting provider. Building the app needs about 1.5 GB of memory. On a smaller server, add swap first; running the app needs far less.
+You need a server and a DNS name that points to it. Register the app at your sign-in provider (OpenID Connect), with the redirect address `https://<your domain>/auth/callback`. Then choose one way:
 
-1. Register the app at your sign-in provider (OpenID Connect), with the redirect address `https://<your domain>/auth/callback`.
-2. Copy `.env.example` to `.env` on the server and fill it in. Run `chmod 600 .env`.
-3. Start it: `docker compose up -d --build --wait`
-4. Open the address in a browser. The command in step 3 also succeeds when nobody can reach the server. If the page does not open, `docker compose logs caddy` shows why there is no certificate. `Timeout during connect` means that a firewall blocks port 80 or 443.
+| Way | Choose it when |
+|---|---|
+| [Docker](#docker) | You have no web server yet. HTTPS is included |
+| [Docker behind your own web server](#docker-behind-your-own-web-server) | Something else already uses ports 80 and 443 |
+| [Linux without Docker](#linux-without-docker) | You want the smallest installation |
+| [Windows without Docker](#windows-without-docker) | You have a Windows server with IIS |
+
+### Docker
+
+Ports 80 and 443 must be open, also in the firewall of your hosting provider. Building the app needs about 1.5 GB of memory. On a smaller server, add swap first; running the app needs far less.
+
+1. Copy `.env.example` to `.env` on the server and fill it in. Run `chmod 600 .env`.
+2. Start it: `docker compose up -d --build --wait`
+3. Open the address in a browser. The command in step 2 also succeeds when nobody can reach the server. If the page does not open, `docker compose logs caddy` shows why there is no certificate. `Timeout during connect` means that a firewall blocks port 80 or 443.
 
 Update the app with the same command. Migrations run first, and the app starts only when they succeed. Make a backup before an update: `docker compose restart backup`.
 
 If other networks on the server already use `172.30.77.0/24`, change it in both places in `compose.yaml`.
 
-### Behind a proxy that you already have
+### Docker behind your own web server
 
-If another web server on this machine already uses ports 80 and 443, leave out Caddy. Create `compose.override.yaml`:
+Follow the steps above, and turn on `COMPOSE_FILE` in `.env`. This leaves out Caddy and opens the app at `127.0.0.1:8080`, only for programs on the same server.
 
-```yaml
-services:
-  caddy:
-    profiles: [unused]
-  app:
-    ports: ["127.0.0.1:8080:8080"]
-```
+Let your web server send the domain to that address over plain HTTP. It must replace the `X-Forwarded-For` header with the address of the visitor, or add that address at the end. Otherwise all visitors share one rate limit. `deploy/linux/nginx.conf` is an example for nginx.
 
-Let your web server send the domain to `127.0.0.1:8080`. It must replace the `X-Forwarded-For` header with the address of the visitor, or add that address at the end. Otherwise all visitors share one rate limit.
+### Linux without Docker
+
+This runs the app as a systemd service with the Postgres of the server. It is tested on Ubuntu.
+
+1. Get `myapp-linux-amd64.tar.gz` (or `arm64`) from the releases page of your repository, or make it with `make package`. Unpack it on the server: `tar -xzf myapp-linux-amd64.tar.gz`
+2. Install Postgres and a web server: `sudo apt install postgresql nginx`
+3. Run `sudo ./server.sh install` in the unpacked folder. It creates the database.
+4. Fill in `/opt/myapp/app.env`. Run the same command again to start the app.
+5. Follow the comment at the top of `nginx.conf` for the web server and HTTPS.
+
+To update, unpack the new version and run `sudo ./server.sh install` there. It makes a backup first. If the new version cannot update the database, the old one keeps running.
+
+### Windows without Docker
+
+This runs the app as a Windows service, with IIS in front of it. It is tested on Windows Server 2025. Run every command in PowerShell as administrator.
+
+1. Get `myapp-windows-amd64.tar.gz` from the releases page of your repository, or make it with `make package`. Unpack it on the server: `tar -xzf myapp-windows-amd64.tar.gz`
+2. Install [Postgres](https://www.postgresql.org/download/windows/) and remember the password that you choose.
+3. Run `powershell -ExecutionPolicy Bypass -File .\server.ps1 install` in the unpacked folder. It asks for that password once and creates the database.
+4. Fill in `C:\Program Files\myapp\app.env`. Run the same command again to start the app.
+5. Install IIS (`Install-WindowsFeature Web-Server -IncludeManagementTools`), [URL Rewrite](https://www.iis.net/downloads/microsoft/url-rewrite) and [Application Request Routing](https://www.iis.net/downloads/microsoft/application-request-routing).
+6. Run `powershell -ExecutionPolicy Bypass -File .\server.ps1 iis app.example.com` with your own domain.
+7. Add an `https` binding with a certificate to the site `myapp` in IIS Manager. [win-acme](https://www.win-acme.com) can get a free certificate and add the binding.
+
+Step 6 changes two proxy settings for the whole of IIS: it turns on the proxy, and turns off "Reverse rewrite host in response headers". If this IIS already passes other sites to other programs, check those sites afterwards.
+
+To update, unpack the new version and run the command of step 3 there. It makes a backup first.
 
 ### Backups
 
-A backup is made at every start and then daily, in `./backups`. Backups older than 14 days are deleted.
+A backup is made daily. Docker also makes one at every start, and the other two ways at every update. Backups older than 14 days are deleted (`BACKUP_DAYS`).
 
 **These files are on the same server as the app. Copy them to another place regularly**, or you lose them together with the server. They contain all data, so keep them private.
 
-```sh
-sudo scripts/restore.sh backups/2026-01-31T020000Z.dump
-```
+| Way | Folder | Restore |
+|---|---|---|
+| Docker | `./backups` | `sudo scripts/restore.sh backups/<file>` |
+| Linux | `/opt/myapp/backups` | `sudo /opt/myapp/server.sh restore <file>` |
+| Windows | `C:\Program Files\myapp\backups` | `powershell -ExecutionPolicy Bypass -File "C:\Program Files\myapp\server.ps1" restore <file>` |
 
-This replaces all data. The replaced data stays in the database `before_restore` until the next restore. A restore also brings back sign-in sessions from the time of the backup.
+Restoring replaces all data. The replaced data stays in a second database, whose name ends with `before_restore`, until the next restore. A restore also brings back sign-in sessions from the time of the backup.
 
 ### Administrators and access
 
 - Users with the value `OIDC_ADMIN_VALUE` in the claim `OIDC_ADMIN_CLAIM` are administrators. This is updated at every sign-in.
-- Someone who is disabled at the sign-in provider keeps access until the session ends, after at most 12 hours (`SESSION_LIFETIME`). To end it now: `docker compose exec app /app admin revoke-sessions someone@example.com`
-- To allow only an internal network, see the example in `deploy/Caddyfile`.
+- Someone who is disabled at the sign-in provider keeps access until the session ends, after at most 12 hours (`SESSION_LIFETIME`). To end it now, run `admin revoke-sessions someone@example.com` with the app: `docker compose exec app /app ...`, `sudo /opt/myapp/app ...` or `& "C:\Program Files\myapp\app.exe" ...`
+- To allow only an internal network, see the example in `deploy/Caddyfile`, or use the settings of your own web server.
 
 ### Watching the app
 
-- Logs are JSON: `docker compose logs app`. Each request has an ID, which users also see in error messages.
+- Logs are JSON: `docker compose logs app`, `journalctl -u myapp` or `C:\Program Files\myapp\logs\app.log`. Each request has an ID, which users also see in error messages.
 - `/healthz` answers when the process runs, `/readyz` when the database can be reached too.
-- Prometheus metrics are at `app:9090/metrics`, only inside the Docker network `web`. Never publish this port.
-- `docker compose ps` shows the backup as unhealthy when the newest one is older than 26 hours.
+- Prometheus metrics are at `app:9090/metrics`, only inside the Docker network `web`. Without Docker, turn them on with `METRICS_ADDR=127.0.0.1:9090`. Never publish this port.
+- A failed backup: `docker compose ps` shows the backup as unhealthy when the newest one is older than 26 hours. On Linux, `systemctl status myapp-backup` shows it. On Windows, look at the last result of the task `myapp backup` in Task Scheduler.

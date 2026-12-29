@@ -1,0 +1,105 @@
+<#
+Installs a download on THIS computer with IIS in front, and checks everything.
+Only for a throwaway machine with Postgres (password of its administrator in PGPASSWORD),
+IIS, URL Rewrite and Application Request Routing:
+  .\scripts\test-server.ps1 bin\myapp-windows-amd64.tar.gz -Throwaway
+#>
+#Requires -RunAsAdministrator
+param([Parameter(Mandatory)][string]$Download, [Parameter(Mandatory)][switch]$Throwaway)
+$ErrorActionPreference = 'Stop'
+
+$app = "$env:ProgramFiles\myapp"
+$work = New-Item -ItemType Directory "$env:TEMP\test-$(Get-Random)"
+tar -xzf $Download -C $work --strip-components=1
+
+function Test-That([string]$Text, [scriptblock]$Check) {
+  $problem = 'the check returned false'
+  $ok = try { & $Check } catch { $problem = $_; $false }
+  if ($ok) { Write-Host "ok      $Text"; return }
+  Write-Host "FAILED  $Text ($problem)"
+  Get-Content "$app\logs\app.log" -Tail 30 -ErrorAction SilentlyContinue | Write-Host
+  exit 1
+}
+# The commands run in Windows PowerShell of their own, as an administrator would start them.
+function Invoke-Server([string]$Script) {
+  $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $Script) + $args
+  $process = Start-Process powershell.exe -ArgumentList ($arguments | ForEach-Object { "`"$_`"" }) -NoNewWindow -Wait -PassThru
+  $process.ExitCode -eq 0
+}
+function Get-Page([string]$Path, [string]$Format = '%{http_code}') {
+  curl.exe -sk --resolve "app.example.com:443:$address" -H 'X-Forwarded-For: 1.2.3.4' -o NUL -w $Format "https://app.example.com$Path"
+}
+function Invoke-Sql([string]$Sql) {
+  $url = (Get-Content "$app\app.env") -match '^DATABASE_URL=' -replace '^DATABASE_URL='
+  & "$bin\psql.exe" $url -v ON_ERROR_STOP=1 -Atqc $Sql
+}
+function Wait-For([scriptblock]$Check) {
+  foreach ($attempt in 1..20) { if (& $Check) { return $true }; Start-Sleep 1 }
+  $false
+}
+function Get-Access([string]$Path) { (Get-Acl $Path).Access | ForEach-Object { "$($_.IdentityReference) $($_.FileSystemRights)" } }
+
+$service = Get-CimInstance Win32_Service -Filter "Name LIKE 'postgresql%'" | Select-Object -Last 1
+$bin = Split-Path ([regex]::Match($service.PathName, '^"?(.+?\.exe)').Groups[1].Value)
+$address = (Get-NetIPAddress -AddressFamily IPv4 | Where-Object IPAddress -notlike '127.*' | Select-Object -First 1).IPAddress
+
+# A sign-in provider that only tells where its sign-in page is.
+New-Item -ItemType Directory "$work\provider\.well-known" | Out-Null
+'{"issuer":"http://127.0.0.1:5556","authorization_endpoint":"https://sign-in.example.com/start","token_endpoint":"https://sign-in.example.com/token","jwks_uri":"https://sign-in.example.com/keys"}' |
+  Set-Content "$work\provider\.well-known\openid-configuration"
+$provider = Start-Process python -ArgumentList '-m', 'http.server', '5556', '--bind', '127.0.0.1', '--directory', "$work\provider" -PassThru -WindowStyle Hidden
+
+try {
+  Test-That 'first install makes the database' { Invoke-Server "$work\server.ps1" install }
+  Remove-Item Env:PGPASSWORD
+  (Get-Content "$app\app.env") -replace '^OIDC_ISSUER=.*', 'OIDC_ISSUER=http://127.0.0.1:5556' -replace '^(OIDC_CLIENT_\w+)=.*', '$1=test' | Set-Content "$app\app.env"
+  Test-That 'second install starts the app' { Invoke-Server "$work\server.ps1" install }
+  Test-That 'IIS is set up' { Invoke-Server "$work\server.ps1" iis app.example.com }
+  Import-Module WebAdministration
+  $certificate = New-SelfSignedCertificate -DnsName app.example.com -CertStoreLocation Cert:\LocalMachine\My
+  New-WebBinding -Name myapp -Protocol https -Port 443 -HostHeader app.example.com -SslFlags 1
+  (Get-WebBinding -Name myapp -Protocol https).AddSslCertificate($certificate.Thumbprint, 'My')
+
+  Test-That 'IIS serves the frontend' { Wait-For { (Get-Page '/') -eq '200' } }
+  Test-That 'API asks to sign in' { (Get-Page '/api/v1/me') -eq '401' }
+  Test-That 'error answers come from the app' { (Get-Page '/api/v1/me' '%{content_type}') -eq 'application/problem+json' }
+  Test-That 'sign-in goes to the provider' { (Get-Page '/auth/login' '%{redirect_url}') -like 'https://sign-in.example.com/start?*' }
+  Test-That 'http goes to https' { (curl.exe -s --resolve "app.example.com:80:$address" -o NUL -w '%{redirect_url}' 'http://app.example.com/items?a=b') -eq 'https://app.example.com/items?a=b' }
+  Get-Page '/from-outside' | Out-Null
+  Test-That 'the app sees the address of the visitor' { [bool](Select-String -Path "$app\logs\app.log" -Pattern "from-outside.*`"ip`":`"$([regex]::Escape($address))`"") }
+  Test-That 'only this computer can reach the app itself' { curl.exe -s -m 5 "http://${address}:8080/" | Out-Null; $LASTEXITCODE -ne 0 }
+
+  Test-That 'app has its own account' { (Get-CimInstance Win32_Service -Filter "Name='myapp'").StartName -eq 'NT SERVICE\myapp' }
+  Test-That 'only administrators can read the owner password' { (Get-Access "$app\pgpass").Count -eq 2 }
+  Test-That 'only administrators can read the backups' { (Get-Access "$app\backups").Count -eq 2 }
+  Test-That 'app can only read its program' { (Get-Access "$app\app.exe") -contains 'NT SERVICE\myapp ReadAndExecute, Synchronize' }
+  Test-That 'other users cannot read the settings' { (Get-Access "$app\app.env").Count -eq 3 }
+  Test-That 'app role can read and write data' { Invoke-Sql "INSERT INTO users VALUES (gen_random_uuid(), 'i', 's', 'e@example.com', 'n', false, now(), now())"; $LASTEXITCODE -eq 0 }
+  Test-That 'app role cannot change the schema' { Invoke-Sql 'CREATE TABLE x (y int)'; $LASTEXITCODE -ne 0 }
+  Test-That 'admin command works' { (& "$app\app.exe" admin revoke-sessions e@example.com) -like 'Ended 0 sessions*' }
+
+  Stop-Process -Name app -Force
+  Test-That 'app starts again after a crash' { Wait-For { (Get-Page '/api/v1/me') -eq '401' } }
+  Remove-Item "$app\backups\*"
+  Start-ScheduledTask 'myapp backup'
+  Test-That 'daily backup works' { Wait-For { Test-Path "$app\backups\*.dump" } }
+  $backup = (Get-Item "$app\backups\*.dump").FullName
+  Invoke-Sql 'DELETE FROM users'
+  [IO.File]::WriteAllBytes("$work\damaged.dump", [IO.File]::ReadAllBytes($backup)[0..1999])
+  Test-That 'a damaged backup is refused' { -not (Invoke-Server "$app\server.ps1" restore "$work\damaged.dump" -Yes) }
+  Test-That 'app works after a refused backup' { Wait-For { (Get-Page '/api/v1/me') -eq '401' } }
+  Test-That 'restore works' { Invoke-Server "$app\server.ps1" restore $backup -Yes }
+  Test-That 'data is back after restoring' { (Invoke-Sql 'SELECT count(*) FROM users') -eq '1' }
+  Test-That 'app works after restoring' { (Get-Page '/api/v1/me') -eq '401' }
+  Test-That 'app role is still restricted' { Invoke-Sql 'CREATE TABLE x (y int)'; $LASTEXITCODE -ne 0 }
+
+  $before = (Get-FileHash "$app\app.env", "$app\pgpass").Hash -join ' '
+  Test-That 'update works' { Invoke-Server "$work\server.ps1" install }
+  Test-That 'an update keeps the settings' { ((Get-FileHash "$app\app.env", "$app\pgpass").Hash -join ' ') -eq $before }
+  Test-That 'data is still there after an update' { (Invoke-Sql 'SELECT count(*) FROM users') -eq '1' }
+  Copy-Item "$env:SystemRoot\System32\where.exe" "$work\app.exe" -Force
+  Test-That 'a version that cannot start is refused' { -not (Invoke-Server "$work\server.ps1" install) }
+  Test-That 'the old version still runs' { (Get-Page '/api/v1/me') -eq '401' }
+} finally {
+  Stop-Process $provider -ErrorAction SilentlyContinue
+}

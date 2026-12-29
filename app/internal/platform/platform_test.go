@@ -1,9 +1,12 @@
 package platform
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -16,6 +19,8 @@ func TestClientIP(t *testing.T) {
 		"through proxy":               {"172.30.0.2:1", "203.0.113.9", "203.0.113.9"},
 		"through proxy, made-up part": {"172.30.0.2:1", "1.1.1.1, 203.0.113.9", "203.0.113.9"},
 		"through two proxies":         {"172.30.0.2:1", "203.0.113.9, 172.30.0.3", "203.0.113.9"},
+		"through IIS":                 {"172.30.0.2:1", "1.1.1.1, 203.0.113.9:50123", "203.0.113.9"},
+		"through IIS, IPv6":           {"172.30.0.2:1", "[2001:db8::9]:50123", "2001:db8::9"},
 		"unreadable header":           {"172.30.0.2:1", "unknown", "172.30.0.2"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -56,6 +61,42 @@ func TestSettings(t *testing.T) {
 	for _, name := range []string{"PUBLIC_URL", "SMTP_PASSWORD", "SMTP_FROM", "TRUSTED_PROXIES"} {
 		if !strings.Contains(problems, name) {
 			t.Errorf("no problem reported for %s in: %s", name, problems)
+		}
+	}
+}
+
+func TestReadSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.env")
+	content := "\ufeffPUBLIC_URL=https://app.example.com\r\n# SMTP_HOST=mail\n\nSMTP_PASSWORD=\"a=b #c\"\n"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := readSettings(path)
+	want := map[string]string{"PUBLIC_URL": "https://app.example.com", "SMTP_PASSWORD": "a=b #c"}
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("got %v and error %v, want %v", got, err, want)
+	}
+	if got, err := readSettings(path + ".missing"); err != nil || len(got) > 0 {
+		t.Errorf("missing file: got %v and error %v", got, err)
+	}
+}
+
+func TestLogFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	log, err := OpenLogFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { log.file.Close() }()
+	log.max = 10
+	for _, line := range []string{"first\n", "second\n", "third\n"} {
+		if _, err := log.Write([]byte(line)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for file, want := range map[string]string{path: "third\n", strings.TrimSuffix(path, ".log") + ".old.log": "second\n"} {
+		if got, err := os.ReadFile(file); err != nil || string(got) != want {
+			t.Errorf("%s: got %q and error %v, want %q", filepath.Base(file), got, err, want)
 		}
 	}
 }

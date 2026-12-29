@@ -8,7 +8,7 @@ DEV := docker compose -f compose.dev.yaml
 TEST_DB := postgres://postgres:dev@localhost:5434/postgres?sslmode=disable
 GENERATED := spec/openapi.yaml internal/api/gen/api.gen.go internal/store/gen web/src/api/schema.gen.ts web/src/routeTree.gen.ts
 
-.PHONY: help dev services stop generate check check-generated check-full test-db test-e2e test-production scan build feature remove-example
+.PHONY: help dev services stop generate check check-generated check-full test-db test-e2e test-production scan build package feature remove-example
 
 help: ## Show this list
 	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -62,6 +62,10 @@ scan: ## Look for known vulnerabilities and for secrets
 build: web/node_modules ## Build one binary with the frontend inside: bin/app
 	npm --prefix web run --silent build
 	CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/app ./cmd/app
+
+package: web/node_modules ## Build the downloads for servers without Docker: bin/myapp-*.tar.gz
+	npm --prefix web run --silent build
+	@mkdir -p bin && scripts/package.sh
 
 feature: ## Create the starting files of a feature: make feature NAME=invoices
 	@go run ./tools/feature "$(NAME)"
