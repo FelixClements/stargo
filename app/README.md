@@ -18,15 +18,30 @@ Sign in as `admin@example.com` or `user@example.com`, password `password`. These
 
 ## Put it in production
 
-You need a server with Docker, a DNS name that points to it, and ports 80 and 443 open.
+You need a server with Docker, a DNS name that points to it, and ports 80 and 443 open, also in the firewall of your hosting provider. Building the app needs about 1.5 GB of memory. On a smaller server, add swap first; running the app needs far less.
 
 1. Register the app at your sign-in provider (OpenID Connect), with the redirect address `https://<your domain>/auth/callback`.
 2. Copy `.env.example` to `.env` on the server and fill it in. Run `chmod 600 .env`.
 3. Start it: `docker compose up -d --build --wait`
+4. Open the address in a browser. The command in step 3 also succeeds when nobody can reach the server. If the page does not open, `docker compose logs caddy` shows why there is no certificate. `Timeout during connect` means that a firewall blocks port 80 or 443.
 
 Update the app with the same command. Migrations run first, and the app starts only when they succeed. Make a backup before an update: `docker compose restart backup`.
 
 If other networks on the server already use `172.30.77.0/24`, change it in both places in `compose.yaml`.
+
+### Behind a proxy that you already have
+
+If another web server on this machine already uses ports 80 and 443, leave out Caddy. Create `compose.override.yaml`:
+
+```yaml
+services:
+  caddy:
+    profiles: [unused]
+  app:
+    ports: ["127.0.0.1:8080:8080"]
+```
+
+Let your web server send the domain to `127.0.0.1:8080`. It must replace the `X-Forwarded-For` header with the address of the visitor, or add that address at the end. Otherwise all visitors share one rate limit.
 
 ### Backups
 

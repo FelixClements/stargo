@@ -490,6 +490,15 @@ The owner reserves `create-stargo` on npm and a GitHub name, because this needs 
 - **`exhaustruct`:** its option to check only some types does not work in version 4.0.0. `make check` filters its output instead.
 - **Size:** about 4,600 lines written by hand, of at most 10,000.
 
+### Tested on a real server on 2026-12-29
+
+A server with 1 processor and 843 MB of memory (plus swap), with Authentik as the sign-in provider:
+
+- Installing by following the README, a reboot, a restore and an update with a new table all worked. The updates made the app unreachable for 2 to 8 seconds.
+- Sign-in, granting and removing admin rights through a group, revoking sessions, sign-out, and the message when the provider is down all worked.
+- Building needs about 1.1 GB of memory, so a small server needs swap.
+- Not tested yet: a public certificate, because the hosting provider blocked ports 80 and 443.
+
 ### Risks
 
 | Risk | Response |
