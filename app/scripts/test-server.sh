@@ -40,6 +40,7 @@ check "only this computer can reach the app itself" refuses curl -s "http://$own
 
 check "app does not run as root" bash -c "[ \$(ps -o user= -p \$(systemctl show -P MainPID myapp)) = myapp ]"
 check "app cannot read the owner password" refuses as_app cat $app/pgpass
+check "other users cannot read the owner password" refuses runuser -u nobody -- cat $app/pgpass
 check "app cannot read the backups" refuses as_app ls $app/backups
 check "app cannot change its program" refuses as_app touch $app/app
 check "other users cannot read the settings" refuses runuser -u nobody -- cat $app/app.env

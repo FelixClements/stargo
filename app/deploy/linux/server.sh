@@ -31,6 +31,9 @@ GRANT pg_read_all_data TO ${name}_backup;
 COMMIT;
 CREATE DATABASE $name OWNER ${name}_owner;
 SQL
+  # Private before there is anything in them. An access list on /opt can overrule umask.
+  install -m 640 -g $name /dev/null $folder/app.env
+  install -m 600 /dev/null "$PGPASSFILE"
   { cat <<SETTINGS; cat "$here/settings.env.example"; } >"$folder/app.env"
 # Settings of the app. After a change: systemctl restart $name
 ADDR=127.0.0.1:8080
@@ -62,8 +65,6 @@ install_app() {
   install -m 755 "$here/server.sh" "$here/app" -t $folder/new
   if [[ ! -e $PGPASSFILE ]]; then
     create_database
-    chown root:$name $folder/app.env
-    chmod 640 $folder/app.env
     rm -r $folder/new
     echo "The database is ready. Now fill in $folder/app.env and run this command again."
     return
