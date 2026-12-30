@@ -62,7 +62,7 @@ The checks cannot know what the user wanted. Wrong calculations, pages that work
 An agent can also change the checks. Three layers deal with that:
 
 1. **The hook** runs `make check` when an agent wants to finish. With errors, the agent goes back to work. If it stops without changing anything, the user sees that the checks fail.
-2. **`scripts/weaker.sh`** compares the work with the main branch and lists what the user must know. `make check` shows the list, and the hook makes the agent report it to the user. It does not fail there, because such a change can be right. An old migration that changed always fails.
+2. **`scripts/weaker.sh`** compares the work with the main branch and lists what the user must know. `make check` shows the list, and the hook makes the agent report it to the user. It does not fail there, because such a change can be right. Without GitHub, it compares with the last commit that the hook reported about. An old migration that changed always fails.
 3. **The `protection` workflow** runs the same script on GitHub, from the main branch, so that a pull request cannot change it. There it fails, and a person decides.
 
 The first two run on the computer of the agent, so they stop mistakes and shortcuts, not sabotage. The third is a lock only when the main branch requires it, and when the agent does not use the login of the owner.

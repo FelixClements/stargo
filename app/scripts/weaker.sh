@@ -13,10 +13,16 @@ export LC_ALL=C # sort, comm and join must agree on the order
 head=${1:-}
 [[ $head != --base ]] || head=
 main=HEAD
+first=$(git rev-list --max-parents=0 HEAD 2>/dev/null | tail -1) || exit 0 # no Git history yet
 for name in origin/HEAD origin/main main; do
   if git rev-parse -q --verify "$name^{commit}" >/dev/null 2>&1; then main=$name; break; fi
 done
-base=$(git merge-base "$main" "${head:-HEAD}" 2>/dev/null) || exit 0 # no Git history yet
+base=$(git merge-base "$main" "${head:-HEAD}" 2>/dev/null) || exit 0
+# Without GitHub, work is often committed on the main branch itself. Then compare with the last
+# commit that agent-stop.sh reported about, or with the first commit.
+if [[ $main != origin/* && $base == "$(git rev-parse HEAD)" ]]; then
+  base=$(git merge-base refs/agent-stop/reported HEAD 2>/dev/null) || base=$first
+fi
 [[ ${1:-} != --base ]] || { echo "$base"; exit 0; }
 
 # These decide what the checks do. `:/` is the main folder of the repository.

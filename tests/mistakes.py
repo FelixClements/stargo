@@ -68,7 +68,7 @@ class Copy:
         self.replace(path, "import (\n", f'import (\n\t"{name}"\n')
 
     def clean(self):
-        self.run("git reset -q --hard && git clean -fdq && rm -f .git/agent-stop")
+        self.run("git reset -q --hard && git clean -fdq && rm -f .git/agent-stop && git update-ref -d refs/agent-stop/reported")
 
     def run(self, command, stdin=""):
         return subprocess.run(command, shell=True, cwd=self.folder, capture_output=True, text=True, input=stdin)
@@ -554,6 +554,7 @@ def finish_in(app):
         output = result.stdout + result.stderr
         assert result.returncode == code and text in output, f"wanted exit code {code} with {text!r}, got {result.returncode}: {output[-1500:]}"
 
+    start = app.run("git rev-parse HEAD").stdout
     try:
         stop(0)
         app.append("internal/platform/mail.go", "\nfunc later() {}\n")
@@ -565,8 +566,28 @@ def finish_in(app):
         stop(2, "the user must know about these changes")
         stop(0, "changes protections, access or dependencies")
         stop(0)
+        # Work that is committed on the main branch, without GitHub.
+        commit = "git add -A && git -c user.name=test -c user.email=test@example.com commit -qm work"
+        app.append("internal/platform/mail.go", "\nfunc later() {}\n")
+        app.run(commit)
+        stop(2, "make check fails")
+        app.pattern("internal/platform/mail.go", r"\nfunc later\(\) \{\}\n", "")
+        app.replace("internal/store/store.go", "// Actor is the person", "// An Actor is the person")
+        app.run(commit)
+        stop(2, "security code changed: internal/store/store.go")
+        stop(0, "changes protections, access or dependencies")
+        app.append("README.md", "\nMore.\n")
+        app.run(commit)
+        stop(0)
+        # A new copy in which nobody worked needs no checks.
+        app.run("git reflog expire --expire=all --all && rm .git/agent-stop && git update-ref -d refs/agent-stop/reported")
+        app.run("git branch -q -M work && git remote add origin . && git update-ref refs/remotes/origin/main HEAD")
+        stop(0)
+        assert not (app.folder / ".git/agent-stop").exists(), "make check ran without any work"
     except AssertionError as error:
         return f"MISSED    finish hook: {error}"
+    finally:
+        app.run("git remote remove origin; git branch -q -M main; git reset -q --hard " + start)
     return "caught    agent finishes with failing checks"
 
 
