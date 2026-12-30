@@ -65,7 +65,7 @@ func TestItemRules(t *testing.T) {
 		"not valid JSON": `{"name":`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			browser{t, owner.handler, owner.user}.want(http.StatusBadRequest, "POST", "/api/v1/items", body, nil)
+			browser{t, owner.handler, owner.user, nil}.want(http.StatusBadRequest, "POST", "/api/v1/items", body, nil)
 		})
 	}
 

@@ -9,11 +9,13 @@ You need Go 1.27 or newer, Node 24 or newer, Docker with Compose, and `make`, on
 ```sh
 make dev              # run the app at http://localhost:5173
 make feature NAME=invoices
-make check            # after every change
+make check            # after every change (needs Docker or TEST_DATABASE_URL)
 make check-full       # before a release
 make package          # downloads for servers without Docker
 make remove-example   # when you no longer need the items example
 ```
+
+Claude Code and Codex also run `make check` when they want to finish. This works only after you trust the project folder, and in Codex after you approve the hook with `/hooks`.
 
 Sign in as `admin@example.com` or `user@example.com`, password `password`. These users exist only in the test sign-in service.
 

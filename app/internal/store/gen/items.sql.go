@@ -16,6 +16,7 @@ const countAllItems = `-- name: CountAllItems :one
 SELECT count(*) FROM items
 `
 
+// for administrators
 func (q *Queries) CountAllItems(ctx context.Context) (int64, error) {
 	row := q.db.QueryRow(ctx, countAllItems)
 	var count int64
@@ -129,6 +130,7 @@ type ListAllItemsRow struct {
 
 // A sortable table: one CASE per column and direction. The id at the end keeps
 // the order stable when values are equal.
+// for administrators
 func (q *Queries) ListAllItems(ctx context.Context, arg ListAllItemsParams) ([]ListAllItemsRow, error) {
 	rows, err := q.db.Query(ctx, listAllItems,
 		arg.Sort,

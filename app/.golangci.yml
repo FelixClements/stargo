@@ -1,0 +1,18 @@
+# Linters that find bugs, not style. Exceptions belong here, not in the code.
+version: "2"
+linters:
+  default: none
+  enable: [govet, staticcheck, unused, ineffassign, errcheck, gosec, noctx, nilerr, errorlint]
+  settings:
+    staticcheck: { checks: ["all", "-ST1000", "-ST1003", "-ST1020", "-ST1021", "-ST1022", "-QF*"] }
+    # An answer to a browser that is gone cannot be repaired.
+    errcheck: { exclude-functions: [fmt.Fprintf, "(net/http.ResponseWriter).Write"] }
+    # G104 repeats errcheck. The others report safe patterns here: small numbers, cookie
+    # settings from a variable, and file names that do not come from users.
+    gosec: { excludes: [G104, G115, G122, G124, G301, G304, G306] }
+  exclusions:
+    rules:
+      - { linters: [noctx, errorlint], path: _test\.go }
+      - { linters: [errcheck], text: "Close" }
+      - { linters: [nilerr], path: internal/auth/session.go } # no cookie means not signed in
+issues: { max-issues-per-linter: 0, max-same-issues: 0 }

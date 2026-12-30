@@ -27,6 +27,7 @@ DELETE FROM items WHERE id = @id AND owner_id = @owner_id;
 -- A sortable table: one CASE per column and direction. The id at the end keeps
 -- the order stable when values are equal.
 -- name: ListAllItems :many
+-- for administrators
 SELECT sqlc.embed(items), users.email AS owner_email FROM items
 JOIN users ON users.id = items.owner_id
 ORDER BY
@@ -40,4 +41,5 @@ ORDER BY
 LIMIT @max_rows OFFSET @skip_rows;
 
 -- name: CountAllItems :one
+-- for administrators
 SELECT count(*) FROM items;

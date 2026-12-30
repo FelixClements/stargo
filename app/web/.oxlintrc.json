@@ -1,0 +1,21 @@
+{
+  "plugins": ["typescript", "react", "vitest", "jsx-a11y", "import"],
+  "categories": { "correctness": "error" },
+  "ignorePatterns": ["**/*.gen.ts", "src/components/ui/**"],
+  "rules": {
+    "no-restricted-globals": [
+      "error",
+      { "name": "fetch", "message": "Use the typed client in web/src/api." },
+      { "name": "XMLHttpRequest", "message": "Use the typed client in web/src/api." },
+      { "name": "localStorage", "message": "Keep data on the server." },
+      { "name": "sessionStorage", "message": "Keep data on the server." }
+    ],
+    "typescript/no-explicit-any": "error",
+    "typescript/no-non-null-assertion": "error",
+    "typescript/no-base-to-string": "off",
+    "react/no-danger": "error",
+    "vitest/expect-expect": "error",
+    "vitest/require-mock-type-parameters": "off"
+  },
+  "overrides": [{ "files": ["src/api/client.ts"], "rules": { "no-restricted-globals": "off" } }]
+}

@@ -35,13 +35,34 @@ For comparison: a new Grit app with one added feature had about 900 files and 15
 | Wrong table or column in a query | `sqlc` |
 | Handler missing for an operation | Go compiler |
 | Response field forgotten | `exhaustruct` linter |
+| Text without a maximum length in a request | TypeSpec build |
 | Invalid input reaching a handler | Request validation |
-| User reaching another user's data | Ownership test |
+| User reaching another user's data | Ownership test, which must prove that it tried. A check that every query filters on the owner |
+| Records of every user in a normal operation | Go compiler: the store wants an `Admin` |
+| SQL, addresses or settings outside their place, the wrong store in a transaction | `internal/guard` |
+| Personal data in the log or in job arguments | `internal/guard` |
+| Migration that can lose data, or a change to an old one | `internal/guard`, `make check` |
+| Ignored error, unsafe TLS, request without a time limit | `golangci-lint` |
+| `any`, direct `fetch`, inserted HTML, forgotten promise | `oxlint` |
+| Unused code | `knip` for the frontend, `unused` and `deadcode` for Go, `internal/guard` for queries and store functions |
+| Skipped test, silenced warning | `internal/guard` |
+| Work finished while the checks fail | A hook for Claude Code and Codex |
+| Tests removed, access lowered, checks changed | `scripts/weaker.sh` |
 | Generated code out of date | `make check` |
 | A feature using another feature's tables directly | A check that only the owning store file writes to a table |
 | App growing too large | Size limit in CI |
 
-A mistake that agents make repeatedly gets a new check, not a new paragraph in `AGENTS.md`.
+A mistake that agents make repeatedly gets a new check, not a new paragraph in `AGENTS.md`. Each check has a mistake in `tests/mistakes.py`: CI makes the mistake and expects the check to notice it.
+
+### How the checks are protected
+
+An agent can also change the checks. Three layers deal with that:
+
+1. **The hook** runs `make check` when an agent wants to finish. With errors, the agent goes back to work. If it stops without changing anything, the user sees that the checks fail.
+2. **`scripts/weaker.sh`** compares the work with the main branch and lists what protects less. `make check` shows the list, and the hook makes the agent report it to the user. It does not fail there, because such a change can be right. An old migration that changed always fails.
+3. **The `protection` workflow** runs the same script on GitHub, from the main branch, so that a pull request cannot change it. There it fails, and a person decides.
+
+The first two run on the computer of the agent, so they stop mistakes and shortcuts, not sabotage. The third is a lock only when the main branch requires it, and when the agent does not use the login of the owner.
 
 ### Not in v1
 
@@ -328,9 +349,9 @@ River's SQLite support is officially experimental and its schema may still chang
 |---|---|
 | `make dev` | Starts everything for local development |
 | `make generate` | Regenerates all code |
-| `make check` | Generated code, lint, types and fast tests. Target: under 60 seconds |
-| `make check-full` | Adds real database tests, browser tests, a test of the production setup, and vulnerability and secret scans |
-| `make test-db`, `make test-e2e`, `make test-production`, `make scan` | The separate parts of `make check-full` |
+| `make check` | Generated code, lint, types and tests with a real database. Target: under 60 seconds |
+| `make check-full` | Adds browser tests, a test of the production setup, and vulnerability and secret scans |
+| `make test-e2e`, `make test-production`, `make scan` | The separate parts of `make check-full` |
 | `make build` | Builds the frontend, then one Go binary containing it |
 | `make package` | Makes the downloads for Linux and Windows servers without Docker |
 | `make feature NAME=...` | Creates the starting files for a new feature |
@@ -522,7 +543,7 @@ The owner reserves `create-stargo` on npm and a GitHub name, because this needs 
 
 - **Test OIDC provider:** Dex. Its users and groups come from one file, and it has a simple sign-in form.
 - **Only the owner writes to a table:** each query file starts with `-- owns: <table>`. A test fails when another file writes to that table, or when a table has no owner.
-- **`exhaustruct`:** its option to check only some types does not work in version 4.0.0. `make check` filters its output instead.
+- **`exhaustruct`:** its option to check only some types does not work in version 4.0.0. `make check` filters its output instead. It runs as part of `golangci-lint`.
 - **Size:** about 5,400 lines written by hand, of at most 10,000.
 
 ### Tested on a real server on 2026-12-29

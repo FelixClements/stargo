@@ -121,6 +121,8 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		writeProblem(w, r, http.StatusNotFound, "not_found", "Not found", nil)
+	case errors.Is(err, store.ErrNotAdmin):
+		writeProblem(w, r, http.StatusForbidden, "not_allowed", "You are not allowed to do this", nil)
 	case errors.Is(err, store.ErrBadCursor):
 		writeProblem(w, r, http.StatusBadRequest, "invalid_request", "The request is not valid", ptr(err.Error()))
 	case errors.As(err, &conflict):

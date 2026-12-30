@@ -1,0 +1,4 @@
+{
+  "ignore": ["src/components/ui/**", "src/**/*.gen.ts"],
+  "ignoreDependencies": ["oxlint", "oxlint-tsgolint", "@testing-library/*"]
+}
