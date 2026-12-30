@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/api/gen"
@@ -26,6 +27,7 @@ import (
 type operation struct {
 	id, method, path, access string
 	hasBody                  bool
+	sendsID                  bool // outside the address: in the query or the body
 }
 
 func operations(t *testing.T) []operation {
@@ -38,13 +40,37 @@ func operations(t *testing.T) []operation {
 	for path, item := range contract.Paths.Map() {
 		for method, op := range item.Operations() {
 			access, _ := op.Extensions["x-access"].(string)
-			all = append(all, operation{op.OperationID, method, path, access, op.RequestBody != nil})
+			all = append(all, operation{op.OperationID, method, path, access, op.RequestBody != nil, sendsID(op)})
 		}
 	}
 	if len(all) == 0 {
 		t.Fatal("the contract has no operations")
 	}
 	return all
+}
+
+func sendsID(op *openapi3.Operation) bool {
+	for _, parameter := range op.Parameters {
+		if parameter.Value.In != "path" && hasID(parameter.Value.Schema, 0) {
+			return true
+		}
+	}
+	return op.RequestBody != nil && hasID(op.RequestBody.Value.Content.Get("application/json").Schema, 0)
+}
+
+func hasID(schema *openapi3.SchemaRef, depth int) bool {
+	if schema == nil || schema.Value == nil || depth > 5 {
+		return false
+	}
+	if schema.Value.Format == "uuid" || hasID(schema.Value.Items, depth+1) {
+		return true
+	}
+	for _, property := range schema.Value.Properties {
+		if hasID(property, depth+1) {
+			return true
+		}
+	}
+	return false
 }
 
 // browser sends requests as one user. Without a user, it is not signed in.
@@ -57,8 +83,8 @@ type browser struct {
 
 // visit is one request with its answer.
 type visit struct {
-	user, method, path, answer string
-	status                     int
+	user, method, path, body, answer string
+	status                           int
 }
 
 type userKey struct{}
@@ -84,7 +110,7 @@ func (b browser) send(method, path, body string, result any) int {
 	w := httptest.NewRecorder()
 	b.handler.ServeHTTP(w, r)
 	if b.visits != nil {
-		*b.visits = append(*b.visits, visit{b.user.Name, method, path, w.Body.String(), w.Code})
+		*b.visits = append(*b.visits, visit{b.user.Name, method, path, body, w.Body.String(), w.Code})
 	}
 	if w.Code >= 400 && w.Header().Get("Content-Type") != "application/problem+json" {
 		b.t.Errorf("%s %s: error %d is not a Problem: %s", method, path, w.Code, w.Body)
@@ -141,7 +167,7 @@ func TestAccessLevels(t *testing.T) {
 		t.Run(op.id, func(t *testing.T) {
 			browser{t, handler, nil, nil}.want(http.StatusUnauthorized, op.method, path, "", nil)
 			if op.access == "admin" {
-				user := store.Actor{UserID: uuid.New(), Email: "", Name: "", IsAdmin: false}
+				user := store.Actor{UserID: uuid.New()}
 				browser{t, handler, &user, nil}.want(http.StatusForbidden, op.method, path, "", nil)
 			}
 		})
@@ -212,30 +238,30 @@ func checkOwnership(t *testing.T, id string, visits []visit) {
 	}
 	all := operations(t)
 	op := all[slices.IndexFunc(all, func(op operation) bool { return op.id == id })]
-	address := regexp.MustCompile("^" + pathParameter.ReplaceAllString(op.path, "([^/?]+)") + `(\?.*)?$`)
-	hasID := strings.Contains(op.path, "{")
-	called, looked := false, false
+	address := regexp.MustCompile("^" + pathParameter.ReplaceAllString(op.path, "[^/?]+") + `(\?.*)?$`)
+	needsID := op.sendsID || strings.Contains(op.path, "{")
+	tried := false
 	for _, v := range visits {
-		match := address.FindStringSubmatch(v.path)
-		called = called || match != nil && v.method == op.method && (!hasID || v.user == "stranger" && owned[match[1]])
 		if v.user != "stranger" {
 			continue
 		}
-		looked = true
-		if match != nil && hasID && owned[match[1]] && v.status != http.StatusNotFound {
-			t.Errorf("%s %s: the stranger got status %d for a record of the owner, want 404", v.method, v.path, v.status)
-		}
-		for _, match := range recordID.FindAllStringSubmatch(v.answer, -1) {
-			if owned[match[1]] {
+		sentID := false
+		for id := range owned {
+			sentID = sentID || strings.Contains(v.path+v.body, id)
+			if strings.Contains(v.answer, id) {
 				t.Errorf("%s %s: shows a record of the owner to the stranger", v.method, v.path)
 			}
 		}
+		if v.method != op.method || !address.MatchString(v.path) {
+			continue
+		}
+		tried = tried || sentID || !needsID
+		if sentID && v.status != http.StatusNotFound {
+			t.Errorf("%s %s: the stranger got status %d for a record of the owner, want 404", v.method, v.path, v.status)
+		}
 	}
-	if !called {
-		t.Errorf("ownership[%q]: the test must send %s %s; with an ID in the address, as the stranger for a record of the owner", id, op.method, op.path)
-	}
-	if !looked {
-		t.Errorf("ownership[%q]: the stranger must try to find the record of the owner", id)
+	if !tried {
+		t.Errorf("ownership[%q]: the stranger must send %s %s, with the ID of a record of the owner if it takes an ID", id, op.method, op.path)
 	}
 }
 
@@ -244,9 +270,9 @@ func TestRequestRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user := browser{t, handler, &store.Actor{UserID: uuid.New(), Email: "", Name: "", IsAdmin: false}, nil}
+	admin := testdb.NewUser(t, testdb.New(t), "admin", true)
+	user := browser{t, handler, &admin, nil}
 	user.want(http.StatusNotFound, "GET", "/api/v1/unknown", "", nil)
-	user.user.IsAdmin = true
 	for _, op := range operations(t) {
 		if op.hasBody {
 			path := pathParameter.ReplaceAllString(op.path, uuid.NewString())

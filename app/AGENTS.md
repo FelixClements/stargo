@@ -32,20 +32,20 @@ For a smaller change, edit the same files in the same order. `items` is the comp
 ## Rules that the checks enforce
 
 - Every operation has `@access(Access.public | Access.user | Access.admin)`.
-- Every `user` operation has an `ownership["Items_get"]` test, in which another user really tries to reach a record of the owner and gets 404. Exemptions with a reason go in `internal/api/ownership_exemptions_test.go`.
-- Every query on a table with an `owner_id` filters on `owner_id = @owner_id`. For administrators, put `-- for administrators` below its name and give the store function an `Admin` (`actor.AsAdmin()`).
+- Every `user` operation has an `ownership["Items_get"]` test, in which another user really calls that operation for a record of the owner and gets 404, or does not see it in a list. Exemptions with a reason go in `internal/api/ownership_exemptions_test.go`.
+- Every query filters on `owner_id = @owner_id`, with other conditions that contain `OR` between parentheses. If a query must reach records of everybody, put `-- all users: <reason>` below its name. For administrators, put `-- for administrators` below its name and give the store function an `Admin` (`actor.AsAdmin()`).
 - Models are combined with `...Base`, never with `extends`.
 - Every query file starts with `-- owns: <table>`. Only that file writes to the table.
 - Handlers set every field of an answer, also when it is nil or empty.
 - Text that a client sends has a `@maxLength` or `@format`.
-- SQL is only in `db/queries`, addresses only in `spec/`, and settings only in `LoadConfig` functions.
+- SQL is only in `db/queries`, addresses only in `spec/`, and settings only in `LoadConfig` functions and `compose.yaml`.
 - Changes that belong together use `s.Store.InTx`, with only the `tx` store inside it.
-- A migration on the main branch never changes: add a new one. `make feature` picks the next number. One that can lose data needs a line `-- risky: <why this is safe>`.
+- A migration on the main branch never changes: add a new one. `make feature` picks the next number. One that can lose data or fail on existing data needs a line `-- risky: <why this is safe>`.
 - The log gets fixed messages and only the values listed in `internal/guard`. Job arguments are IDs, and the job looks up the rest.
 - The frontend uses the typed client in `web/src/api`, never `fetch`, and has no `any`.
 - No unused code, queries or dependencies.
 
-`internal/guard`, the linter settings and the scripts decide what is safe. Never change them, skip a test, add an exemption or lower an access level only to make a check pass. `make check` lists what protects less than the main branch: tell the user about each point.
+`internal/guard`, the linter settings and the scripts decide what is safe. Never change them, skip a test, add an exemption or lower an access level only to make a check pass. `make check` lists what the user must know: weaker protection, public operations, changed security code and new dependencies. Tell the user about each point.
 
 ## Rules that you must follow yourself
 

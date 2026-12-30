@@ -38,7 +38,7 @@ For comparison: a new Grit app with one added feature had about 900 files and 15
 | Text without a maximum length in a request | TypeSpec build |
 | Invalid input reaching a handler | Request validation |
 | User reaching another user's data | Ownership test, which must prove that it tried. A check that every query filters on the owner |
-| Records of every user in a normal operation | Go compiler: the store wants an `Admin` |
+| Records of every user in a normal operation | Go compiler: the store wants an `Admin`, and only sign-in can say that somebody is one |
 | SQL, addresses or settings outside their place, the wrong store in a transaction | `internal/guard` |
 | Personal data in the log or in job arguments | `internal/guard` |
 | Migration that can lose data, or a change to an old one | `internal/guard`, `make check` |
@@ -47,19 +47,22 @@ For comparison: a new Grit app with one added feature had about 900 files and 15
 | Unused code | `knip` for the frontend, `unused` and `deadcode` for Go, `internal/guard` for queries and store functions |
 | Skipped test, silenced warning | `internal/guard` |
 | Work finished while the checks fail | A hook for Claude Code and Codex |
-| Tests removed, access lowered, checks changed | `scripts/weaker.sh` |
+| Tests removed, access lowered, checks or security code changed, new public operations and dependencies | `scripts/weaker.sh` |
+| Two requests that change the same memory | Go's race detector in `make check-full` |
 | Generated code out of date | `make check` |
 | A feature using another feature's tables directly | A check that only the owning store file writes to a table |
 | App growing too large | Size limit in CI |
 
-A mistake that agents make repeatedly gets a new check, not a new paragraph in `AGENTS.md`. Each check has a mistake in `tests/mistakes.py`: CI makes the mistake and expects the check to notice it.
+A mistake that agents make repeatedly gets a new check, not a new paragraph in `AGENTS.md`. Each check has a mistake in `tests/mistakes.py`: CI makes the mistake and expects the check to notice it. The file also contains correct code that the checks must accept.
+
+The checks cannot know what the user wanted. Wrong calculations, pages that work differently than intended, slow queries and tests that prove nothing can pass. Only a browser test of the feature and a person who tries it notice those.
 
 ### How the checks are protected
 
 An agent can also change the checks. Three layers deal with that:
 
 1. **The hook** runs `make check` when an agent wants to finish. With errors, the agent goes back to work. If it stops without changing anything, the user sees that the checks fail.
-2. **`scripts/weaker.sh`** compares the work with the main branch and lists what protects less. `make check` shows the list, and the hook makes the agent report it to the user. It does not fail there, because such a change can be right. An old migration that changed always fails.
+2. **`scripts/weaker.sh`** compares the work with the main branch and lists what the user must know. `make check` shows the list, and the hook makes the agent report it to the user. It does not fail there, because such a change can be right. An old migration that changed always fails.
 3. **The `protection` workflow** runs the same script on GitHub, from the main branch, so that a pull request cannot change it. There it fails, and a person decides.
 
 The first two run on the computer of the agent, so they stop mistakes and shortcuts, not sabotage. The third is a lock only when the main branch requires it, and when the agent does not use the login of the owner.

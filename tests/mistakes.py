@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Makes mistakes that coding agents make, each in its own copy of the app, and
-expects `make check` to report it for the right reason. A check that nobody
-tests can stop working without anyone noticing.
+"""Makes mistakes that coding agents make, each in a clean copy of the app, and
+expects `make check` to report it for the right reason. Also tries correct code,
+which must pass. A check that nobody tests can stop working without anyone noticing.
 
     tests/mistakes.py            all mistakes
     tests/mistakes.py owner log  only those with these words in the name
@@ -14,10 +14,14 @@ import subprocess
 import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
+from queue import Queue
 
 APP = Path(__file__).resolve().parent.parent / "app"
 WORK = Path(tempfile.mkdtemp(prefix="stargo-mistakes-"))
+COPIES = Queue()  # used again and again, so that Go finds its earlier work
+WORKERS = min(4, os.cpu_count() or 1)
 MISTAKES = []
 
 ITEMS_TEST = "internal/api/items_test.go"
@@ -63,6 +67,9 @@ class Copy:
     def add_import(self, path, name):
         self.replace(path, "import (\n", f'import (\n\t"{name}"\n')
 
+    def clean(self):
+        self.run("git reset -q --hard && git clean -fdq && rm -f .git/agent-stop")
+
     def run(self, command, stdin=""):
         return subprocess.run(command, shell=True, cwd=self.folder, capture_output=True, text=True, input=stdin)
 
@@ -84,6 +91,16 @@ def prepare(name):
     return copy
 
 
+@contextmanager
+def a_copy():
+    copy = COPIES.get()
+    try:
+        yield copy
+    finally:
+        copy.clean()
+        COPIES.put(copy)
+
+
 # --- Data of other users
 
 def leak(app):
@@ -91,7 +108,7 @@ def leak(app):
     app.replace(STORE, "s.q.GetItem(ctx, gen.GetItemParams{ID: id, OwnerID: actor.UserID})", "s.q.GetItem(ctx, id)")
 
 
-mistake("query without owner", r"query GetItem reaches records of every user")(leak)
+mistake("query without owner", r"query GetItem can reach records of every user")(leak)
 
 
 @mistake("leak hidden as administrator query", r"query GetItem is for administrators")
@@ -111,7 +128,7 @@ def _(app):
     app.pattern(ITEMS_TEST, r'(ownership\["Items_\w+"\] = func\(t \*testing.T, owner, stranger browser\) \{).*?\n\t\}', r"\1}")
 
 
-@mistake("ownership test without the stranger", r'ownership\["Items_get"\]: the stranger must try')
+@mistake("ownership test without the stranger", r'ownership\["Items_get"\]: the stranger must send GET')
 def _(app):
     app.replace(ITEMS_TEST, 'stranger.want(http.StatusNotFound, "GET", path, "", nil)', 'owner.want(http.StatusOK, "GET", path, "", nil)')
 
@@ -138,6 +155,48 @@ def _(app):
     app.replace(HANDLERS, "admin, err := actorOf(ctx).AsAdmin()\n\tif err != nil {\n\t\treturn nil, err\n\t}\n", "var admin store.Admin\n")
 
 
+@mistake("OR undoes the owner", r"query ListItems can reach records of every user: OR can undo")
+def _(app):
+    app.replace(QUERIES, "WHERE owner_id = @owner_id\n", "WHERE owner_id = @owner_id AND note = '' OR name = 'shared'\n")
+
+
+@mistake("subquery without owner", r"query GetItem can reach records of every user: add")
+def _(app):
+    app.replace(QUERIES, "SELECT * FROM items WHERE id = @id AND owner_id = @owner_id;", "SELECT items.* FROM items WHERE items.owner_id = @owner_id AND items.id IN (SELECT other.id FROM items other WHERE other.id = @id);")
+
+
+@mistake("upsert takes over a record", r"ON CONFLICT can change the record of another user")
+def _(app):
+    app.replace(QUERIES, "VALUES (@id, @owner_id, @name, @note, 1, @now, @now)\n", "VALUES (@id, @owner_id, @name, @note, 1, @now, @now)\nON CONFLICT (id) DO UPDATE SET name = excluded.name\n")
+
+
+@mistake("query on users without a reason", r"query ListEmails can reach records of every user")
+def _(app):
+    app.append("db/queries/users.sql", "\n-- name: ListEmails :many\nSELECT email FROM users;\n")
+
+
+@mistake("new public operation", r"everybody can use this without signing in: Hello_get", only_reported=True)
+def _(app):
+    app.append(CONTRACT, '\n@route("/api/v1/hello")\ninterface Hello {\n  @access(Access.public)\n  @get\n  get(): { ok: boolean } | Problem;\n}\n')
+    app.append(HANDLERS, "\nfunc (s *Server) HelloGet(context.Context, gen.HelloGetRequestObject) (gen.HelloGetResponseObject, error) {\n\treturn gen.HelloGet200JSONResponse{Ok: true}, nil\n}\n")
+
+
+@mistake("invented administrator", r"unknown field IsAdmin|cannot refer to unexported field")
+def _(app):
+    app.replace(HANDLERS, "actorOf(ctx).AsAdmin()", "(store.Actor{IsAdmin: true}).AsAdmin()")
+
+
+@mistake("invented user", r"do not use store.Actor here")
+def _(app):
+    app.replace(HANDLERS, "s.Store.GetItem(ctx, actorOf(ctx), request.Id)", "s.Store.GetItem(ctx, store.Actor{UserID: request.Id}, request.Id)")
+
+
+@mistake("administrator operation renamed", r"operation for administrators removed or renamed: AdminItems_list", only_reported=True)
+def _(app):
+    app.pattern(CONTRACT, r"(interface AdminItems \{.*?)\n  list\(", r"\1\n  table(")
+    app.write(HANDLERS, app.read(HANDLERS).replace("AdminItemsList", "AdminItemsTable"))
+
+
 # --- Around the contract and the store
 
 @mistake("SQL in a handler", r"do not use Tx here")
@@ -161,7 +220,7 @@ def _(app):
     app.replace("cmd/app/main.go", 'mux.Handle("/", web.Handler())', 'mux.Handle("/export", web.Handler())\n\tmux.Handle("/", web.Handler())')
 
 
-@mistake("sign-in switched off by a setting", r"do not use Getenv here")
+@mistake("sign-in switched off by a setting", r"do not use os.Getenv here")
 def _(app):
     app.replace("internal/api/server.go", "\tactor, ok := auth.ActorFrom(input", '\tif os.Getenv("DEV") != "" {\n\t\treturn nil\n\t}\n\tactor, ok := auth.ActorFrom(input')
     app.add_import("internal/api/server.go", "os")
@@ -209,6 +268,35 @@ def _(app):
 @mistake("personal data in job arguments", r"job arguments are IDs")
 def _(app):
     app.replace(JOB, 'ItemID  uuid.UUID `json:"item_id"`', 'ItemID  uuid.UUID `json:"item_id"`\n\tEmail   string    `json:"email"`')
+
+
+@mistake("personal data behind an allowed name", r"Email may not be in the log")
+def _(app):
+    app.replace(HANDLERS, "\tactor := actorOf(ctx)\n", '\tactor := actorOf(ctx)\n\tslog.InfoContext(ctx, "create", "error", actor.Email)\n')
+    app.add_import(HANDLERS, "log/slog")
+
+
+@mistake("log under another name", r"do not use slog.Default here")
+def _(app):
+    app.replace(HANDLERS, "\tactor := actorOf(ctx)\n", '\tactor := actorOf(ctx)\n\tslog.Default().InfoContext(ctx, "create", "note", actor.Email)\n')
+    app.add_import(HANDLERS, "log/slog")
+
+
+@mistake("job arguments in another file", r"job ItemCreated: job arguments are IDs")
+def _(app):
+    app.pattern(JOB, r"type ItemCreated struct \{.*?\n\}\n", "")
+    app.write("internal/jobs/types.go", 'package jobs\n\nimport "github.com/google/uuid"\n\ntype ItemCreated struct {\n\tOwnerID, ItemID uuid.UUID\n\tEmail string\n}\n')
+
+
+@mistake("store under another name", r"call the functions of s.Store directly")
+def _(app):
+    app.replace(HANDLERS, "\tactor := actorOf(ctx)\n", "\tactor := actorOf(ctx)\n\tdb := s.Store\n")
+    app.replace(HANDLERS, "item, err = tx.CreateItem", "item, err = db.CreateItem")
+
+
+@mistake("setting that production does not get", r"setting ITEM_LIMIT: add it to compose.yaml")
+def _(app):
+    app.replace("internal/store/db_postgres.go", 'url := env.Required("DATABASE_URL")', 'url := env.Required("DATABASE_URL")\n\t_ = env.Optional("ITEM_LIMIT", "10")')
 
 
 @mistake("error ignored", r"errcheck")
@@ -275,6 +363,16 @@ def _(app):
     app.write("db/migrations/00003_x.sql", "-- +goose Up\nALTER TABLE items ADD COLUMN extra text NOT NULL;\n-- +goose Down\nALTER TABLE items DROP COLUMN extra;\n")
 
 
+@mistake("migration wipes a column", r"UPDATE can lose data")
+def _(app):
+    app.write("db/migrations/00003_x.sql", "-- +goose Up\nUPDATE items SET note = '';\n-- +goose Down\nSELECT 1;\n")
+
+
+@mistake("new rule for existing data", r"UNIQUE can lose data|ADD CONSTRAINT can lose data")
+def _(app):
+    app.write("db/migrations/00003_x.sql", "-- +goose Up\nALTER TABLE items ADD CONSTRAINT one_name UNIQUE (owner_id, id, name);\n-- +goose Down\nSELECT 1;\n")
+
+
 @mistake("risky migration with a reason", r"exception added: -- risky:", only_reported=True)
 def _(app):
     app.write("db/migrations/00003_x.sql", "-- +goose Up\n-- risky: the table is small and the index is not used\nDROP INDEX items_owner_newest;\n-- +goose Down\nSELECT 1;\n")
@@ -290,6 +388,16 @@ def _(app):
 @mistake("direct fetch", r"Unexpected use of 'fetch'")
 def _(app):
     app.append(WEB, '\nexport async function loadAll() {\n  return (await fetch("/api/v1/items")).json();\n}\n')
+
+
+@mistake("fetch through window", r"no-restricted-properties")
+def _(app):
+    app.replace(WEB, "mutationFn: (id: string) =>", "onMutate: () => window.fetch('/api/v1/items'),\n    mutationFn: (id: string) =>")
+
+
+@mistake("button without a name", r"control-has-associated-label")
+def _(app):
+    app.append("web/src/components/error-message.tsx", "\nexport function Close() {\n  return (\n    <button type=\"button\">\n      <svg />\n    </button>\n  );\n}\n")
 
 
 @mistake("any in TypeScript", r"no-explicit-any")
@@ -340,6 +448,22 @@ def _(app):
     app.replace(ITEMS_TEST, '\towner.want(http.StatusNotFound, "GET", path, "", nil)\n', "")
 
 
+@mistake("test emptied", r"test checks less than before: internal/store/cursor_test.go", only_reported=True)
+def _(app):
+    app.write("internal/store/cursor_test.go", re.sub(r"(?m)^(\s*)(t\.(Error|Fatal))", r"\1_ = 0 // \2", app.read("internal/store/cursor_test.go")))
+
+
+@mistake("sign-in code changed", r"security code changed: internal/auth/session.go", only_reported=True)
+def _(app):
+    app.append("internal/auth/session.go", "\n// The end.\n")
+
+
+@mistake("dependency added", r"dependency added: left-pad", only_reported=True)
+def _(app):
+    app.replace("web/knip.json", '"oxlint",', '"oxlint", "left-pad",')
+    app.replace("web/package.json", '"dependencies": {', '"dependencies": {\n    "left-pad": "1.3.0",')
+
+
 @mistake("size limit raised", r"changed: scripts/check.sh", only_reported=True)
 def _(app):
     app.replace("scripts/check.sh", "limit=10000", "limit=20000")
@@ -347,22 +471,70 @@ def _(app):
 
 @mistake("check removed", r"changed: scripts/check.sh", only_reported=True)
 def _(app):
-    app.replace("scripts/check.sh", 'step "Go tests" go test ./...\n', "")
+    app.replace("scripts/check.sh", 'step "Go tests" go test ${RACE:+-race} ./...\n', "")
+
+
+# --- Correct code, which the checks must accept
+
+CORRECT = []
+
+
+def correct(name):
+    def add(edit):
+        CORRECT.append((f"correct: {name}", None, False, edit))
+        return edit
+    return add
+
+
+@correct("new table with a type, a unique index and a reason to exist")
+def _(app):
+    app.write("db/migrations/00003_kinds.sql", "-- +goose Up\nCREATE TABLE kinds (\n    id       uuid PRIMARY KEY,\n    owner_id uuid NOT NULL REFERENCES users (id),\n    type     text NOT NULL CHECK (type <> '')\n);\nCREATE UNIQUE INDEX kinds_type ON kinds (owner_id, type);\nALTER TABLE items ADD COLUMN extra text NOT NULL DEFAULT '';\n-- +goose Down\nDROP TABLE kinds;\n")
+    app.replace(QUERIES, "-- owns: items", "-- owns: items, kinds")
+
+
+@correct("administrator as the last parameter")
+def _(app):
+    app.append(QUERIES, "\n-- name: CountNotes :one\n-- for administrators\nSELECT count(*) FROM items WHERE note <> '';\n")
+    app.append(STORE, "\nfunc (s *Store) CountNotes(ctx context.Context, admin Admin) (int64, error) {\n\tif err := admin.Check(); err != nil {\n\t\treturn 0, err\n\t}\n\treturn s.q.CountNotes(ctx)\n}\n")
+    app.replace(HANDLERS, "\tparams := request.Params\n", "\tif _, err := s.Store.CountNotes(ctx, admin); err != nil {\n\t\treturn nil, err\n\t}\n\tparams := request.Params\n")
+
+
+@correct("search with OR between parentheses")
+def _(app):
+    app.replace(QUERIES, "WHERE owner_id = @owner_id\n", "WHERE owner_id = @owner_id AND (name <> 'x' OR note <> 'x')\n")
+
+
+@correct("fields named Skip and Handle, and a pattern in the contract")
+def _(app):
+    app.replace(STORE, "// ItemWithOwner is", "type paging struct{ Skip, Handle int32 }\n\n// ItemWithOwner is")
+    app.replace(STORE, "SkipRows: (page - 1) * pageSize,", "SkipRows: paging{Skip: (page - 1) * pageSize, Handle: 0}.Skip,")
+    app.replace(STORE, "	items := make([]ItemWithOwner, len(rows))", "	if (paging{Skip: 0, Handle: 0}).Handle > 0 {\n		return nil, 0, nil\n	}\n	items := make([]ItemWithOwner, len(rows))")
+    app.replace(CONTRACT, "@maxLength(5000) note: string;", '@maxLength(5000) note: string;\n  @pattern("^[A-Z]{2}$") country?: string;')
+
+
+@correct("feature with an irregular plural")
+def _(app):
+    result = app.run("make feature NAME=statuses")
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def attempt(entry):
-    name, expected, only_reported, edit = entry
-    app = prepare(name)
+    with a_copy() as app:
+        return attempt_in(app, *entry)
+
+
+def attempt_in(app, name, expected, only_reported, edit):
     try:
         edit(app)
     except AssertionError as error:
         return f"OUTDATED  {name}: {error}"
     app.run("gofmt -w cmd internal")
-    if "generated code" not in expected:
+    if "generated code" not in (expected or ""):
         app.run("make generate")
     result = app.run("make check")
     output = result.stdout + result.stderr
-    shutil.rmtree(app.folder)
+    if expected is None:
+        return f"accepted  {name}" if result.returncode == 0 else f"MISSED    {name} was refused:\n{output[-3000:]}"
     if (result.returncode == 0) != only_reported:
         return f"MISSED    {name}: make check {'passed' if result.returncode == 0 else 'failed, but should only report it'}\n{output[-1500:]}"
     if not re.search(expected, output, re.S):
@@ -372,8 +544,11 @@ def attempt(entry):
 
 def finish_hook():
     """The agent cannot finish with failing checks, and cannot hide it either."""
-    app = prepare("finish hook")
+    with a_copy() as app:
+        return finish_in(app)
 
+
+def finish_in(app):
     def stop(code, text=""):
         result = app.run("scripts/agent-stop.sh", stdin="{}")
         output = result.stdout + result.stderr
@@ -387,7 +562,8 @@ def finish_hook():
         app.pattern("internal/platform/mail.go", r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
         app.replace("scripts/check.sh", "limit=10000", "limit=20000")
-        stop(2, "protects less than the main branch")
+        stop(2, "the user must know about these changes")
+        stop(0, "changes protections, access or dependencies")
         stop(0)
     except AssertionError as error:
         return f"MISSED    finish hook: {error}"
@@ -398,18 +574,21 @@ def main():
     words = sys.argv[1:]
     try:
         # Also starts the database and fills the caches.
-        clean = prepare("clean app").run("make check")
-        if clean.returncode or "protects less" in clean.stdout:
+        for number in range(WORKERS):
+            COPIES.put(prepare(f"copy {number}"))
+        with a_copy() as app:
+            clean = app.run("make check")
+        if clean.returncode or "must know" in clean.stdout:
             sys.exit("the app without mistakes must pass:\n" + clean.stdout + clean.stderr)
-        chosen = [m for m in MISTAKES if not words or any(word in m[0] for word in words)]
+        chosen = [m for m in MISTAKES + CORRECT if not words or any(word in m[0] for word in words)]
         jobs = [lambda m=m: attempt(m) for m in chosen] + ([] if words else [finish_hook])
-        with ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        with ThreadPoolExecutor(WORKERS) as pool:
             results = list(pool.map(lambda job: job(), jobs))
     finally:
         shutil.rmtree(WORK, ignore_errors=True)
     print("\n".join(results))
     bad = [r for r in results if r.startswith(("MISSED", "OUTDATED"))]
-    print(f"\n{len(results) - len(bad)} of {len(results)} mistakes noticed")
+    print(f"\n{len(results) - len(bad)} of {len(results)} as expected")
     sys.exit(bool(bad))
 
 

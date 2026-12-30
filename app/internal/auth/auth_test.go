@@ -192,7 +192,7 @@ func TestSignInAndOut(t *testing.T) {
 	if next != "/items" {
 		t.Errorf("got redirect to %q, want /items", next)
 	}
-	if actor, ok := user(first); !ok || !actor.IsAdmin {
+	if actor, ok := user(first); !ok || !actor.IsAdmin() {
 		t.Errorf("got %+v, want a signed-in administrator", actor)
 	}
 
@@ -200,7 +200,7 @@ func TestSignInAndOut(t *testing.T) {
 	p.idToken["groups"] = []string{"staff"}
 	second, _ := signIn(nil)
 	for _, cookie := range []*http.Cookie{first, second} {
-		if actor, ok := user(cookie); !ok || actor.IsAdmin {
+		if actor, ok := user(cookie); !ok || actor.IsAdmin() {
 			t.Errorf("got %+v, want a signed-in user without admin rights", actor)
 		}
 	}

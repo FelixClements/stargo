@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Compares the files with the main branch, prints what protects less than before,
-# and exits with 1 when there is something. It only reads files as text, so it is
+# Compares the files with the main branch and prints what a person must know: what
+# protects less than before, and what is new outside, such as a public operation or a
+# dependency. Exits with 1 when there is something. It only reads files as text, so it is
 # safe for a pull request of a stranger.
 #   weaker.sh            the files in this folder
 #   weaker.sh <commit>   that commit
 #   weaker.sh --base     only print the commit that it compares with
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export LC_ALL=C # sort, comm and join must agree on the order
 
 head=${1:-}
 [[ $head != --base ]] || head=
@@ -22,6 +24,8 @@ protected=(:/tests :/.github :/.claude :/.codex .github .claude .codex Makefile 
   internal/guard internal/testdb internal/store/owners_test.go internal/api/contract_test.go internal/api/ownership_exemptions_test.go
   spec/lib/access.js spec/lib/access.tsp spec/finish.js spec/tspconfig.yaml sqlc.yaml
   web/.oxlintrc.json web/knip.json web/vite.config.ts web/tsconfig.json web/tsconfig.app.json)
+# These decide who gets in and what somebody may do.
+security=(internal/api/server.go internal/auth internal/store/store.go internal/platform/http.go cmd/app/main.go)
 tests=('*_test.go' '*.test.ts' '*.test.tsx' '*.spec.ts')
 
 changed() { git diff --name-only --no-renames --diff-filter="$1" "$base" ${head:+"$head"} -- "${@:2}"; }
@@ -31,18 +35,27 @@ search() { local commit=$1; shift; local options=(); while [[ $1 != -- ]]; do op
 # One line per operation: name and level.
 access() { if [[ -n $1 ]]; then git show "$1:./spec/openapi.yaml" 2>/dev/null; else cat spec/openapi.yaml; fi |
   awk '$1 == "operationId:" { id = $2 } $1 == "x-access:" { print id, $2 }' | sort; }
-# How often each test file checks something: file:count
-assertions() { search "$1" -cE '\.want\(|\bt\.(Error|Fatal)|expect\(' -- "${tests[@]}" | sed "s/^${1:-:}://" | sort; }
+# The packages that this project itself asks for.
+dependencies() { local file; for file in web/package.json spec/package.json e2e/package.json go.mod; do
+  if [[ -n $1 ]]; then git show "$1:./$file" 2>/dev/null; else cat "$file"; fi |
+    sed -nE '/ependencies"/,/}/s/^ *"([^"]+)": ".*/\1/p; /indirect|^go /!s/^(require )?[[:space:]]*([^ ]+\.[^ ]+\/[^ ]+) v[0-9].*/\2/p'
+done | sort -u; }
+# How often each test file checks something, without comments: file:count
+assertions() { search "$1" -cE '^[^/]*(\.want\(|\bt\.(Error|Fatal)|\bexpect\()' -- "${tests[@]}" | sed "s/^${1:-:}://" | sort; }
 
 report() {
   changed MD "${protected[@]}" | sed 's/^/- check or its settings changed: /'
+  changed MD "${security[@]}" | sed 's/^/- security code changed: /'
   changed M db/migrations | sed 's/^/- old migration changed: add a new one instead of changing /'
   changed D db/migrations | sed 's/^/- migration removed: /'
   comm -23 <(search "$base" -hoE 'func Test\w+|ownership\["\w+"\]|\b(it|test)\("[^"]+"' -- "${tests[@]}" | sort -u) \
     <(search "$head" -hoE 'func Test\w+|ownership\["\w+"\]|\b(it|test)\("[^"]+"' -- "${tests[@]}" | sort -u) | sed 's/^/- test removed: /'
-  join -t : <(assertions "$base") <(assertions "$head") | awk -F : '$3 < $2 { print "- test checks less than before: " $1 }'
+  join -t : -a 1 <(assertions "$base") <(assertions "$head") | awk -F : '$3 + 0 < $2 { print "- test checks less than before: " $1 }'
   join <(access "$base") <(access "$head") |
     awk '{ rank["public"] = 0; rank["user"] = 1; rank["admin"] = 2 } rank[$3] < rank[$2] { print "- access lowered: " $1 " from " $2 " to " $3 }'
+  comm -13 <(access "$base") <(access "$head") | awk '$2 == "public" { print "- everybody can use this without signing in: " $1 }'
+  join -v 1 <(access "$base") <(access "$head") | awk '$2 == "admin" { print "- operation for administrators removed or renamed: " $1 }'
+  comm -13 <(dependencies "$base") <(dependencies "$head") | sed 's/^/- dependency added: /'
   # Reasons that somebody wrote to get past a check.
   comm -13 <(search "$base" -hE '^-- (risky|all users):' -- db | sort -u) \
     <(search "$head" -hE '^-- (risky|all users):' -- db | sort -u) | sed 's/^/- exception added: /'

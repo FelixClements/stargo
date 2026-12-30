@@ -62,7 +62,7 @@ step "Go format" go_format
 step "Go lint" go_lint
 step "API answers complete" response_fields
 step "Unused Go code" unused_go
-step "Go tests" go test ./...
+step "Go tests" go test ${RACE:+-race} ./...
 step "TypeScript types" web tsc -b --noEmit
 step "TypeScript lint" web oxlint --type-aware --deny-warnings --report-unused-disable-directives src
 step "Unused frontend code" web knip --no-progress --include files,exports,dependencies
@@ -71,6 +71,6 @@ step "Old migrations" old_migrations
 step "Size limit" size
 
 if [[ -n $weaker ]]; then
-  printf '\nThis protects less than the main branch. Undo what is not needed, and tell the user about the rest:\n%s\n' "$weaker"
+  printf '\nThe user must know about these changes compared with the main branch. Undo what is not needed, and tell the user about the rest:\n%s\n' "$weaker"
 fi
 exit $failed

@@ -99,7 +99,7 @@ func checkAccess(ctx context.Context, input *openapi3filter.AuthenticationInput)
 		return errUnauthenticated
 	}
 	for _, level := range input.Scopes {
-		if level != "user" && !(level == "admin" && actor.IsAdmin) {
+		if level != "user" && !(level == "admin" && actor.IsAdmin()) {
 			return errForbidden
 		}
 	}

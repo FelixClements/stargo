@@ -1,4 +1,4 @@
-import { createTypeSpecLibrary, getFormat, getMaxLength, setTypeSpecNamespace } from "@typespec/compiler";
+import { createTypeSpecLibrary, getFormat, getMaxLength, getPattern, setTypeSpecNamespace } from "@typespec/compiler";
 import { getAllHttpServices } from "@typespec/http";
 import { setExtension } from "@typespec/openapi";
 
@@ -51,10 +51,15 @@ function checkText(program, types, seen = new Set()) {
     } else if (value.kind === "Union") {
       checkText(program, [...value.variants.values()].map((variant) => variant.type), seen);
     } else if (value.kind === "Scalar" && program.checker.getStdType("string") === baseOf(value)) {
-      const limited = [type, value].some((t) => getMaxLength(program, t) !== undefined || getFormat(program, t));
+      const limited = [type, value].some((t) => getMaxLength(program, t) !== undefined || getFormat(program, t) || isBounded(getPattern(program, t)));
       if (!limited) $lib.reportDiagnostic(program, { code: "missing-max-length", target: type });
     }
   }
+}
+
+// A pattern such as ^[A-Z]{2}$ also limits the length.
+function isBounded(pattern) {
+  return pattern !== undefined && /^\^[^|]*\$$/.test(pattern) && !/[*+]|,\}/.test(pattern);
 }
 
 function baseOf(scalar) {

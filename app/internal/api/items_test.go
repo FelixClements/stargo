@@ -18,10 +18,11 @@ func createItem(b browser, name string) gen.Item {
 func init() {
 	ownership["Items_create"] = func(t *testing.T, owner, stranger browser) {
 		createItem(owner, "mine")
+		createItem(stranger, "theirs")
 		var list gen.ItemList
 		stranger.want(http.StatusOK, "GET", "/api/v1/items", "", &list)
-		if len(list.Items) != 0 {
-			t.Error("the item of the owner was created for the stranger")
+		if len(list.Items) != 1 || list.Items[0].Name != "theirs" {
+			t.Errorf("got %+v, want only the stranger's own item", list.Items)
 		}
 	}
 	ownership["Items_list"] = func(t *testing.T, owner, stranger browser) {

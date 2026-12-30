@@ -62,5 +62,5 @@ func (s *Store) FindUser(ctx context.Context, idOrEmail string) (Actor, error) {
 }
 
 func actor(user gen.User) Actor {
-	return Actor{UserID: user.ID, Email: user.Email, Name: user.Name, IsAdmin: user.IsAdmin}
+	return Actor{UserID: user.ID, Email: user.Email, Name: user.Name, isAdmin: user.IsAdmin}
 }

@@ -27,15 +27,28 @@ var onlyIn = map[string][]string{
 	"log":                                  {},
 }
 
-// usedOnlyIn says which files may use a function, method or field.
+// usedOnlyIn says which files or folders may use something: a name in the standard
+// library, or a method or field of this project.
 var usedOnlyIn = map[string][]string{
-	"Getenv":     {"internal/platform/env.go", "internal/testdb/testdb.go"}, // settings go through LoadConfig
-	"LookupEnv":  {},
-	"Environ":    {},
-	"conn":       {"internal/store/db_postgres.go"}, // SQL belongs in db/queries
-	"Tx":         {"internal/store/db_postgres.go", "internal/jobs/jobs.go"},
+	"os.Getenv":     {"internal/platform/env.go", "internal/testdb/testdb.go"}, // settings go through LoadConfig
+	"os.LookupEnv":  {},
+	"os.Environ":    {},
+	"os.ExpandEnv":  {},
+	"slog.Default":  {"internal/jobs/jobs.go"},
+	"slog.With":     {},
+	"slog.New":      {"cmd/app/"},
+	"store.Actor{}": {"internal/api/contract_test.go"}, // only sign-in says who somebody is
+	"store.Admin{}": {},
+	".conn":         {"internal/store/db_postgres.go"}, // SQL belongs in db/queries
+}
+
+// calledOnlyIn is the same for calls of methods.
+var calledOnlyIn = map[string][]string{
+	"Tx":         {"internal/jobs/jobs.go"},
 	"JobDriver":  {"internal/jobs/jobs.go"},
-	"HandleFunc": {"cmd/app/main.go", "internal/auth/oidc.go", "internal/auth/auth_test.go"},
+	"SaveSignIn": {"internal/auth/", "internal/testdb/testdb.go"},
+	"GetUser":    {"internal/jobs/", "internal/store/users.go"}, // a request already has its actor
+	"HandleFunc": {"cmd/app/main.go", "internal/auth/"},
 	"Handle":     {"cmd/app/main.go"},
 	"Skip":       {}, // a skipped test proves nothing
 	"Skipf":      {},
@@ -105,37 +118,55 @@ func checkGo(t *testing.T, name, content string) {
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch node := node.(type) {
 		case *ast.SelectorExpr:
-			if places, limited := usedOnlyIn[node.Sel.Name]; limited && !slices.Contains(places, name) {
-				report(node, "do not use "+node.Sel.Name+" here: "+allowed(places))
-			}
-			if from, ok := node.X.(*ast.Ident); ok && !tool && (from.Name == "fmt" && strings.HasPrefix(node.Sel.Name, "Print") || from.Name == "slog" && node.Sel.Name == "With") {
+			limit(typeName(node), name, node, report)
+			limit("."+node.Sel.Name, name, node, report)
+			if from, ok := node.X.(*ast.Ident); ok && !tool && from.Name == "fmt" && strings.HasPrefix(node.Sel.Name, "Print") {
 				report(node, "write to the log with slog.InfoContext, slog.WarnContext or slog.ErrorContext")
 			}
 		case *ast.CallExpr:
 			if method, ok := node.Fun.(*ast.SelectorExpr); ok {
 				checkCall(name, method, node.Args, report)
 			}
-		case *ast.FuncDecl:
-			if node.Name.Name == "Kind" && node.Recv != nil && strings.HasPrefix(name, "internal/jobs/") {
-				checkJob(file, node, report)
+		case *ast.CompositeLit:
+			if len(node.Elts) > 0 {
+				limit(typeName(node.Type)+"{}", name, node, report)
+			}
+		case *ast.AssignStmt:
+			for _, value := range node.Rhs {
+				if used, ok := value.(*ast.SelectorExpr); ok && used.Sel.Name == "Store" {
+					report(used, "call the functions of "+typeName(used)+" directly, without another name for it")
+				}
 			}
 		}
 		return true
 	})
 }
 
+func limit(what, name string, node ast.Node, report func(ast.Node, string)) {
+	if places, limited := usedOnlyIn[what]; limited && !isIn(name, places) {
+		report(node, "do not use "+strings.Trim(what, ".{}")+" here: "+allowed(places))
+	}
+}
+
+func isIn(name string, places []string) bool {
+	return slices.ContainsFunc(places, func(place string) bool {
+		return name == place || strings.HasSuffix(place, "/") && strings.HasPrefix(name, place)
+	})
+}
+
 func checkCall(name string, method *ast.SelectorExpr, args []ast.Expr, report func(ast.Node, string)) {
+	if places, limited := calledOnlyIn[method.Sel.Name]; limited && !isIn(name, places) {
+		report(method, "do not use "+method.Sel.Name+" here: "+allowed(places))
+	}
 	switch method.Sel.Name {
 	case "Handle", "HandleFunc":
-		if receiver, ok := method.X.(*ast.Ident); ok && receiver.Name == "mux" && !strings.HasSuffix(name, "_test.go") && !slices.Contains(routes, text(args[0])) {
+		if len(args) == 2 && !strings.HasSuffix(name, "_test.go") && !slices.Contains(routes, text(args[0])) {
 			report(args[0], "this address is outside the contract: add the operation to spec/")
 		}
 	case "InTx":
-		ast.Inspect(args[1], func(node ast.Node) bool {
-			if used, ok := node.(*ast.SelectorExpr); ok && used.Sel.Name == "Store" {
-				if from, ok := used.X.(*ast.Ident); ok && from.Name == "s" {
-					report(used, "inside InTx, use only the store that the function receives")
-				}
+		ast.Inspect(args[len(args)-1], func(node ast.Node) bool {
+			if used, ok := node.(*ast.SelectorExpr); ok && (used.Sel.Name == "Store" || used.Sel.Name == "store") && typeName(used) != "store.Store" {
+				report(used, "inside InTx, use only the store that the function receives")
 			}
 			return true
 		})
@@ -154,31 +185,59 @@ func checkCall(name string, method *ast.SelectorExpr, args []ast.Expr, report fu
 		if !slices.Contains(logged, text(args[i])) {
 			report(args[i], "this value is not on the list of what may be logged: personal data and secrets may not")
 		}
+		if i+1 < len(args) {
+			checkLogged(args[i+1], report)
+		}
 	}
 }
 
-// Job arguments stay in the database after the job. IDs are safe; the job looks up the rest.
-func checkJob(file *ast.File, kind *ast.FuncDecl, report func(ast.Node, string)) {
-	receiver, ok := kind.Recv.List[0].Type.(*ast.Ident)
-	if !ok {
-		report(kind, "use a value as the receiver of Kind")
-		return
-	}
-	ast.Inspect(file, func(node ast.Node) bool {
-		if spec, ok := node.(*ast.TypeSpec); ok && spec.Name.Name == receiver.Name {
-			fields, ok := spec.Type.(*ast.StructType)
-			if !ok {
-				report(spec, "job arguments must be a struct")
-				return false
-			}
-			for _, field := range fields.Fields.List {
-				if kind := typeName(field.Type); !slices.Contains([]string{"uuid.UUID", "time.Time", "int", "int32", "int64", "bool"}, kind) {
-					report(field, "job arguments are IDs, numbers and times, without personal data: look up the rest in the job")
-				}
-			}
+var personal = regexp.MustCompile(`(?i)email|password|secret|token|cookie|phone|^name$|^note$|^body$`)
+
+// checkLogged refuses values that hide personal data behind an allowed name.
+func checkLogged(value ast.Expr, report func(ast.Node, string)) {
+	ast.Inspect(value, func(node ast.Node) bool {
+		if part, ok := node.(*ast.SelectorExpr); ok && personal.MatchString(part.Sel.Name) {
+			report(part, part.Sel.Name+" may not be in the log: it is personal data or a secret")
 		}
 		return true
 	})
+}
+
+// Job arguments stay in the database after the job. IDs are safe; the job looks up the rest.
+func TestJobArguments(t *testing.T) {
+	structs := map[string]*ast.StructType{}
+	kinds := []string{}
+	for _, path := range files(t, "internal/jobs/*.go") {
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			switch node := node.(type) {
+			case *ast.TypeSpec:
+				if fields, ok := node.Type.(*ast.StructType); ok {
+					structs[node.Name.Name] = fields
+				}
+			case *ast.FuncDecl:
+				if node.Name.Name == "Kind" && node.Recv != nil {
+					kinds = append(kinds, typeName(node.Recv.List[0].Type))
+				}
+			}
+			return true
+		})
+	}
+	for _, kind := range kinds {
+		fields, ok := structs[kind]
+		if !ok {
+			t.Errorf("job %s: the arguments must be a struct in internal/jobs, and Kind must not have a pointer", kind)
+			continue
+		}
+		for _, field := range fields.Fields.List {
+			if !slices.Contains([]string{"uuid.UUID", "time.Time", "int", "int32", "int64", "bool"}, typeName(field.Type)) {
+				t.Errorf("job %s: job arguments are IDs, numbers and times, without personal data: look up the rest in the job", kind)
+			}
+		}
+	}
 }
 
 func typeName(node ast.Expr) string {
@@ -211,35 +270,71 @@ func allowed(places []string) string {
 	return "only in " + strings.Join(places, ", ")
 }
 
-// Every query on a table with an owner_id is limited to one owner. The exceptions are
-// visible: `-- for administrators`, or `-- all users: <reason>`, below the name.
+// Every query is limited to one owner. The exceptions are visible: `-- for administrators`,
+// or `-- all users: <reason>`, in the line below the name.
 func TestQueriesAreLimitedToOwner(t *testing.T) {
-	owned := map[string]bool{}
-	for _, table := range regexp.MustCompile(`(?s)CREATE TABLE (?:IF NOT EXISTS )?(\w+) \((.*?)\n\);`).FindAllStringSubmatch(all(t, "db/migrations/*.sql"), -1) {
-		owned[table[1]] = regexp.MustCompile(`\bowner_id\b`).MatchString(table[2])
-	}
 	store := all(t, "internal/store/*.go")
-	limited := regexp.MustCompile(`(?i)\bowner_id = @owner_id\b|INSERT INTO [^;]*@owner_id\b`)
 	for _, query := range regexp.MustCompile(`(?m)^-- name: `).Split(all(t, "db/queries/*.sql"), -1)[1:] {
 		name := strings.Fields(query)[0]
-		sql := regexp.MustCompile(`(?m)--.*$`).ReplaceAllString(query, "")
-		touches := false
-		for _, table := range regexp.MustCompile(`(?i)\b(?:FROM|JOIN|UPDATE|INTO)\s+(\w+)`).FindAllStringSubmatch(sql, -1) {
-			touches = touches || owned[table[1]]
-		}
 		switch {
-		case !touches || limited.MatchString(sql):
 		case strings.Contains(query, "\n-- for administrators\n"):
 			for _, function := range regexp.MustCompile(`(?m)^func `).Split(store, -1) {
-				if strings.Contains(function, "s.q."+name+"(") && !strings.Contains(strings.SplitN(function, "\n", 2)[0], " Admin,") {
+				if strings.Contains(function, "s.q."+name+"(") && !regexp.MustCompile(`^.*\bAdmin[,)]`).MatchString(function) {
 					t.Errorf("query %s is for administrators: the store function that uses it must receive an Admin", name)
 				}
 			}
 		case regexp.MustCompile(`\n-- all users: .{20,}\n`).MatchString(query):
 		default:
-			t.Errorf("query %s reaches records of every user: add `owner_id = @owner_id`", name)
+			if problem := unlimited(regexp.MustCompile(`(?m)--.*$`).ReplaceAllString(query, "")); problem != "" {
+				t.Errorf("query %s can reach records of every user: %s", name, problem)
+			}
 		}
 	}
+}
+
+var (
+	innermost   = regexp.MustCompile(`\([^()]*\)`)
+	readsTable  = regexp.MustCompile(`(?i)\bFROM\s+\w|\bUPDATE\s+\w`)
+	ownerFilter = regexp.MustCompile(`(?i)(?:\bWHERE|\bAND|\bON)\s+(?:\w+\.)?owner_id = @owner_id\b`)
+)
+
+// unlimited says why a query is not limited to one owner. It checks from the inside to the
+// outside, so that each part between parentheses is judged alone.
+func unlimited(sql string) string {
+	if insert := regexp.MustCompile(`(?i)\bINSERT\s+INTO\b`); insert.MatchString(sql) {
+		if !regexp.MustCompile(`@owner_id\b`).MatchString(sql) {
+			return "store the owner with @owner_id"
+		}
+		if update := regexp.MustCompile(`(?is)\bON\s+CONFLICT\b(.*)\bDO\s+UPDATE\b(.*)`).FindStringSubmatch(sql); update != nil &&
+			!strings.Contains(update[1], "owner_id") && !ownerFilter.MatchString(update[2]) {
+			return "ON CONFLICT can change the record of another user: add `WHERE owner_id = @owner_id`"
+		}
+		sql = regexp.MustCompile(`(?is)\bON\s+CONFLICT\b.*`).ReplaceAllString(sql, "")
+	}
+	for {
+		part := innermost.FindString(sql)
+		if part == "" {
+			break
+		}
+		if problem := unlimitedPart(strings.Trim(part, "()")); problem != "" {
+			return problem
+		}
+		sql = strings.Replace(sql, part, " ", 1)
+	}
+	return unlimitedPart(sql)
+}
+
+func unlimitedPart(sql string) string {
+	for _, part := range regexp.MustCompile(`(?i)\b(?:UNION(?:\s+ALL)?|INTERSECT|EXCEPT)\b`).Split(sql, -1) {
+		switch {
+		case !readsTable.MatchString(part):
+		case !ownerFilter.MatchString(part):
+			return "add `owner_id = @owner_id` to each part that reads a table"
+		case regexp.MustCompile(`(?i)\bOR\b`).MatchString(part):
+			return "OR can undo the limit to one owner: put the conditions with OR between parentheses"
+		}
+	}
+	return ""
 }
 
 // The tool that finds unused code does not see unused methods, so this looks for the
@@ -271,22 +366,54 @@ func TestStoreIsUsed(t *testing.T) {
 	}
 }
 
-// A migration that loses data or stops halfway on a table with data says why that is safe.
+// A migration that loses data, or stops halfway on a table with data, says why that is safe.
 func TestRiskyMigrations(t *testing.T) {
-	risky := regexp.MustCompile(`(?i)\bDROP (TABLE|COLUMN|INDEX|CONSTRAINT)\b|\bRENAME\b|\bTRUNCATE\b|\bDELETE FROM\b|\b(SET DATA )?TYPE\b`)
-	required := regexp.MustCompile(`(?i)\bADD (COLUMN )?.*\bNOT NULL\b`)
+	risky := regexp.MustCompile(`(?i)\bDROP (TABLE|COLUMN|INDEX|CONSTRAINT)\b|\bRENAME\b|\bTRUNCATE\b|\bDELETE FROM\b|^\s*UPDATE\b|\bCREATE UNIQUE INDEX\b`)
+	riskyChange := regexp.MustCompile(`(?i)\bSET NOT NULL\b|\bADD CONSTRAINT\b|\bUNIQUE\b|\bCHECK\b|\bALTER (COLUMN )?\w+ (SET DATA )?TYPE\b`)
+	created := regexp.MustCompile(`(?i)\bCREATE TABLE (?:IF NOT EXISTS )?(\w+)`)
+	target := regexp.MustCompile(`(?i)\b(?:ALTER TABLE (?:IF EXISTS )?(?:ONLY )?|\sON |UPDATE )(\w+)`)
 	for _, path := range files(t, "db/migrations/*.sql") {
 		up, _, _ := strings.Cut(read(t, path), "-- +goose Down")
 		if regexp.MustCompile(`(?m)^-- risky: .{20,}$`).MatchString(up) {
 			continue
 		}
-		for _, statement := range strings.Split(regexp.MustCompile(`(?m)--.*$`).ReplaceAllString(up, ""), ";") {
-			found := risky.FindString(statement)
-			if required.MatchString(statement) && !regexp.MustCompile(`(?i)\bDEFAULT\b`).MatchString(statement) {
-				found = "NOT NULL without DEFAULT"
+		up = regexp.MustCompile(`(?m)--.*$`).ReplaceAllString(up, "")
+		empty := map[string]bool{} // new tables have no data yet
+		for _, table := range created.FindAllStringSubmatch(up, -1) {
+			empty[table[1]] = true
+		}
+		for _, statement := range strings.Split(up, ";") {
+			if table := target.FindStringSubmatch(statement); created.MatchString(statement) || table != nil && empty[table[1]] {
+				continue
+			}
+			found := strings.TrimSpace(risky.FindString(statement))
+			if regexp.MustCompile(`(?i)\bALTER TABLE\b`).MatchString(statement) {
+				if change := riskyChange.FindString(statement); change != "" {
+					found = change
+				}
+				for _, column := range regexp.MustCompile(`(?i)\bADD (?:COLUMN )?[^,]*\bNOT NULL\b[^,]*`).FindAllString(statement, -1) {
+					if !regexp.MustCompile(`(?i)\bDEFAULT\b`).MatchString(column) {
+						found = "NOT NULL without DEFAULT"
+					}
+				}
 			}
 			if found != "" {
 				t.Errorf("%s: %s can lose data or fail on a table with data. Find a safe way, or add a line `-- risky: <why this is safe>`", filepath.Base(path), found)
+			}
+		}
+	}
+}
+
+// A setting that production does not pass on has no effect there.
+func TestSettingsReachProduction(t *testing.T) {
+	production := all(t, "compose.yaml") + all(t, "Dockerfile")
+	for _, pattern := range []string{"cmd/*/*.go", "internal/*/*.go"} {
+		for _, setting := range regexp.MustCompile(`env\.\w+\("([A-Z][A-Z0-9_]+)"`).FindAllStringSubmatch(all(t, pattern), -1) {
+			if setting[1] == "ADDR" { // inside the container, the standard port is right
+				continue
+			}
+			if !regexp.MustCompile(`\b` + setting[1] + `\b`).MatchString(production) {
+				t.Errorf("setting %s: add it to compose.yaml and to .env.example", setting[1])
 			}
 		}
 	}

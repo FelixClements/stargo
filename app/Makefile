@@ -44,6 +44,7 @@ check-generated: spec/node_modules web/node_modules
 	after=$$(find $(GENERATED) -type f | sort | xargs sha256sum); \
 	if [[ "$$before" != "$$after" ]]; then echo "error: generated code was out of date. It is up to date now; run make check again." >&2; exit 1; fi
 
+check-full: export RACE := 1
 check-full: check test-e2e test-production scan ## All checks: run before a release
 
 test-e2e: services build e2e/node_modules ## Browser tests of the built app

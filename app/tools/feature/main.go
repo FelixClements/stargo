@@ -108,8 +108,8 @@ func describe(name string) (feature, error) {
 		return feature{}, errors.New("NAME must be a plural in lower case, such as invoices or invoice-lines")
 	}
 	one := singular(name)
-	if one == name {
-		return feature{}, fmt.Errorf("NAME must be a plural that ends in s, such as %ss", name)
+	if one == name || regexp.MustCompile(`(us|is)$`).MatchString(name) {
+		return feature{}, fmt.Errorf("NAME must be a plural: %q is not, or cannot be turned into its singular", name)
 	}
 	migrations, err := filepath.Glob("db/migrations/*.sql")
 	if err != nil || len(migrations) == 0 {
@@ -133,6 +133,8 @@ func singular(name string) string {
 	switch {
 	case strings.HasSuffix(name, "ss"):
 		return name
+	case regexp.MustCompile(`(status|alias|bus)es$`).MatchString(name):
+		return strings.TrimSuffix(name, "es")
 	case strings.HasSuffix(name, "ies") && len(name) > 4:
 		return strings.TrimSuffix(name, "ies") + "y"
 	case strings.HasSuffix(name, "sses"), strings.HasSuffix(name, "xes"), strings.HasSuffix(name, "ches"), strings.HasSuffix(name, "shes"):

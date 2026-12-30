@@ -26,6 +26,7 @@ type CreateSessionParams struct {
 }
 
 // owns: sessions
+// all users: part of signing in, for the user itself
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) error {
 	_, err := q.db.Exec(ctx, createSession,
 		arg.TokenHash,
@@ -40,6 +41,7 @@ const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at <= $1
 `
 
+// all users: the cleanup job deletes sessions that no longer work
 func (q *Queries) DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredSessions, now)
 	if err != nil {
@@ -52,6 +54,7 @@ const deleteSession = `-- name: DeleteSession :exec
 DELETE FROM sessions WHERE token_hash = $1
 `
 
+// all users: the secret in the cookie decides whose session it is
 func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	_, err := q.db.Exec(ctx, deleteSession, tokenHash)
 	return err
@@ -61,6 +64,7 @@ const deleteUserSessions = `-- name: DeleteUserSessions :execrows
 DELETE FROM sessions WHERE user_id = $1
 `
 
+// all users: only the command line tool for administrators uses it
 func (q *Queries) DeleteUserSessions(ctx context.Context, userID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteUserSessions, userID)
 	if err != nil {
@@ -80,6 +84,7 @@ type GetSessionUserParams struct {
 	Now       time.Time
 }
 
+// all users: the secret in the cookie decides whose session it is
 func (q *Queries) GetSessionUser(ctx context.Context, arg GetSessionUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, getSessionUser, arg.TokenHash, arg.Now)
 	var i User
