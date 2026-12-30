@@ -25,11 +25,12 @@ var template = sync.OnceValues(func() (string, error) {
 	return name, store.Migrate(context.Background(), store.Config{URL: address, MigrateURL: address})
 })
 
-// New skips the test when TEST_DATABASE_URL is not set. `make check-full` sets it.
+// New needs TEST_DATABASE_URL, which `make check` sets. It never skips a test: a
+// skipped test proves nothing.
 func New(t *testing.T) *store.Store {
 	t.Helper()
 	if os.Getenv("TEST_DATABASE_URL") == "" {
-		t.Skip("needs a database: run `make check-full`")
+		t.Fatal("needs a database: run `make check`, or set TEST_DATABASE_URL")
 	}
 	source, err := template()
 	if err != nil {

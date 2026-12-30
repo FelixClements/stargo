@@ -102,8 +102,11 @@ type ItemWithOwner struct {
 	OwnerEmail string
 }
 
-// ListAllItems returns the items of all users. Only call it for administrators.
-func (s *Store) ListAllItems(ctx context.Context, sort string, descending bool, page, pageSize int32) ([]ItemWithOwner, int64, error) {
+// ListAllItems returns the items of all users.
+func (s *Store) ListAllItems(ctx context.Context, admin Admin, sort string, descending bool, page, pageSize int32) ([]ItemWithOwner, int64, error) {
+	if err := admin.Check(); err != nil {
+		return nil, 0, err
+	}
 	total, err := s.q.CountAllItems(ctx)
 	if err != nil {
 		return nil, 0, fmt.Errorf("count items: %w", err)

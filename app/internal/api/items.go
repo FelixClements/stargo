@@ -37,7 +37,7 @@ func (s *Server) ItemsCreate(ctx context.Context, request gen.ItemsCreateRequest
 		if err != nil {
 			return err
 		}
-		return s.Jobs.Enqueue(ctx, tx, jobs.ItemCreated{Email: actor.Email, Name: item.Name})
+		return s.Jobs.Enqueue(ctx, tx, jobs.ItemCreated{OwnerID: actor.UserID, ItemID: item.ID})
 	})
 	if err != nil {
 		return nil, err
@@ -69,8 +69,12 @@ func (s *Server) ItemsDelete(ctx context.Context, request gen.ItemsDeleteRequest
 }
 
 func (s *Server) AdminItemsList(ctx context.Context, request gen.AdminItemsListRequestObject) (gen.AdminItemsListResponseObject, error) {
+	admin, err := actorOf(ctx).AsAdmin()
+	if err != nil {
+		return nil, err
+	}
 	params := request.Params
-	items, total, err := s.Store.ListAllItems(ctx, string(*params.Sort),
+	items, total, err := s.Store.ListAllItems(ctx, admin, string(*params.Sort),
 		*params.Direction == gen.AdminItemsListParamsDirectionDesc, *params.Page, *params.PageSize)
 	if err != nil {
 		return nil, err

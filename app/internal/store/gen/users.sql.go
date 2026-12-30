@@ -16,6 +16,7 @@ const findUsersByEmail = `-- name: FindUsersByEmail :many
 SELECT id, issuer, subject, email, name, is_admin, created_at, updated_at FROM users WHERE lower(email) = lower($1) ORDER BY created_at LIMIT 10
 `
 
+// all users: only the command line tool for administrators uses it
 func (q *Queries) FindUsersByEmail(ctx context.Context, email string) ([]User, error) {
 	rows, err := q.db.Query(ctx, findUsersByEmail, email)
 	if err != nil {
@@ -49,6 +50,7 @@ const getUser = `-- name: GetUser :one
 SELECT id, issuer, subject, email, name, is_admin, created_at, updated_at FROM users WHERE id = $1
 `
 
+// all users: jobs look up the user for whom they work
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 	row := q.db.QueryRow(ctx, getUser, id)
 	var i User
@@ -85,6 +87,7 @@ type UpsertUserParams struct {
 }
 
 // owns: users
+// all users: sign-in creates the user itself
 func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, error) {
 	row := q.db.QueryRow(ctx, upsertUser,
 		arg.ID,

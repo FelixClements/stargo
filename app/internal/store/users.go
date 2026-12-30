@@ -31,17 +31,22 @@ func (s *Store) SaveSignIn(ctx context.Context, identity Identity) (Actor, error
 	return actor(user), nil
 }
 
+// GetUser returns the user for whom a job works.
+func (s *Store) GetUser(ctx context.Context, id uuid.UUID) (Actor, error) {
+	user, err := s.q.GetUser(ctx, id)
+	if isNoRows(err) {
+		return Actor{}, ErrNotFound
+	}
+	if err != nil {
+		return Actor{}, fmt.Errorf("get user: %w", err)
+	}
+	return actor(user), nil
+}
+
 // FindUser accepts a user ID or an email address. An email address must match exactly one user.
 func (s *Store) FindUser(ctx context.Context, idOrEmail string) (Actor, error) {
 	if id, err := uuid.Parse(idOrEmail); err == nil {
-		user, err := s.q.GetUser(ctx, id)
-		if isNoRows(err) {
-			return Actor{}, ErrNotFound
-		}
-		if err != nil {
-			return Actor{}, fmt.Errorf("get user: %w", err)
-		}
-		return actor(user), nil
+		return s.GetUser(ctx, id)
 	}
 	users, err := s.q.FindUsersByEmail(ctx, idOrEmail)
 	if err != nil {
@@ -57,5 +62,5 @@ func (s *Store) FindUser(ctx context.Context, idOrEmail string) (Actor, error) {
 }
 
 func actor(user gen.User) Actor {
-	return Actor{UserID: user.ID, Email: user.Email, Name: user.Name, IsAdmin: user.IsAdmin}
+	return Actor{UserID: user.ID, Email: user.Email, Name: user.Name, isAdmin: user.IsAdmin}
 }

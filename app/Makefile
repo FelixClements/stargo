@@ -5,10 +5,9 @@ SHELL := /bin/bash
 
 GO_TOOL := go tool -modfile=tools.mod
 DEV := docker compose -f compose.dev.yaml
-TEST_DB := postgres://postgres:dev@localhost:5434/postgres?sslmode=disable
 GENERATED := spec/openapi.yaml internal/api/gen/api.gen.go internal/store/gen web/src/api/schema.gen.ts web/src/routeTree.gen.ts
 
-.PHONY: help dev services stop generate check check-generated check-full test-db test-e2e test-production scan build package feature remove-example
+.PHONY: help dev services stop generate check check-generated check-full test-e2e test-production scan build package feature remove-example
 
 help: ## Show this list
 	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -36,7 +35,7 @@ generate: spec/node_modules web/node_modules ## Regenerate all generated code
 	rm -f internal/store/gen/*.go && $(GO_TOOL) sqlc generate
 	npm --prefix web run --silent routes
 
-check: check-generated ## Fast checks: run after every change
+check: check-generated ## Checks with a real database: run after every change
 	@scripts/check.sh
 
 check-generated: spec/node_modules web/node_modules
@@ -45,10 +44,8 @@ check-generated: spec/node_modules web/node_modules
 	after=$$(find $(GENERATED) -type f | sort | xargs sha256sum); \
 	if [[ "$$before" != "$$after" ]]; then echo "error: generated code was out of date. It is up to date now; run make check again." >&2; exit 1; fi
 
-check-full: check test-db test-e2e test-production scan ## All checks: run before a release
-
-test-db: services ## Go tests with a real database
-	TEST_DATABASE_URL='$(TEST_DB)' go test -count=1 ./...
+check-full: export RACE := 1
+check-full: check test-e2e test-production scan ## All checks: run before a release
 
 test-e2e: services build e2e/node_modules ## Browser tests of the built app
 	@scripts/test-e2e.sh

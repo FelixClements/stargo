@@ -140,7 +140,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusInternalServerError, "Signing in failed.", err)
 		return
 	}
-	slog.InfoContext(r.Context(), "signed in", "user_id", user.UserID, "admin", user.IsAdmin)
+	slog.InfoContext(r.Context(), "signed in", "user_id", user.UserID, "admin", user.IsAdmin())
 	http.Redirect(w, r, safePath(started.Next), http.StatusSeeOther)
 }
 

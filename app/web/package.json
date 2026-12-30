@@ -5,10 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "find dist -mindepth 1 ! -name .gitkeep -delete && vite build",
-    "routes": "tsr generate",
-    "typecheck": "tsc -b --noEmit",
-    "lint": "oxlint --deny-warnings src",
-    "test": "vitest run --passWithNoTests"
+    "routes": "tsr generate"
   },
   "dependencies": {
     "@tanstack/react-query": "5.109.0",
@@ -31,7 +28,9 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
     "jsdom": "31.3.0",
+    "knip": "6.59.0",
     "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000",
     "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
     "vite": "8.4.6",

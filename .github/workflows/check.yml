@@ -34,6 +34,20 @@ jobs:
           echo "make check took $((SECONDS - start)) seconds" | tee -a "$GITHUB_STEP_SUMMARY"
       - run: make check-full
 
+  # Makes mistakes on purpose, and expects the checks to notice each of them.
+  mistakes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: app/go.mod, cache-dependency-path: "app/*.sum" }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26 }
+      - run: npm --prefix app/spec ci && npm --prefix app/web ci
+      - run: tests/mistakes.py
+
   # The app without Docker, on real Linux and Windows servers.
   downloads:
     runs-on: ubuntu-latest

@@ -20,8 +20,33 @@ type Actor struct {
 	UserID  uuid.UUID
 	Email   string
 	Name    string
-	IsAdmin bool
+	isAdmin bool // only sign-in decides this
 }
+
+func (a Actor) IsAdmin() bool { return a.isAdmin }
+
+// Admin proves that an administrator asked. Functions that reach the records of
+// every user receive it. Only AsAdmin makes a valid one.
+type Admin struct{ actor Actor }
+
+// AsAdmin returns ErrNotAdmin for everyone else.
+func (a Actor) AsAdmin() (Admin, error) {
+	if !a.isAdmin {
+		return Admin{}, ErrNotAdmin
+	}
+	return Admin{a}, nil
+}
+
+// Check returns ErrNotAdmin unless AsAdmin made this value.
+func (a Admin) Check() error {
+	if !a.actor.isAdmin {
+		return ErrNotAdmin
+	}
+	return nil
+}
+
+// ErrNotAdmin means that only administrators may do this.
+var ErrNotAdmin = errors.New("not an administrator")
 
 // ErrNotFound means that the record does not exist, or that this user may not know that it does.
 var ErrNotFound = errors.New("not found")

@@ -47,7 +47,7 @@ func NewMailer(config MailConfig) *Mailer { return &Mailer{config} }
 
 func (m *Mailer) Send(ctx context.Context, to, subject, body string) error {
 	if m.config.Host == "" {
-		slog.WarnContext(ctx, "email not sent: SMTP_HOST is not set", "subject", subject)
+		slog.WarnContext(ctx, "email not sent: SMTP_HOST is not set")
 		return nil
 	}
 	recipient, err := mail.ParseAddress(to)

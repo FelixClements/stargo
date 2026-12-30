@@ -2,7 +2,7 @@
 
 A web app in one Go binary with a React frontend. The contract in `spec/` (TypeSpec) is the source of the API: the Go server code, the request validation and the TypeScript client are generated from it.
 
-**After every change, run `make check` (about 10 seconds after the first run) and fix what it reports.** Before finishing work that touches the database, sign-in or pages, also run `make test-db` and `make test-e2e` (these need Docker). Run `make` for all commands.
+**After every change, run `make check` (about 10 seconds after the first run) and fix what it reports.** It needs Docker, or a Postgres server in `TEST_DATABASE_URL`. In Claude Code and Codex it also runs when you finish, and you get its errors back. Before finishing work that touches sign-in or pages, also run `make test-e2e` (needs Docker). Run `make` for all commands.
 
 ## Where things are
 
@@ -32,16 +32,25 @@ For a smaller change, edit the same files in the same order. `items` is the comp
 ## Rules that the checks enforce
 
 - Every operation has `@access(Access.public | Access.user | Access.admin)`.
-- Every `user` operation has an `ownership["Items_get"]` test: another user gets 404. Exemptions with a reason go in `internal/api/ownership_exemptions_test.go`. Never add one, lower an access level or switch off a check only to make a check pass.
+- Every `user` operation has an `ownership["Items_get"]` test, in which another user really calls that operation for a record of the owner and gets 404, or does not see it in a list. Exemptions with a reason go in `internal/api/ownership_exemptions_test.go`.
+- Every query filters on `owner_id = @owner_id`, with other conditions that contain `OR` between parentheses. If a query must reach records of everybody, put `-- all users: <reason>` below its name. For administrators, put `-- for administrators` below its name and give the store function an `Admin` (`actor.AsAdmin()`).
 - Models are combined with `...Base`, never with `extends`.
 - Every query file starts with `-- owns: <table>`. Only that file writes to the table.
 - Handlers set every field of an answer, also when it is nil or empty.
+- Text that a client sends has a `@maxLength` or `@format`.
+- SQL is only in `db/queries`, addresses only in `spec/`, and settings only in `LoadConfig` functions and `compose.yaml`.
+- Changes that belong together use `s.Store.InTx`, with only the `tx` store inside it.
+- A migration on the main branch never changes: add a new one. `make feature` picks the next number. One that can lose data or fail on existing data needs a line `-- risky: <why this is safe>`.
+- The log gets fixed messages and only the values listed in `internal/guard`. Job arguments are IDs, and the job looks up the rest.
+- The frontend uses the typed client in `web/src/api`, never `fetch`, and has no `any`.
+- No unused code, queries or dependencies.
+
+`internal/guard`, the linter settings and the scripts decide what is safe. Never change them, skip a test, add an exemption or lower an access level only to make a check pass. `make check` lists what the user must know: weaker protection, public operations, changed security code and new dependencies. Tell the user about each point.
 
 ## Rules that you must follow yourself
 
 **Security**
-- Every query for a user's data filters on `owner_id`, and store functions receive the `Actor`. Return `store.ErrNotFound` for data of someone else, not "forbidden".
-- Never log secrets, session values or personal data. Never put them in job arguments.
+- Store functions for a user's data receive the `Actor`. Return `store.ErrNotFound` for data of someone else, not "forbidden".
 - Never add a way around sign-in, not even for development.
 
 **Sharing**
@@ -50,9 +59,7 @@ For a smaller change, edit the same files in the same order. `items` is the comp
 - Move code that several features use to `internal/platform` or `web/src/components`.
 
 **Database**
-- Never change a migration that has run in production. Add a new one. `make feature` picks the next number.
 - Go creates IDs (`newID()`) and times (`now()`), not the database.
-- Changes that belong together use `s.Store.InTx`. Use only the `tx` store inside it.
 - Records that users edit have a `version`. An update with an old version returns 409.
 
 **Backend**
@@ -62,7 +69,7 @@ For a smaller change, edit the same files in the same order. `items` is the comp
 - Read a new setting in a `LoadConfig` function. Also add it to `.env.example` (in the lower part) and to `compose.yaml`.
 
 **Frontend**
-- Server data goes through TanStack Query and the typed client in `web/src/api`. Never call `fetch` directly.
+- Server data goes through TanStack Query.
 - A route appears in the menu through `staticData: { nav: { label, order, adminOnly } }`. `adminOnly` only hides the link: the protection is `@access(Access.admin)`.
 - Show errors with `ErrorMessage`. Use the components in `components/ui` before making new ones.
 - The content security policy blocks inline scripts and other websites.
