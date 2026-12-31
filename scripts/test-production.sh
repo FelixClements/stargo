@@ -13,8 +13,9 @@ export OIDC_ISSUER=https://sign-in.invalid OIDC_CLIENT_ID=test OIDC_CLIENT_SECRE
 # Always the whole of compose.yaml: the last part of this test leaves Caddy out.
 trap 'COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "rm -f /b/*.dump"; rmdir "$BACKUP_DIR"' EXIT
 
-check() { if "${@:2}" >/dev/null 2>&1; then echo "ok      $1"; else echo "FAILED  $1"; docker compose logs --tail 30 app migrate backup; exit 1; fi; }
+check() { if "${@:2}" >/dev/null 2>&1; then echo "ok      $1"; else echo "FAILED  $1"; docker compose logs --tail 30 app migrate backup caddy; exit 1; fi; }
 refuses() { ! "$@"; }
+eventually() { for _ in {1..20}; do "$@" && return; sleep 0.5; done; return 1; }
 sql() { docker compose exec -T -e PGPASSWORD="$2" postgres psql -h 127.0.0.1 -U "$1" -d app -v ON_ERROR_STOP=1 -Atqc "$3"; }
 owner() { sql app_owner "$DB_OWNER_PASSWORD" "$1"; }
 app_role() { sql app_user "$DB_APP_PASSWORD" "$1"; }
@@ -22,7 +23,8 @@ status() { [[ $(curl -sk -o /dev/null -w '%{http_code}' "https://localhost:8443$
 users() { [[ $(owner 'SELECT count(*) FROM users') == "$1" ]]; }
 
 docker compose --progress quiet up -d --build --wait
-check "HTTPS serves the frontend" status 200 /
+# Docker does not wait for the certificate that Caddy makes when it starts.
+check "HTTPS serves the frontend" eventually status 200 /
 check "API asks to sign in" status 401 /api/v1/me
 check "security headers are set" bash -c "curl -skI https://localhost:8443/ | grep -qi 'strict-transport-security'"
 check "metrics are not public" bash -c "! curl -sk https://localhost:8443/metrics | grep -q http_request"
