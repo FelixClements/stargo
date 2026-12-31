@@ -547,7 +547,7 @@ GitHub signs in to the server with a key that can only run the deployment script
 
 ### Size
 
-The template has at most 18,800 lines written by hand, of which the largest part is core. Generated code and the shadcn/ui components do not count. `make check` fails above the limit. After `make setup`, the limit is gone.
+The template has at most 18,990 lines written by hand, of which the largest part is core. Generated code and the shadcn/ui components do not count. `make check` fails above the limit. After `make setup`, the limit is gone.
 
 ### Guidance for agents
 

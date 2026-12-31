@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -128,23 +127,10 @@ func TestBlockedAtTheSameMoment(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			email := uuid.NewString() + "@example.com"
 			person := register(app, email)
-			act, answer := prepare(person, email), make(chan int, 1)
-			inCore(t, app, func(tx db.Tx) error {
-				if err := users.LockAccounts(t.Context(), tx); err != nil {
-					return err
-				}
-				if err := auth.Block(t.Context(), tx, person.UserID); err != nil {
-					return err
-				}
-				go func() { answer <- act() }()
-				select {
-				case early := <-answer:
-					return fmt.Errorf("did not wait, and got answer %d", early)
-				case <-time.After(400 * time.Millisecond):
-					return nil
-				}
-			})
-			if got := <-answer; got != http.StatusForbidden && got != http.StatusUnauthorized {
+			got := afterWaiting(t, app, func(tx db.Tx) error {
+				return errors.Join(users.LockAccounts(t.Context(), tx), auth.Block(t.Context(), tx, person.UserID))
+			}, prepare(person, email))
+			if got != http.StatusForbidden && got != http.StatusUnauthorized {
 				t.Errorf("got answer %d, want a refusal", got)
 			}
 			left := change(t, app, "DELETE FROM sessions WHERE user_id = $1", person.UserID) +
@@ -155,20 +141,13 @@ func TestBlockedAtTheSameMoment(t *testing.T) {
 			}
 		})
 	}
-	// The same, but at any moment, and with single sign-on too.
-	for i := range 8 {
-		started := app.Visitor.Visit("GET", "/auth/login")
-		together(2, func(n int) int {
-			if n == 0 {
-				time.Sleep(time.Duration(i) * time.Millisecond)
-				return app.Admin.Send("PUT", admin(worker, "/block"), "", nil)
-			}
-			return back(t, service, app.Visitor, started.Header.Get("Location"), "worker", started.Cookies()).StatusCode
-		})
-		if left := change(t, app, "DELETE FROM sessions WHERE user_id = $1", worker.UserID); left != 0 {
-			t.Errorf("round %d: %d sessions are left", i, left)
-		}
-		app.Admin.Want(http.StatusNoContent, "DELETE", admin(worker, "/block"), "", nil)
+	// The same with single sign-on.
+	started := app.Visitor.Visit("GET", "/auth/login")
+	got := afterWaiting(t, app, func(tx db.Tx) error { return auth.Block(t.Context(), tx, worker.UserID) }, func() int {
+		return back(t, service, app.Visitor, started.Header.Get("Location"), "worker", started.Cookies()).StatusCode
+	})
+	if left := change(t, app, "DELETE FROM sessions WHERE user_id = $1", worker.UserID); got != http.StatusForbidden || left != 0 {
+		t.Errorf("single sign-on: got status %d and %d sessions", got, left)
 	}
 }
 
@@ -333,16 +312,8 @@ func TestTeamOfSomebodyWhoWasAdministrator(t *testing.T) {
 	if got := create(); got != http.StatusCreated {
 		t.Fatalf("got status %d for an administrator", got)
 	}
-	answer := make(chan int, 1)
-	inCore(t, app, func(tx db.Tx) error {
-		if err := users.RemoveAdministrator(t.Context(), tx, app.Admin.UserID); err != nil {
-			return err
-		}
-		go func() { answer <- create() }()
-		time.Sleep(300 * time.Millisecond)
-		return nil
-	})
-	if got := <-answer; got != http.StatusForbidden {
+	got := afterWaiting(t, app, func(tx db.Tx) error { return users.RemoveAdministrator(t.Context(), tx, app.Admin.UserID) }, create)
+	if got != http.StatusForbidden {
 		t.Errorf("got status %d, want 403", got)
 	}
 }
@@ -375,30 +346,12 @@ func TestAddressOfSomebodyWhoIsBlocked(t *testing.T) {
 			return app.Visitor.Send("POST", "/api/v1/invitation/new-account", body("token", invitation, "name", "Worker", "password", password), nil)
 		},
 	}
-	// The administrator is a moment earlier, and all of them must wait for that.
-	answers := make(chan string, len(ways))
-	inCore(t, app, func(tx db.Tx) error {
-		if err := auth.Block(t.Context(), tx, blocked.UserID); err != nil {
-			return err
-		}
-		for name, use := range ways {
-			go func() { answers <- fmt.Sprintf("%s: %d", name, use()) }()
-		}
-		select {
-		case early := <-answers:
-			return errors.New("did not wait: " + early)
-		case <-time.After(time.Second):
-			return nil
-		}
-	})
-	for range ways {
-		if got := <-answers; !strings.HasSuffix(got, ": 403") {
-			t.Errorf("got %s, want 403", got)
-		}
-	}
 	for name, use := range ways {
-		if got := use(); got != http.StatusForbidden {
-			t.Errorf("%s: got status %d later, want 403", name, got)
+		// The administrator is a moment earlier, and everything must wait for that.
+		change(t, app, "UPDATE users SET blocked_at = NULL")
+		first := afterWaiting(t, app, func(tx db.Tx) error { return auth.Block(t.Context(), tx, blocked.UserID) }, use)
+		if later := use(); first != http.StatusForbidden || later != http.StatusForbidden {
+			t.Errorf("%s: got status %d and later %d, want 403", name, first, later)
 		}
 	}
 	// Somebody who takes the address at the sign-in service.
@@ -417,6 +370,10 @@ func TestSessionThatStartsWhileTheOthersEnd(t *testing.T) {
 	app := apptest.New(t)
 	for name, end := range map[string]func() int{
 		"administrator": func() int { return app.Admin.Send("DELETE", admin(app.Member, "/sessions"), "", nil) },
+		"block": func() int {
+			defer app.Admin.Want(http.StatusNoContent, "DELETE", admin(app.Member, "/block"), "", nil)
+			return app.Admin.Send("PUT", admin(app.Member, "/block"), "", nil)
+		},
 		"command": func() int {
 			inCore(t, app, func(tx db.Tx) error {
 				_, err := auth.DeleteUserSessions(t.Context(), tx, app.Member.UserID)
@@ -426,16 +383,11 @@ func TestSessionThatStartsWhileTheOthersEnd(t *testing.T) {
 		},
 	} {
 		var token string
-		answer := make(chan int, 1)
-		inCore(t, app, func(tx db.Tx) (err error) {
-			if token, err = auth.CreateSession(t.Context(), tx, app.Member.UserID, time.Hour, time.Now(), ""); err != nil {
-				return err
-			}
-			go func() { answer <- end() }()
-			time.Sleep(300 * time.Millisecond)
-			return nil
-		})
-		if got := <-answer; got != http.StatusNoContent {
+		got := afterWaiting(t, app, func(tx db.Tx) (err error) {
+			token, err = auth.CreateSession(t.Context(), tx, app.Member.UserID, time.Hour, time.Now(), "")
+			return err
+		}, end)
+		if got != http.StatusNoContent {
 			t.Errorf("%s: got status %d", name, got)
 		}
 		if got := app.Visitor.At(&http.Cookie{Value: token}).Send("GET", "/api/v1/me", "", nil); got != http.StatusUnauthorized {

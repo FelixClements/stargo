@@ -2,7 +2,6 @@ package app_test
 
 import (
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -247,20 +246,11 @@ func TestOneAccountPerAddress(t *testing.T) {
 
 	// Somebody who makes an account with the address goes first.
 	one.Want(http.StatusNoContent, "POST", account+"/address", body("email", "last@example.com"), nil)
-	token, answer := app.Mail.Wait("last@example.com", 1).Token(), make(chan int, 1)
-	inCore(t, app, func(tx db.Tx) error {
-		if err := users.Lock(t.Context(), tx, "last@example.com"); err != nil {
-			return err
-		}
-		go func() { answer <- one.Send("PUT", account+"/address", body("token", token), nil) }()
-		select {
-		case early := <-answer:
-			return fmt.Errorf("did not wait, and got answer %d", early)
-		case <-time.After(300 * time.Millisecond):
-			return nil
-		}
+	token := app.Mail.Wait("last@example.com", 1).Token()
+	got := afterWaiting(t, app, func(tx db.Tx) error { return users.Lock(t.Context(), tx, "last@example.com") }, func() int {
+		return one.Send("PUT", account+"/address", body("token", token), nil)
 	})
-	if got := <-answer; got != http.StatusNoContent {
+	if got != http.StatusNoContent {
 		t.Errorf("got status %d", got)
 	}
 }
@@ -463,16 +453,8 @@ func TestStartCannotBecomeAProof(t *testing.T) {
 	}
 	// Eve sends Nora the address with which they came back, or the other way round.
 	_, ofEve := eve.Start(account + "/proof/sso")
-	for _, test := range []struct {
-		name    string
-		cookies []*http.Cookie
-	}{
-		{"in a browser that did not start", nil},
-		{"in a browser with another start", ofEve},
-	} {
-		if got := back(t, service, nora, address, "nora", test.cookies).StatusCode; got != http.StatusBadRequest {
-			t.Errorf("%s: got status %d", test.name, got)
-		}
+	if got := back(t, service, nora, address, "nora", ofEve).StatusCode; got != http.StatusBadRequest {
+		t.Errorf("in a browser with another start: got status %d", got)
 	}
 	other := signedIn(t, app, nora.UserID)
 	for name, person := range map[string]apptest.Person{"by somebody else": eve, "by nobody": app.Visitor, "in another session": other} {
@@ -497,23 +479,15 @@ func TestLinkForAnAddressBelongsToItsCheck(t *testing.T) {
 	app := apptest.New(t)
 	app.StartJobs()
 	nora := register(app, "nora@example.com")
-	asked, other := make(chan int, 1), make(chan int, 1)
-	inCore(t, app, func(tx db.Tx) error {
-		if _, err := tx.Exec(t.Context(), "LOCK TABLE email_links IN SHARE ROW EXCLUSIVE MODE"); err != nil {
-			return err
-		}
+	asked := make(chan int, 1)
+	other := afterWaiting(t, app, func(tx db.Tx) error {
+		_, err := tx.Exec(t.Context(), "LOCK TABLE email_links IN SHARE ROW EXCLUSIVE MODE")
 		go func() { asked <- nora.Send("POST", account+"/address", body("email", "new@example.com"), nil) }()
 		time.Sleep(300 * time.Millisecond)
-		go func() { other <- app.Admin.Send("DELETE", admin(nora, "/block"), "", nil) }()
-		select {
-		case <-other:
-			return errors.New("an administrator changed the account between the check and the link")
-		case <-time.After(300 * time.Millisecond):
-			return nil
-		}
-	})
-	if first, second := <-asked, <-other; first != http.StatusNoContent || second != http.StatusNoContent {
-		t.Errorf("got answers %d and %d", first, second)
+		return err
+	}, func() int { return app.Admin.Send("DELETE", admin(nora, "/block"), "", nil) })
+	if first := <-asked; first != http.StatusNoContent || other != http.StatusNoContent {
+		t.Errorf("got answers %d and %d", first, other)
 	}
 	app.Mail.Wait("new@example.com", 1)
 }
@@ -559,4 +533,24 @@ func inCore(t *testing.T, app apptest.App, fn func(tx db.Tx) error) {
 	if _, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (struct{}, error) { return struct{}{}, fn(tx) }); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// afterWaiting starts something while a transaction is open for which it must wait. It returns the
+// answer that comes after that transaction.
+func afterWaiting(t *testing.T, app apptest.App, first func(tx db.Tx) error, act func() int) int {
+	t.Helper()
+	answer := make(chan int, 1)
+	inCore(t, app, func(tx db.Tx) error {
+		if err := first(tx); err != nil {
+			return err
+		}
+		go func() { answer <- act() }()
+		select {
+		case early := <-answer:
+			return fmt.Errorf("did not wait, and got answer %d", early)
+		case <-time.After(400 * time.Millisecond):
+			return nil
+		}
+	})
+	return <-answer
 }

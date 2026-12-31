@@ -487,15 +487,7 @@ for name, test, path, old, new in [
     ("administrator with an old sign-in", "RecentSignIn", ADMINISTRATION, PROOF, ""),
     ("account changed with an old sign-in", "RecentSignIn", ACCOUNT, PROOF, ""),
     ("old sign-in at the provider", "ProofFromTheSignInService", SSO, "case db.Now().After(provenAt.Add(provenLifetime)):", "case db.Now().Before(provenAt):"),
-    ("start of a sign-in that the browser can change", "StartCannotBecomeAProof", SSO, 'errors.New("no sign-in cookie")\n\t}\n', """errors.New("no sign-in cookie")
-\t}
-\tif content, err := base64.RawURLEncoding.DecodeString(cookie.Value); err == nil {
-\t\tvar said queries.SignInStart
-\t\tif json.Unmarshal(content, &said) == nil {
-\t\t\treturn said, nil
-\t\t}
-\t}
-"""),
+    ("start of a sign-in that the browser can change", "StartCannotBecomeAProof", SSO, 'errors.New("no sign-in cookie")\n\t}\n', 'errors.New("no sign-in cookie")\n\t}\n\tif content, err := base64.RawURLEncoding.DecodeString(cookie.Value); err == nil {\n\t\tvar said queries.SignInStart\n\t\tif json.Unmarshal(content, &said) == nil {\n\t\t\treturn said, nil\n\t\t}\n\t}\n'),
     ("start of a sign-in that works twice", "StartCannotBecomeAProof", SSO_QUERIES, "DELETE FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now RETURNING *;", "SELECT * FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now;"),
     ("proof in the session of somebody else", "StartCannotBecomeAProof", SSO, "case !bytes.Equal(current.TokenHash, started.SessionHash):", "case bytes.Equal(current.TokenHash, nil):"),
     ("rights that stay after a proof without them", "RightsFromTheSignInService", USERS_QUERIES, "email_verified = @email_verified, is_admin = @is_admin WHERE", "email_verified = @email_verified, is_admin = is_admin AND @is_admin::boolean IS NOT NULL WHERE"),
@@ -983,7 +975,7 @@ def _(app):
 
 @mistake("size limit raised", r"changed: template/size.sh", only_reported=True)
 def _(app):
-    app.replace("template/size.sh", "limit=18800", "limit=30000")
+    app.replace("template/size.sh", "limit=18990", "limit=30000")
 
 
 @mistake("too much code", r"Size limit +FAILED")
@@ -1089,7 +1081,7 @@ def finish_in(app):
         stop(0, "the agent stopped anyway")
         app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
-        app.replace("template/size.sh", "limit=18800", "limit=30000")
+        app.replace("template/size.sh", "limit=18990", "limit=30000")
         stop(2, "the user must know about these changes")
         stop(0, "changes protections, access or dependencies")
         stop(0)

@@ -75,9 +75,13 @@ func (a *Auth) checkProof(ctx context.Context, tx db.Tx) error {
 	return err
 }
 
+// passwordOf refuses an account of single sign-on.
 func passwordOf(ctx context.Context, tx db.Tx, userID uuid.UUID) (queries.GetPasswordOfRow, error) {
 	password, err := queries.New(tx).GetPasswordOf(ctx, userID)
-	return password, db.Found(err, "get password of user")
+	if err = db.Found(err, "get password of user"); errors.Is(err, db.ErrNotFound) {
+		err = errNoPassword
+	}
+	return password, err
 }
 
 func (a *Auth) AccountApiGet(ctx context.Context, _ api.AccountApiGetRequestObject) (api.AccountApiGetResponseObject, error) {
@@ -87,7 +91,7 @@ func (a *Auth) AccountApiGet(ctx context.Context, _ api.AccountApiGetRequestObje
 			Name: user.Name, Email: user.Email, HasPassword: false, IsProven: false, Teams: nil, Sessions: []api.Session{},
 		}
 		_, err := passwordOf(ctx, tx, user.UserID)
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
+		if err != nil && !errors.Is(err, errNoPassword) {
 			return answer, err
 		}
 		answer.HasPassword = err == nil
@@ -131,9 +135,7 @@ func (a *Auth) AccountApiRename(ctx context.Context, request api.AccountApiRenam
 		if err := users.HoldForChange(ctx, tx, id); err != nil {
 			return api.AccountApiRename204Response{}, err
 		}
-		if _, err := passwordOf(ctx, tx, id); errors.Is(err, db.ErrNotFound) {
-			return api.AccountApiRename204Response{}, errNoPassword
-		} else if err != nil {
+		if _, err := passwordOf(ctx, tx, id); err != nil {
 			return api.AccountApiRename204Response{}, err
 		}
 		return api.AccountApiRename204Response{}, users.Rename(ctx, tx, id, name)
@@ -143,9 +145,6 @@ func (a *Auth) AccountApiRename(ctx context.Context, request api.AccountApiRenam
 func (a *Auth) AccountApiProveWithPassword(ctx context.Context, request api.AccountApiProveWithPasswordRequestObject) (api.AccountApiProveWithPasswordResponseObject, error) {
 	id := users.Current(ctx).UserID
 	own, err := db.InCore(ctx, a.database, func(tx db.Tx) (queries.GetPasswordOfRow, error) { return passwordOf(ctx, tx, id) })
-	if errors.Is(err, db.ErrNotFound) {
-		return nil, errNoPassword
-	}
 	if err != nil {
 		return nil, err
 	}
@@ -183,9 +182,7 @@ func (a *Auth) AccountApiChangePassword(ctx context.Context, request api.Account
 		return nil, err
 	}
 	return api.AccountApiChangePassword204Response{}, a.change(ctx, func(tx db.Tx, user users.Person) error {
-		if _, err := passwordOf(ctx, tx, user.UserID); errors.Is(err, db.ErrNotFound) {
-			return errNoPassword
-		} else if err != nil {
+		if _, err := passwordOf(ctx, tx, user.UserID); err != nil {
 			return err
 		}
 		if err := a.notify(ctx, tx, user.UserID, aboutPassword); err != nil {
@@ -270,9 +267,7 @@ func (a *Auth) AccountApiChangeAddress(ctx context.Context, request api.AccountA
 		return nil, err
 	}
 	return api.AccountApiChangeAddress204Response{}, a.change(ctx, func(tx db.Tx, user users.Person) error {
-		if own, err := passwordOf(ctx, tx, user.UserID); errors.Is(err, db.ErrNotFound) {
-			return errNoPassword
-		} else if err != nil {
+		if own, err := passwordOf(ctx, tx, user.UserID); err != nil {
 			return err
 		} else if own.Email == email {
 			return problem.Invalid("This is already the address of your account.")
