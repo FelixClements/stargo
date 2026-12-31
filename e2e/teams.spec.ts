@@ -91,6 +91,8 @@ test("somebody with an account signs in to join, and then has two teams", async 
 
   await uma.getByRole("link", { name: "Go to the app" }).click();
   await uma.getByRole("button", { name: "Sign out" }).click();
+  // The app goes there by itself. That would stop a page that opens at the same moment.
+  await expect(uma.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await uma.goto(withdrawn);
   await expect(uma.getByText("This invitation does not work any more.")).toBeVisible();
   // Another link in the same tab.
