@@ -31,12 +31,11 @@ response_fields() {
 }
 
 # Functions and queries that no program reaches, also public ones. A function counts only when neither the
-# Linux nor the Windows version uses it. Jobs, email, paging and money stay,
-# also when no feature uses them yet.
+# Linux nor the Windows version uses it. What core offers to features stays, also when none uses it yet.
 unused_go() {
   local tool linux windows unused
   tool=$(go tool -modfile=tools.mod -n deadcode) && linux=$(GOOS=linux "$tool" -generated ./...) && windows=$(GOOS=windows "$tool" -generated ./...) || return 1
-  unused=$(comm -12 <(sort <<<"$linux") <(sort <<<"$windows") | grep -vE '^$|^internal/(core/testdb|apptest|gen)/|: (Queries\.WithTx|Mailer\.(Send|connect)|Queue\.Enqueue|EveryTeam|Register|Percent|oneLine|EncodeCursor|DecodeCursor)$' || true)
+  unused=$(comm -12 <(sort <<<"$linux") <(sort <<<"$windows") | grep -vE '^$|^internal/(core/testdb|apptest|gen)/|: (Queries\.WithTx|Mailer\.(Send|connect)|Queue\.Enqueue|InTx|Current|EveryTeam|Register|Percent|oneLine|EncodeCursor|DecodeCursor)$' || true)
   [[ -z $unused ]] || { echo "remove what nothing uses:"; echo "$unused"; return 1; }
 }
 
