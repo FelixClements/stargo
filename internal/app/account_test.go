@@ -244,13 +244,20 @@ func TestOneAccountPerAddress(t *testing.T) {
 		}
 	}
 
-	// Somebody who makes an account with the address goes first.
+	// Somebody who makes an account with the address goes first. Whoever waits for them holds nothing
+	// else yet, so two people never wait for each other.
 	one.Want(http.StatusNoContent, "POST", account+"/address", body("email", "last@example.com"), nil)
 	token := app.Mail.Wait("last@example.com", 1).Token()
-	got := afterWaiting(t, app, func(tx db.Tx) error { return users.Lock(t.Context(), tx, "last@example.com") }, func() int {
-		return one.Send("PUT", account+"/address", body("token", token), nil)
+	answer := make(chan int, 1)
+	inCore(t, app, func(tx db.Tx) error {
+		if err := users.Lock(t.Context(), tx, "last@example.com"); err != nil {
+			return err
+		}
+		go func() { answer <- one.Send("PUT", account+"/address", body("token", token), nil) }()
+		time.Sleep(300 * time.Millisecond)
+		return users.HoldForChange(t.Context(), tx, one.UserID)
 	})
-	if got != http.StatusNoContent {
+	if got := <-answer; got != http.StatusNoContent {
 		t.Errorf("got status %d", got)
 	}
 }

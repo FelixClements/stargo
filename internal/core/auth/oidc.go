@@ -179,10 +179,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	if started.Purpose == toProve {
 		err = a.proveAgain(r, started, identity, provenAt)
 	} else {
-		var cookie *http.Cookie
-		if cookie, err = a.signIn(r, identity, provenAt); err == nil {
-			http.SetCookie(w, cookie)
-		}
+		err = a.signIn(w, r, identity, provenAt)
 	}
 	if err != nil {
 		a.refuse(w, r, err)
@@ -191,9 +188,9 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, safePath(started.Next), http.StatusSeeOther)
 }
 
-func (a *Auth) signIn(r *http.Request, identity users.Identity, provenAt time.Time) (*http.Cookie, error) {
+func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, identity users.Identity, provenAt time.Time) error {
 	ctx := r.Context()
-	return db.InCore(ctx, a.database, func(tx db.Tx) (*http.Cookie, error) {
+	cookie, err := db.InCore(ctx, a.database, func(tx db.Tx) (*http.Cookie, error) {
 		userID, err := users.SaveSignIn(ctx, tx, identity, a.welcome)
 		if err != nil {
 			return nil, err
@@ -205,6 +202,10 @@ func (a *Auth) signIn(r *http.Request, identity users.Identity, provenAt time.Ti
 		slog.InfoContext(ctx, "signed in", "user_id", userID, "admin", user.IsAdmin())
 		return a.newSession(ctx, tx, a.visitor(r), userID, a.config.SSOSession, provenAt)
 	})
+	if err == nil {
+		http.SetCookie(w, cookie)
+	}
+	return err
 }
 
 var (

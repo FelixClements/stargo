@@ -503,9 +503,9 @@ for name, test, path, old, new in [
 
 @mistake("link that is made after its check", r"FAIL.*TestLinkForAnAddress")
 def _(app):
-    save, count = "a.saveLink(ctx, tx, email, forAddress, &user.UserID)", "\t\treturn limits.CountIn(ctx, tx, emailLimits(ctx, email, forAddress)...)\n\t})\n"
+    save, count = "a.saveLink(ctx, tx, email, forAddress, &userID)", "\t\treturn limits.CountIn(ctx, tx, emailLimits(ctx, email, forAddress)...)\n\t})\n"
     app.replace(ACCOUNT, "\treturn api.AccountApiChangeAddress204Response{}, a.change(", "\terr = a.change(")
-    app.replace(ACCOUNT, f"\t\tif err := {save}; err != nil {{\n\t\t\treturn err\n\t\t}}\n{count}", f"{count}\tif err != nil {{\n\t\treturn nil, err\n\t}}\n\tuser := users.Current(ctx)\n"
+    app.replace(ACCOUNT, f"\t\tif err := {save}; err != nil {{\n\t\t\treturn err\n\t\t}}\n{count}", f"{count}\tif err != nil {{\n\t\treturn nil, err\n\t}}\n\tuserID := users.Current(ctx).UserID\n"
                 f"\t_, err = db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {{ return none{{}}, {save} }})\n\treturn api.AccountApiChangeAddress204Response{{}}, err\n")
 
 

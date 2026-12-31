@@ -29,21 +29,15 @@ var errNoPassword = problem.New(http.StatusConflict, "no_password", "This accoun
 // change runs fn for an account that the person who asks may change now: they showed not long ago
 // who they are, and their session still works. All such changes take turns.
 //
-// It locks the address of the account and the given ones, because somebody may be using a link for
-// them. The locks are in the order that internal/core/users/access.go describes.
-func (a *Auth) change(ctx context.Context, fn func(tx db.Tx, user users.Person) error, addresses ...string) error {
+// An address that the account gets is locked here already, because of the order of the locks that
+// internal/core/users/access.go describes.
+func (a *Auth) change(ctx context.Context, fn func(tx db.Tx, userID uuid.UUID) error, addresses ...string) error {
 	id := users.Current(ctx).UserID
 	_, err := db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {
 		if err := users.LockAccounts(ctx, tx); err != nil {
 			return none{}, err
 		}
-		own, err := users.AddressOf(ctx, tx, id)
-		if err != nil {
-			return none{}, err
-		}
-		addresses = append(addresses, own)
-		slices.Sort(addresses)
-		for _, address := range slices.Compact(addresses) {
+		for _, address := range addresses {
 			if err := users.Lock(ctx, tx, address); err != nil {
 				return none{}, err
 			}
@@ -54,11 +48,7 @@ func (a *Auth) change(ctx context.Context, fn func(tx db.Tx, user users.Person) 
 		if err := a.checkProof(ctx, tx); err != nil {
 			return none{}, err
 		}
-		user, err := users.Get(ctx, tx, id)
-		if err != nil {
-			return none{}, err
-		}
-		return none{}, fn(tx, user)
+		return none{}, fn(tx, id)
 	})
 	return err
 }
@@ -174,28 +164,28 @@ func prove(ctx context.Context, tx db.Tx, userID uuid.UUID, session string, at t
 
 func (a *Auth) AccountApiChangePassword(ctx context.Context, request api.AccountApiChangePasswordRequestObject) (api.AccountApiChangePasswordResponseObject, error) {
 	// First without the slow work, for somebody who may not do this at all.
-	if err := a.change(ctx, func(db.Tx, users.Person) error { return nil }); err != nil {
+	if err := a.change(ctx, func(db.Tx, uuid.UUID) error { return nil }); err != nil {
 		return nil, err
 	}
 	hash, err := hashPassword(ctx, request.Body.Password)
 	if err != nil {
 		return nil, err
 	}
-	return api.AccountApiChangePassword204Response{}, a.change(ctx, func(tx db.Tx, user users.Person) error {
-		if _, err := passwordOf(ctx, tx, user.UserID); err != nil {
+	return api.AccountApiChangePassword204Response{}, a.change(ctx, func(tx db.Tx, userID uuid.UUID) error {
+		if _, err := passwordOf(ctx, tx, userID); err != nil {
 			return err
 		}
-		if err := a.notify(ctx, tx, user.UserID, aboutPassword); err != nil {
+		if err := a.notify(ctx, tx, userID, aboutPassword); err != nil {
 			return err
 		}
 		q := queries.New(tx)
-		if err := q.DeleteEmailLinksOf(ctx, &user.UserID); err != nil {
+		if err := q.DeleteEmailLinksOf(ctx, &userID); err != nil {
 			return fmt.Errorf("delete links of user: %w", err)
 		}
-		if err := a.endOtherSessions(ctx, tx, user.UserID); err != nil {
+		if err := a.endOtherSessions(ctx, tx, userID); err != nil {
 			return err
 		}
-		return q.SetPassword(ctx, queries.SetPasswordParams{UserID: user.UserID, Hash: hash, Now: db.Now()})
+		return q.SetPassword(ctx, queries.SetPasswordParams{UserID: userID, Hash: hash, Now: db.Now()})
 	})
 }
 
@@ -221,23 +211,20 @@ func (a *Auth) AccountApiEndSession(ctx context.Context, request api.AccountApiE
 }
 
 func (a *Auth) AccountApiDelete(ctx context.Context, request api.AccountApiDeleteRequestObject) (api.AccountApiDeleteResponseObject, error) {
-	err := a.change(ctx, func(tx db.Tx, user users.Person) error {
-		if err := users.KeepAdministrator(ctx, tx, user.UserID, a.ways()); err != nil {
+	err := a.change(ctx, func(tx db.Tx, userID uuid.UUID) error {
+		if err := users.KeepAdministrator(ctx, tx, userID, a.ways()); err != nil {
 			return err
 		}
-		if err := a.notify(ctx, tx, user.UserID, aboutDeletion); err != nil {
+		if err := a.notify(ctx, tx, userID, aboutDeletion); err != nil {
 			return err
 		}
-		if err := teams.LeaveAll(ctx, tx, user.UserID, request.Body.Teams); err != nil {
+		if err := teams.LeaveAll(ctx, tx, userID, request.Body.Teams); err != nil {
 			return err
 		}
-		if err := forgetAddress(ctx, tx, user.UserID); err != nil {
+		if err := forgetAddress(ctx, tx, userID); err != nil {
 			return err
 		}
-		if err := queries.New(tx).DeleteEmailLinksOf(ctx, &user.UserID); err != nil {
-			return fmt.Errorf("delete links of user: %w", err)
-		}
-		return users.Delete(ctx, tx, user.UserID)
+		return users.Delete(ctx, tx, userID)
 	})
 	if err != nil {
 		return nil, err
@@ -266,13 +253,13 @@ func (a *Auth) AccountApiChangeAddress(ctx context.Context, request api.AccountA
 	if err != nil {
 		return nil, err
 	}
-	return api.AccountApiChangeAddress204Response{}, a.change(ctx, func(tx db.Tx, user users.Person) error {
-		if own, err := passwordOf(ctx, tx, user.UserID); err != nil {
+	return api.AccountApiChangeAddress204Response{}, a.change(ctx, func(tx db.Tx, userID uuid.UUID) error {
+		if own, err := passwordOf(ctx, tx, userID); err != nil {
 			return err
 		} else if own.Email == email {
 			return problem.Invalid("This is already the address of your account.")
 		}
-		if err := a.saveLink(ctx, tx, email, forAddress, &user.UserID); err != nil {
+		if err := a.saveLink(ctx, tx, email, forAddress, &userID); err != nil {
 			return err
 		}
 		return limits.CountIn(ctx, tx, emailLimits(ctx, email, forAddress)...)
@@ -299,10 +286,7 @@ func (a *Auth) findAddressLink(ctx context.Context, token string) (string, error
 
 func (a *Auth) AccountApiOpenAddress(ctx context.Context, request api.AccountApiOpenAddressRequestObject) (api.AccountApiOpenAddressResponseObject, error) {
 	email, err := a.findAddressLink(ctx, request.Body.Token)
-	if err != nil {
-		return nil, err
-	}
-	return api.AccountApiOpenAddress200JSONResponse{Email: email}, nil
+	return api.AccountApiOpenAddress200JSONResponse{Email: email}, err
 }
 
 func (a *Auth) AccountApiConfirmAddress(ctx context.Context, request api.AccountApiConfirmAddressRequestObject) (api.AccountApiConfirmAddressResponseObject, error) {
@@ -310,7 +294,7 @@ func (a *Auth) AccountApiConfirmAddress(ctx context.Context, request api.Account
 	if err != nil {
 		return nil, err
 	}
-	return api.AccountApiConfirmAddress204Response{}, a.change(ctx, func(tx db.Tx, user users.Person) error {
+	return api.AccountApiConfirmAddress204Response{}, a.change(ctx, func(tx db.Tx, userID uuid.UUID) error {
 		q := queries.New(tx)
 		_, err := q.UseEmailLink(ctx, queries.UseEmailLinkParams{TokenHash: secret.Hash(request.Body.Token), Now: db.Now()})
 		if err := db.Found(err, "use link"); errors.Is(err, db.ErrNotFound) {
@@ -321,22 +305,22 @@ func (a *Auth) AccountApiConfirmAddress(ctx context.Context, request api.Account
 		if err := users.TakeAddress(ctx, tx, email, users.WithPassword); err != nil {
 			return err
 		}
-		if err := a.notify(ctx, tx, user.UserID, aboutAddress); err != nil {
+		if err := a.notify(ctx, tx, userID, aboutAddress); err != nil {
 			return err
 		}
-		if err := q.DeleteEmailLinksOf(ctx, &user.UserID); err != nil {
+		if err := q.DeleteEmailLinksOf(ctx, &userID); err != nil {
 			return fmt.Errorf("delete links of user: %w", err)
 		}
 		if err := q.DeleteEmailLinks(ctx, email); err != nil {
 			return fmt.Errorf("delete links: %w", err)
 		}
-		if err := forgetAddress(ctx, tx, user.UserID); err != nil {
+		if err := forgetAddress(ctx, tx, userID); err != nil {
 			return err
 		}
-		if err := q.SetPasswordAddress(ctx, queries.SetPasswordAddressParams{UserID: user.UserID, Email: email}); err != nil {
+		if err := q.SetPasswordAddress(ctx, queries.SetPasswordAddressParams{UserID: userID, Email: email}); err != nil {
 			return fmt.Errorf("save address: %w", err)
 		}
-		return users.SetAddress(ctx, tx, user.UserID, email)
+		return users.SetAddress(ctx, tx, userID, email)
 	}, email)
 }
 

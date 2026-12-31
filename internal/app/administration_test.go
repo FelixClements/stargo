@@ -303,18 +303,23 @@ func TestLastAdministratorWithAnotherService(t *testing.T) {
 	goes(http.StatusNoContent)
 }
 
-// With one team for everybody, only an administrator makes another. Here somebody loses these rights
-// a moment earlier.
-func TestTeamOfSomebodyWhoWasAdministrator(t *testing.T) {
+// The sign-in service takes rights away a moment earlier, through another browser, so this session
+// goes on. With one team for everybody, only an administrator makes another.
+func TestRightsThatJustEnded(t *testing.T) {
 	t.Setenv("NEW_USERS", "shared-team")
 	app := apptest.NewWith(t, apptest.Everything, teams.LoadConfig(config.NewEnv()))
-	create := func() int { return app.Admin.Send("POST", "/api/v1/teams", body("name", "Another"), nil) }
-	if got := create(); got != http.StatusCreated {
-		t.Fatalf("got status %d for an administrator", got)
-	}
-	got := afterWaiting(t, app, func(tx db.Tx) error { return users.RemoveAdministrator(t.Context(), tx, app.Admin.UserID) }, create)
-	if got != http.StatusForbidden {
-		t.Errorf("got status %d, want 403", got)
+	for name, act := range map[string]func() int{
+		"blocks somebody": func() int { return app.Admin.Send("PUT", admin(app.Member, "/block"), "", nil) },
+		"makes a team":    func() int { return app.Admin.Send("POST", "/api/v1/teams", body("name", "Another"), nil) },
+	} {
+		got := afterWaiting(t, app, func(tx db.Tx) error {
+			_, err := users.UpdateIdentity(t.Context(), tx, users.Identity{Issuer: "test", Subject: "admin", Email: "admin@example.com", EmailVerified: new(true), Name: "admin", IsAdmin: false})
+			return errors.Join(err, users.LockAccounts(t.Context(), tx))
+		}, act)
+		change(t, app, "UPDATE identities SET is_admin = true WHERE subject = 'admin'")
+		if again := act(); got != http.StatusForbidden || again >= 400 {
+			t.Errorf("%s: got status %d, want 403, and with the rights %d", name, got, again)
+		}
 	}
 }
 
