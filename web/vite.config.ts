@@ -21,5 +21,5 @@ export default defineConfig({
     // The browser sees one address, so cookies work as in production.
     proxy: { "/api": server, "/auth": server },
   },
-  test: { environment: "jsdom", include: ["src/**/*.test.tsx"] },
+  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"] },
 });

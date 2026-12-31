@@ -73,7 +73,7 @@ func TestJobsWorkForTheirTeam(t *testing.T) {
 		teamOf[id] = true
 		members = append(members, database.Team(id, user))
 	}
-	queue, err := New(Deps{Database: database, Mail: mail.New(mail.Config{}), PublicURL: ""})
+	queue, err := New(Deps{Database: database, Mail: mail.New(mail.Config{}, ""), PublicURL: ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +122,69 @@ func TestJobsWorkForTheirTeam(t *testing.T) {
 	}
 	if len(done) > 0 {
 		t.Errorf("a job without a team ran: %v", <-done)
+	}
+}
+
+// Somebody leaves the team while a job that they caused waits.
+func TestJobOfSomebodyWhoLeft(t *testing.T) {
+	database := testdb.New(t)
+	owner, member := testdb.NewUser(t, database, "owner", false).UserID, testdb.NewUser(t, database, "member", false).UserID
+	queue, err := New(Deps{Database: database, Mail: mail.New(mail.Config{}, ""), PublicURL: ""})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inCore := func(fn func(tx db.Tx) (uuid.UUID, error)) uuid.UUID {
+		t.Helper()
+		id, err := db.InCore(t.Context(), database, fn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	team := inCore(func(tx db.Tx) (uuid.UUID, error) {
+		id, err := teams.Create(t.Context(), tx, "team", owner)
+		if err != nil {
+			return id, err
+		}
+		return id, teams.Add(t.Context(), tx, id, member, teams.RoleMember)
+	})
+	add := func(user uuid.UUID, number int) {
+		_, err := db.InTx(t.Context(), database.Team(team, user), func(tx db.Tx) (struct{}, error) {
+			return struct{}{}, queue.Enqueue(t.Context(), tx, testJob{Number: number})
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(member, 1)
+	add(owner, 2)
+	inCore(func(tx db.Tx) (uuid.UUID, error) { return team, teams.Remove(t.Context(), tx, team, member) })
+	if err := queue.Start(context.WithoutCancel(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]int{}
+	for range 200 {
+		inCore(func(tx db.Tx) (uuid.UUID, error) {
+			clear(states)
+			var cancelled, completed int
+			err := tx.QueryRow(t.Context(), `SELECT count(*) FILTER (WHERE state = 'cancelled'), count(*) FILTER (WHERE state = 'completed')
+				FROM river_job WHERE kind = 'test_job'`).Scan(&cancelled, &completed)
+			states["cancelled"], states["completed"] = cancelled, completed
+			return team, err
+		})
+		if states["cancelled"]+states["completed"] == 2 {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if err := queue.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if states["cancelled"] != 1 || states["completed"] != 1 {
+		t.Errorf("got %v, want only the job of the owner to run", states)
+	}
+	for len(done) > 0 {
+		<-done
 	}
 }
 

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorMessage } from "@/core/error-message";
-import { useTeam } from "@/core/team";
+import { useTeam } from "@/core/team/team";
 import { type [[.Type]], [[.Vars]]Query, useDelete[[.Type]], useSave[[.Type]] } from "./queries";
 
 export function [[.Types]]Page() {

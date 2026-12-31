@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -15,6 +16,7 @@ import (
 	validator "github.com/oapi-codegen/nethttp-middleware"
 
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/problem"
 	"example.com/myapp/internal/core/server"
 	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/users"
@@ -31,10 +33,16 @@ var (
 	errForbidden       = errors.New("not allowed")
 )
 
+// SignIn finds out who sends a request, and knows which ways to sign in the app offers.
+type SignIn interface {
+	Identify(r *http.Request) (context.Context, error)
+	Offers(what string) bool
+}
+
 // NewHandler returns the handler for /api/. Each request passes these checks in
 // order: signed in (401), member of the team (404), allowed (403), valid (400), and then the handler.
-func NewHandler(handlers api.StrictServerInterface, database *db.Database, identify func(*http.Request) (context.Context, error)) (http.Handler, error) {
-	contract, err := Load()
+func NewHandler(handlers api.StrictServerInterface, database *db.Database, signIn SignIn) (http.Handler, error) {
+	contract, err := Load(signIn.Offers)
 	if err != nil {
 		return nil, err
 	}
@@ -51,7 +59,7 @@ func NewHandler(handlers api.StrictServerInterface, database *db.Database, ident
 	})(routes)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, err := identify(r)
+		ctx, err := signIn.Identify(r)
 		if err != nil {
 			writeError(w, r, err)
 			return
@@ -63,8 +71,9 @@ func NewHandler(handlers api.StrictServerInterface, database *db.Database, ident
 }
 
 // Load reads the contract and turns each x-access level into a security
-// requirement. The app does not start when an operation has no valid level.
-func Load() (*openapi3.T, error) {
+// requirement. The app does not start when an operation has no valid level. An operation that
+// needs something that the app does not offer is left out, so its address does not exist.
+func Load(offers func(what string) bool) (*openapi3.T, error) {
 	contract, err := openapi3.NewLoader().LoadFromData(spec.OpenAPI)
 	if err != nil {
 		return nil, fmt.Errorf("read API contract: %w", err)
@@ -75,6 +84,10 @@ func Load() (*openapi3.T, error) {
 	}}
 	for path, item := range contract.Paths.Map() {
 		for method, operation := range item.Operations() {
+			if needed, _ := operation.Extensions["x-needs"].(string); needed != "" && !offers(needed) {
+				item.SetOperation(method, nil)
+				continue
+			}
 			switch level, _ := operation.Extensions["x-access"].(string); level {
 			case "public":
 				operation.Security = &openapi3.SecurityRequirements{}
@@ -83,6 +96,9 @@ func Load() (*openapi3.T, error) {
 			default:
 				return nil, fmt.Errorf("%s %s has no valid access level", method, path)
 			}
+		}
+		if len(item.Operations()) == 0 {
+			contract.Paths.Delete(path)
 		}
 	}
 	return contract, nil
@@ -129,7 +145,13 @@ func checkAccess(database *db.Database) openapi3filter.AuthenticationFunc {
 // writeError turns the error of a handler into a Problem.
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var conflict db.VersionConflictError
+	var refused problem.Error
 	switch {
+	case errors.As(err, &refused):
+		if refused.Wait > 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(int(refused.Wait.Seconds())+1))
+		}
+		writeProblem(w, r, refused.Status, refused.Code, refused.Title, nil)
 	case errors.Is(err, db.ErrNotFound):
 		writeProblem(w, r, http.StatusNotFound, "not_found", "Not found", nil)
 	case errors.Is(err, teams.ErrNotAllowed):

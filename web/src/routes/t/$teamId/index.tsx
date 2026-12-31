@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { meQuery } from "@/core/queries";
-import { useTeam } from "@/core/team";
+import { useTeam } from "@/core/team/team";
 
 export const Route = createFileRoute("/t/$teamId/")({ component: HomePage });
 

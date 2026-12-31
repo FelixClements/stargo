@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
-import type { Schemas } from "./client";
-import { meQuery } from "./queries";
+import type { Schemas } from "@/core/client";
+import { meQuery } from "@/core/queries";
 
 /** The team in the address, for pages in routes/t/$teamId. Its layout shows them only to people in the team. */
 export function useTeam(): Schemas["MyTeam"] {

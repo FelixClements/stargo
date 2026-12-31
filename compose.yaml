@@ -36,9 +36,11 @@ services:
       # Caddy is in this network, so the app believes its X-Forwarded-For header.
       TRUSTED_PROXIES: 172.30.77.0/24
       METRICS_ADDR: ":9090"
-      OIDC_ISSUER: ${OIDC_ISSUER:?}
-      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?}
-      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?}
+      SIGN_IN: ${SIGN_IN:-}
+      SIGN_UP: ${SIGN_UP:-}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
       OIDC_SCOPES: ${OIDC_SCOPES:-}
       OIDC_ADMIN_CLAIM: ${OIDC_ADMIN_CLAIM:-}
       OIDC_ADMIN_VALUE: ${OIDC_ADMIN_VALUE:-}

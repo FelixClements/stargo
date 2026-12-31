@@ -3,7 +3,7 @@ import { expectToFit, signInAs } from "./sign-in";
 
 test("a member adds, changes, finds and deletes an item", async ({ page }) => {
   const name = `Bicycle ${Date.now()}`;
-  await signInAs(page, "user");
+  await signInAs(page, "Uma User");
   await page.getByRole("link", { name: "Items" }).click();
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Quantity").fill("3");

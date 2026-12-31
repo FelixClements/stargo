@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
+	"github.com/google/uuid"
 
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
@@ -86,8 +88,8 @@ func newProvider(t *testing.T) *provider {
 func (p *provider) auth(database *db.Database) *Auth {
 	return New(config.Config{PublicURL: "https://app.example.com"}, Config{
 		Issuer: p.URL, ClientID: "app", ClientSecret: "secret", Scopes: []string{"openid"},
-		AdminClaim: "groups", AdminValue: "admins", SessionLifetime: time.Hour,
-	}, teams.Welcome{}, database)
+		AdminClaim: "groups", AdminValue: "admins", SSO: true, SSOSession: time.Hour,
+	}, teams.Welcome{}, database, nil)
 }
 
 func TestIDTokenChecks(t *testing.T) {
@@ -111,7 +113,7 @@ func TestIDTokenChecks(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newProvider(t)
 			test.change(p)
-			identity, err := p.auth(nil).signIn.finish(t.Context(), attempt{State: "s", Nonce: "n", Verifier: "v", Next: "/"}, "code")
+			identity, err := p.auth(nil).sso.finish(t.Context(), attempt{State: "s", Nonce: "n", Verifier: "v", Next: "/"}, "code")
 			if (err != nil) != test.wantError {
 				t.Fatalf("got error %v, want error: %v", err, test.wantError)
 			}
@@ -137,7 +139,7 @@ func visit(a *Auth, method, target string, cookies []*http.Cookie) *http.Respons
 }
 
 func TestCallbackNeedsTheBrowserThatStarted(t *testing.T) {
-	a := newProvider(t).auth(nil)
+	a := newProvider(t).auth(testdb.New(t))
 	started := visit(a, "GET", "/auth/login", nil)
 	location, err := url.Parse(started.Header.Get("Location"))
 	if err != nil || location.Query().Get("code_challenge_method") != "S256" {
@@ -221,6 +223,32 @@ func TestSignInAndOut(t *testing.T) {
 	}
 	if _, ok := user(first); ok {
 		t.Error("the session still works after revoking all sessions")
+	}
+}
+
+// Somebody new clicks twice. Both sign-ins are the same person, with one team.
+func TestFirstSignInTwiceAtTheSameMoment(t *testing.T) {
+	database := testdb.New(t)
+	var both sync.WaitGroup
+	var found [6]uuid.UUID
+	for i := range found {
+		both.Go(func() {
+			user, err := db.InCore(t.Context(), database, func(tx db.Tx) (users.Actor, error) {
+				return users.SaveSignIn(t.Context(), tx, users.Identity{
+					Issuer: "i", Subject: "s", Email: "a@example.com", EmailVerified: true, Name: "A", IsAdmin: false,
+				}, teams.Welcome{})
+			})
+			if err != nil {
+				t.Error(err)
+			}
+			found[i] = user.UserID
+		})
+	}
+	both.Wait()
+	for _, id := range found {
+		if id != found[0] {
+			t.Fatalf("got users %v, want one", found)
+		}
 	}
 }
 

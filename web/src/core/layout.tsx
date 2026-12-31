@@ -12,7 +12,7 @@ export function Layout() {
   const params = useParams({ strict: false });
   const leave = useMutation({
     mutationFn: signOut,
-    onSuccess: () => window.location.assign("/auth/login"),
+    onSuccess: () => window.location.assign("/sign-in"),
   });
 
   if (!me.data) {

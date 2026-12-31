@@ -1,33 +1,107 @@
-import { execFileSync } from "node:child_process";
-import { expect, test } from "@playwright/test";
-import { expectToFit, openAs } from "./sign-in";
+import { expect, type Page, test } from "@playwright/test";
+import { expectToFit, finishAccount, linkInEmail, openAs } from "./sign-in";
 
-// The team of admin@example.com and the user user@example.com.
-const adas = "(SELECT team_id FROM team_members JOIN users ON users.id = user_id WHERE email = 'admin@example.com')";
-const uma = "(SELECT id FROM users WHERE email = 'user@example.com')";
+const invite = (page: Page, email: string, role: string) =>
+  linkInEmail(page, email, async () => {
+    await page.getByLabel("Email address").fill(email);
+    await page.getByLabel("Role", { exact: true }).selectOption(role);
+    await page.getByRole("button", { name: "Send invitation" }).click();
+  });
 
-function sql(text: string) {
-  const compose = ["compose", "-f", "../compose.dev.yaml", "exec", "-T", "postgres"];
-  execFileSync("docker", [...compose, "psql", "-qU", "postgres", "-d", "e2e", "-v", "ON_ERROR_STOP=1", "-c", text]);
-}
+test("an owner invites people, changes their role and removes them", async ({ browser }) => {
+  const now = Date.now();
+  const ada = await openAs(browser, "Ada Admin");
+  ada.on("dialog", (dialog) => dialog.accept());
+  await ada.getByRole("link", { name: "Team" }).click();
+  await ada.getByLabel("Name of the new team").fill(`Garden ${now}`);
+  await ada.getByRole("button", { name: "Make team" }).click();
+  await expect(ada.getByText(`Team: Garden ${now}. Your role: owner.`)).toBeVisible();
+  const team = new URL(ada.url()).pathname;
+  await ada.getByRole("link", { name: "Team" }).click();
+  await expectToFit(ada);
 
-test("somebody in two teams chooses one in the menu", async ({ browser }) => {
-  const ada = await openAs(browser, "admin");
-  const page = await openAs(browser, "user");
-  await expect(page.getByLabel("Team")).toHaveCount(0);
-  await page.goto(ada.url());
-  await expect(page.getByText("This team does not exist, or you are not in it.")).toBeVisible();
+  // Somebody new makes an account with the invitation, and is only in this team.
+  const email = `nora.${now}@example.com`;
+  const nora = await (await browser.newContext()).newPage();
+  await nora.goto(await invite(ada, email, "Member"));
+  await expect(nora.getByText(`Ada Admin invites ${email} to the team Garden ${now}, as member.`)).toBeVisible();
+  await expectToFit(nora);
+  await finishAccount(nora, "Nora", "Make account and join");
+  await expect(nora.getByText(`Team: Garden ${now}. Your role: member.`)).toBeVisible();
+  await expect(nora.getByLabel("Team")).toHaveCount(0);
+  await nora.getByRole("link", { name: "Team" }).click();
+  await expect(nora.getByRole("cell", { name: "Nora (you)" })).toBeVisible();
+  await expect(nora.getByRole("button", { name: "Send invitation" })).toHaveCount(0);
 
-  sql(`INSERT INTO team_members VALUES (${adas}, ${uma}, 'member', now())`);
-  await page.goto("/");
-  await page.getByLabel("Team").selectOption("Uma User");
-  await expect(page.getByText("Team: Uma User. Your role: owner.")).toBeVisible();
-  await page.getByLabel("Team").selectOption("Ada Admin");
-  await expect(page.getByText("Team: Ada Admin. Your role: member.")).toBeVisible();
-  await expectToFit(page);
-  expect(page.url()).toBe(ada.url());
+  await ada.reload();
+  await ada.getByLabel("Role of Nora").selectOption("Manager");
+  await expect(ada.getByLabel("Role of Nora")).toBeEnabled();
+  await nora.reload();
+  await expect(nora.getByRole("button", { name: "Send invitation" })).toBeVisible();
+  await expectToFit(nora);
 
-  sql(`DELETE FROM team_members WHERE team_id = ${adas} AND user_id = ${uma}`);
-  await page.reload();
-  await expect(page.getByText("This team does not exist, or you are not in it.")).toBeVisible();
+  // The last owner cannot leave.
+  await ada.getByRole("button", { name: "Leave the team" }).click();
+  await expect(ada.getByText("A team needs an owner. Make somebody else owner first.")).toBeVisible();
+
+  await ada.getByRole("button", { name: "Remove Nora" }).click();
+  await expect(ada.getByRole("cell", { name: "Nora" })).toHaveCount(0);
+  await nora.goto(team);
+  await expect(nora.getByText("This team does not exist, or you are not in it.")).toBeVisible();
+  await nora.goto("/");
+  await expect(nora.getByRole("heading", { name: "You are not in a team yet" })).toBeVisible();
+  await expectToFit(nora);
+
+  await ada.getByLabel("Name of this team").fill(`Orchard ${now}`);
+  await ada.getByRole("button", { name: "Save name" }).click();
+  await expect(ada.getByRole("heading", { name: `Orchard ${now}` })).toBeVisible();
+  await expect(ada.getByRole("button", { name: "Delete team" })).toBeDisabled();
+  await ada.getByLabel("This deletes the team").fill(`Orchard ${now}`);
+  await ada.getByRole("button", { name: "Delete team" }).click();
+  await expect(ada.getByRole("heading", { name: "Welcome" })).toBeVisible();
+  await expect(ada.getByLabel("Team")).toHaveCount(0);
+});
+
+test("somebody with an account signs in to join, and then has two teams", async ({ browser }) => {
+  const ada = await openAs(browser, "Ada Admin");
+  const uma = await openAs(browser, "Uma User");
+  await expect(uma.getByLabel("Team")).toHaveCount(0);
+  await uma.goto(ada.url());
+  await expect(uma.getByText("This team does not exist, or you are not in it.")).toBeVisible();
+  await uma.goto("/");
+
+  await ada.getByRole("link", { name: "Team" }).click();
+  const withdrawn = await invite(ada, "uma.user@example.com", "Owner");
+  await ada.getByRole("button", { name: "Withdraw uma.user@example.com" }).click();
+  await expect(ada.getByText("uma.user@example.com")).toHaveCount(0);
+  await uma.goto(withdrawn);
+  await expect(uma.getByText("This invitation does not work any more.")).toBeVisible();
+  await expectToFit(uma);
+
+  const link = await invite(ada, "uma.user@example.com", "Member");
+  // Somebody else with this link cannot use it.
+  await ada.goto(link);
+  await ada.getByRole("button", { name: "Join the team" }).click();
+  await expect(ada.getByText("This invitation is for uma.user@example.com.")).toBeVisible();
+
+  await uma.getByRole("link", { name: "Go to the app" }).click();
+  await uma.getByRole("button", { name: "Sign out" }).click();
+  await uma.goto(link);
+  await uma.getByRole("button", { name: "Sign in to join" }).click();
+  await uma.getByLabel("Email address").fill("uma.user@example.com");
+  await uma.getByLabel("Password").fill("a long password for tests");
+  await uma.getByRole("button", { name: "Sign in", exact: true }).click();
+  await uma.getByRole("button", { name: "Join the team" }).click();
+  await expect(uma.getByText("Team: Ada Admin. Your role: member.")).toBeVisible();
+
+  await uma.getByLabel("Team").selectOption("Uma User");
+  await expect(uma.getByText("Team: Uma User. Your role: owner.")).toBeVisible();
+  await uma.getByLabel("Team").selectOption("Ada Admin");
+  await expect(uma.getByText("Team: Ada Admin. Your role: member.")).toBeVisible();
+  await expectToFit(uma);
+
+  await uma.getByRole("link", { name: "Team" }).click();
+  uma.on("dialog", (dialog) => dialog.accept());
+  await uma.getByRole("button", { name: "Leave the team" }).click();
+  await expect(uma.getByText("Team: Uma User. Your role: owner.")).toBeVisible();
 });

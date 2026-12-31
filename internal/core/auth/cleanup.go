@@ -8,20 +8,35 @@ import (
 	"github.com/riverqueue/river"
 
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/internal/queries"
 	"example.com/myapp/internal/core/jobs"
+	"example.com/myapp/internal/core/limits"
+	"example.com/myapp/internal/core/members"
 )
 
-// sessionCleanup deletes expired sessions every hour.
-type sessionCleanup struct{}
+// cleanup deletes every hour what no longer works: sessions, links, invitations and counts.
+type cleanup struct{}
 
-func (sessionCleanup) Kind() string { return "session_cleanup" }
+func (cleanup) Kind() string { return "sign_in_cleanup" }
 
 func init() {
-	jobs.RegisterCore(river.PeriodicInterval(time.Hour), sessionCleanup{}, cleanUpSessions)
+	jobs.RegisterCore(cleanUp)
+	jobs.Schedule(river.PeriodicInterval(time.Hour), cleanup{})
 }
 
-func cleanUpSessions(ctx context.Context, database *db.Database, _ sessionCleanup) error {
-	count, err := db.InCore(ctx, database, func(tx db.Tx) (int64, error) { return deleteExpiredSessions(ctx, tx) })
+func cleanUp(ctx context.Context, deps jobs.Deps, _ cleanup) error {
+	count, err := db.InCore(ctx, deps.Database, func(tx db.Tx) (int64, error) {
+		if err := queries.New(tx).DeleteExpiredEmailLinks(ctx, db.Now()); err != nil {
+			return 0, err
+		}
+		if err := members.Clean(ctx, tx); err != nil {
+			return 0, err
+		}
+		if err := limits.Clean(ctx, tx); err != nil {
+			return 0, err
+		}
+		return deleteExpiredSessions(ctx, tx)
+	})
 	if err != nil {
 		return err
 	}

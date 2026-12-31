@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,58 +18,35 @@ import (
 	"golang.org/x/oauth2"
 
 	"example.com/myapp/internal/core/config"
+	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/limits"
+	"example.com/myapp/internal/core/problem"
 	"example.com/myapp/internal/core/server"
 	"example.com/myapp/internal/core/users"
 )
 
-// Config holds the settings for single sign-on.
-type Config struct {
-	Issuer, ClientID, ClientSecret string
-	Scopes                         []string
-	// Users whose claim AdminClaim contains AdminValue are administrators.
-	AdminClaim, AdminValue string
-	SessionLifetime        time.Duration
-}
-
-func LoadConfig(env *config.Env) Config {
-	settings := Config{
-		Issuer:       env.Required("OIDC_ISSUER"),
-		ClientID:     env.Required("OIDC_CLIENT_ID"),
-		ClientSecret: env.Required("OIDC_CLIENT_SECRET"),
-		Scopes:       strings.Fields(env.Optional("OIDC_SCOPES", "openid profile email")),
-		AdminClaim:   env.Optional("OIDC_ADMIN_CLAIM", "groups"),
-		AdminValue:   env.Optional("OIDC_ADMIN_VALUE", ""),
-	}
-	lifetime, err := time.ParseDuration(env.Optional("SESSION_LIFETIME", "12h"))
-	if err != nil || lifetime < time.Minute {
-		env.Fail("SESSION_LIFETIME", "must be a duration of at least 1m, such as 12h")
-	}
-	settings.SessionLifetime = lifetime
-	return settings
-}
-
-// signIn talks to the OIDC provider. It connects at the first sign-in, so the
+// sso talks to the OIDC provider. It connects at the first sign-in, so the
 // app also starts when the provider is down.
-type signIn struct {
+type sso struct {
 	config      Config
 	redirectURL string
 	client      *http.Client
-	state       *signInState
+	state       *ssoState
 }
 
-type signInState struct {
+type ssoState struct {
 	mu       sync.Mutex
 	provider *oidc.Provider
 }
 
-func newSignIn(app config.Config, config Config) signIn {
-	return signIn{
+func newSSO(app config.Config, config Config) sso {
+	return sso{
 		config: config, redirectURL: app.PublicURL + "/auth/callback",
-		client: &http.Client{Timeout: 10 * time.Second}, state: &signInState{},
+		client: &http.Client{Timeout: 10 * time.Second}, state: &ssoState{},
 	}
 }
 
-func (s signIn) connect(ctx context.Context) (*oidc.Provider, *oauth2.Config, error) {
+func (s sso) connect(ctx context.Context) (*oidc.Provider, *oauth2.Config, error) {
 	s.state.mu.Lock()
 	defer s.state.mu.Unlock()
 	if s.state.provider == nil {
@@ -92,17 +68,37 @@ type attempt struct{ State, Nonce, Verifier, Next string }
 
 const attemptLifetime = 10 * time.Minute
 
-// Routes returns the handler for everything under /auth/.
+var ssoRequests = limits.Limit{Name: "single sign-on", Max: 60, Per: time.Minute}
+
+// Routes returns the handler for everything under /auth/. A provider sends the browser here, so
+// these are not in the contract.
 func (a *Auth) Routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /auth/login", a.login)
-	mux.HandleFunc("GET /auth/callback", a.callback)
+	if a.config.SSO {
+		mux.HandleFunc("GET /auth/login", a.limited(a.login))
+		mux.HandleFunc("GET /auth/callback", a.limited(a.callback))
+	}
 	mux.HandleFunc("POST /auth/logout", a.logout)
-	return server.LimitPerIP(60, a.app.TrustedProxies, mux)
+	return mux
+}
+
+func (a *Auth) limited(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		err := ssoRequests.Count(r.Context(), a.database, a.visitor(r).network)
+		var tooMany problem.Error
+		switch {
+		case errors.As(err, &tooMany):
+			a.fail(w, r, tooMany.Status, tooMany.Title, err)
+		case err != nil:
+			a.fail(w, r, http.StatusInternalServerError, "Signing in failed.", err)
+		default:
+			next(w, r)
+		}
+	}
 }
 
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
-	_, client, err := a.signIn.connect(r.Context())
+	_, client, err := a.sso.connect(r.Context())
 	if err != nil {
 		a.fail(w, r, http.StatusBadGateway, "The sign-in service cannot be reached. Try again in a minute.", err)
 		return
@@ -113,13 +109,13 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusInternalServerError, "Signing in failed.", err)
 		return
 	}
-	a.setCookie(w, "signin", base64.RawURLEncoding.EncodeToString(encoded), attemptLifetime)
+	http.SetCookie(w, a.cookie("signin", base64.RawURLEncoding.EncodeToString(encoded), attemptLifetime))
 	http.Redirect(w, r, client.AuthCodeURL(started.State, oidc.Nonce(started.Nonce), oauth2.S256ChallengeOption(started.Verifier)), http.StatusSeeOther)
 }
 
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	started, err := a.readAttempt(r)
-	a.setCookie(w, "signin", "", -1)
+	http.SetCookie(w, a.cookie("signin", "", -1))
 	if err != nil {
 		a.fail(w, r, http.StatusBadRequest, "This sign-in has expired or was started in another browser.", err)
 		return
@@ -128,17 +124,24 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusForbidden, "The sign-in service refused the sign-in.", errors.New(problem))
 		return
 	}
-	identity, err := a.signIn.finish(r.Context(), started, r.URL.Query().Get("code"))
+	identity, err := a.sso.finish(r.Context(), started, r.URL.Query().Get("code"))
 	if err != nil {
 		a.fail(w, r, http.StatusBadGateway, "The sign-in could not be verified.", err)
 		return
 	}
-	user, err := a.startSession(w, r, identity)
+	cookie, err := db.InCore(r.Context(), a.database, func(tx db.Tx) (*http.Cookie, error) {
+		user, err := users.SaveSignIn(r.Context(), tx, identity, a.welcome)
+		if err != nil {
+			return nil, err
+		}
+		slog.InfoContext(r.Context(), "signed in", "user_id", user.UserID, "admin", user.IsAdmin())
+		return a.newSession(r.Context(), tx, a.visitor(r), user.UserID, a.config.SSOSession)
+	})
 	if err != nil {
 		a.fail(w, r, http.StatusInternalServerError, "Signing in failed.", err)
 		return
 	}
-	slog.InfoContext(r.Context(), "signed in", "user_id", user.UserID, "admin", user.IsAdmin())
+	http.SetCookie(w, cookie)
 	http.Redirect(w, r, safePath(started.Next), http.StatusSeeOther)
 }
 
@@ -162,7 +165,7 @@ func (a *Auth) readAttempt(r *http.Request) (attempt, error) {
 }
 
 // finish exchanges the code and checks the ID token.
-func (s signIn) finish(ctx context.Context, started attempt, code string) (users.Identity, error) {
+func (s sso) finish(ctx context.Context, started attempt, code string) (users.Identity, error) {
 	provider, client, err := s.connect(ctx)
 	if err != nil {
 		return users.Identity{}, err
@@ -204,7 +207,9 @@ func (s signIn) finish(ctx context.Context, started attempt, code string) (users
 	}
 	return users.Identity{
 		Issuer: idToken.Issuer, Subject: idToken.Subject, Email: email, Name: name,
-		IsAdmin: s.config.AdminValue != "" && hasValue(claims[s.config.AdminClaim], s.config.AdminValue),
+		// Many providers of companies leave this out, because they gave out the address themselves.
+		EmailVerified: claims["email_verified"] != false && claims["email_verified"] != "false",
+		IsAdmin:       s.config.AdminValue != "" && hasValue(claims[s.config.AdminClaim], s.config.AdminValue),
 	}, nil
 }
 
@@ -248,5 +253,5 @@ func (a *Auth) fail(w http.ResponseWriter, r *http.Request, status int, message 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, "<!doctype html><title>Sign-in</title><h1>Sign-in</h1><p>%s</p><p><a href=\"/auth/login\">Try again</a></p>", message)
+	fmt.Fprintf(w, "<!doctype html><title>Sign-in</title><h1>Sign-in</h1><p>%s</p><p><a href=\"/sign-in\">Try again</a></p>", message)
 }

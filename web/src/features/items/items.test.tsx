@@ -5,7 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ItemForm } from "./item-form";
 import type { Item } from "./queries";
 
-vi.mock("@/core/team", () => ({ useTeam: () => ({ id: "team-1", name: "Team", role: "member" }) }));
+vi.mock("@/core/team/team", () => ({ useTeam: () => ({ id: "team-1", name: "Team", role: "member" }) }));
 
 const item: Item = {
   id: "0198c0de-0000-7000-8000-000000000001",

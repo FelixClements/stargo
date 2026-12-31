@@ -19,6 +19,13 @@ export const queryClient = new QueryClient({
   },
 });
 
+/** Which ways to sign in the app has. */
+export const signInQuery = queryOptions({
+  queryKey: ["sign-in"],
+  queryFn: () => unwrap(api.GET("/api/v1/sign-in")),
+  staleTime: Number.POSITIVE_INFINITY,
+});
+
 /** The signed-in user. */
 export const meQuery = queryOptions({
   queryKey: ["me"],

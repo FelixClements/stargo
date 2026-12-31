@@ -15,7 +15,8 @@
 //
 // An action adds it with Queue.Enqueue. To run it at fixed times for each team, add
 // jobs.EveryTeam(river.PeriodicInterval(24*time.Hour), itemReminder{}) to init. It then also runs
-// each time the app starts. Any job can run twice, so that must do no harm.
+// each time the app starts. Any job can run twice, so that must do no harm. A job does not run
+// when the person who caused it is no longer in the team.
 package jobs
 
 import (
@@ -56,6 +57,7 @@ var (
 	registrations []func(*river.Workers, Deps)
 	scheduled     []*river.PeriodicJob
 	everyTeam     = map[string]river.JobArgs{}
+	ofCore        = map[string]bool{}
 )
 
 // for whom a job works. It is stored with the job, outside its arguments.
@@ -80,6 +82,13 @@ func Register[T river.JobArgs](work func(ctx context.Context, job Job, args T) e
 			if err := json.Unmarshal(job.Metadata, &of); err != nil || of.TeamID == uuid.Nil {
 				return river.JobCancel(errors.New("this job has no team"))
 			}
+			if of.UserID != uuid.Nil {
+				if _, err := teams.Find(ctx, deps.Database, of.TeamID, of.UserID); errors.Is(err, db.ErrNotFound) {
+					return river.JobCancel(errors.New("the person who caused this job is no longer in the team"))
+				} else if err != nil {
+					return err
+				}
+			}
 			return work(ctx, Job{
 				Team: deps.Database.Team(of.TeamID, of.UserID), TeamID: of.TeamID, UserID: of.UserID,
 				Mail: deps.Mail, PublicURL: deps.PublicURL,
@@ -88,31 +97,29 @@ func Register[T river.JobArgs](work func(ctx context.Context, job Job, args T) e
 	})
 }
 
-// RegisterCore adds a job of core itself, which works outside the teams, and runs it at fixed times.
-func RegisterCore[T river.JobArgs](when river.PeriodicSchedule, args T, work func(context.Context, *db.Database, T) error) {
-	register(work)
-	schedule(when, args)
-}
-
-func register[T river.JobArgs](work func(context.Context, *db.Database, T) error) {
+// RegisterCore adds a job of core itself, which works outside the teams.
+func RegisterCore[T river.JobArgs](work func(ctx context.Context, deps Deps, args T) error) {
 	checkArguments[T]()
+	var args T
+	ofCore[args.Kind()] = true
 	registrations = append(registrations, func(workers *river.Workers, deps Deps) {
 		river.AddWorker(workers, &worker[T]{work: func(ctx context.Context, job *river.Job[T]) error {
-			return work(ctx, deps.Database, job.Args)
+			return work(ctx, deps, job.Args)
 		}})
 	})
 }
 
-func init() { register(addForEveryTeam) }
+func init() { RegisterCore(addForEveryTeam) }
 
 // EveryTeam runs a job of a feature at fixed times, once for each team.
 func EveryTeam(when river.PeriodicSchedule, args river.JobArgs) {
 	everyTeam[args.Kind()] = args
-	schedule(when, forEveryTeam{Job: jobKind(args.Kind())})
+	Schedule(when, forEveryTeam{Job: jobKind(args.Kind())})
 }
 
-// Only one running copy of the app adds a scheduled job each time.
-func schedule(when river.PeriodicSchedule, args river.JobArgs) {
+// Schedule runs a job of core at fixed times, and when the app starts. Only one running copy of
+// the app adds it each time.
+func Schedule(when river.PeriodicSchedule, args river.JobArgs) {
 	scheduled = append(scheduled, river.NewPeriodicJob(when,
 		func() (river.JobArgs, *river.InsertOpts) { return args, nil }, &river.PeriodicJobOpts{RunOnStart: true}))
 }
@@ -126,12 +133,12 @@ type forEveryTeam struct {
 
 func (forEveryTeam) Kind() string { return "for_every_team" }
 
-func addForEveryTeam(ctx context.Context, database *db.Database, args forEveryTeam) error {
+func addForEveryTeam(ctx context.Context, deps Deps, args forEveryTeam) error {
 	job, known := everyTeam[string(args.Job)]
 	if !known {
 		return nil // an earlier version of the app had this job
 	}
-	_, err := db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) {
+	_, err := db.InCore(ctx, deps.Database, func(tx db.Tx) (struct{}, error) {
 		ids, err := teams.IDs(ctx, tx)
 		if err != nil {
 			return struct{}{}, err
@@ -188,11 +195,11 @@ func New(deps Deps) (*Queue, error) {
 }
 
 // Enqueue adds a job in the transaction of tx, for the same team. The job runs only if the
-// transaction is saved.
+// transaction is saved. In a transaction of core, only a job of core has no team.
 func (q *Queue) Enqueue(ctx context.Context, tx db.Tx, args river.JobArgs) error {
 	raw, team, user := tx.ForJobs()
-	if team == uuid.Nil {
-		return fmt.Errorf("add job %s: the transaction has no team", args.Kind())
+	if (team == uuid.Nil) != ofCore[args.Kind()] {
+		return fmt.Errorf("add job %s: a job of a feature needs the transaction of a team, and one of core that of core", args.Kind())
 	}
 	return insert(ctx, q.client, raw, args, owner{TeamID: team, UserID: user})
 }

@@ -95,6 +95,39 @@ func (e ItemsListParamsSort) Valid() bool {
 	}
 }
 
+// EmailAddress defines model for EmailAddress.
+type EmailAddress struct {
+	Email string `json:"email"`
+}
+
+// EmailLink defines model for EmailLink.
+type EmailLink struct {
+	Email string `json:"email"`
+
+	// NewAccount A new account needs a name and a password, and a reset only a password.
+	NewAccount bool `json:"newAccount"`
+}
+
+// Invitation defines model for Invitation.
+type Invitation struct {
+	Email     string             `json:"email"`
+	ExpiresAt time.Time          `json:"expiresAt"`
+	Id        openapi_types.UUID `json:"id"`
+	InvitedBy string             `json:"invitedBy"`
+
+	// MayChange Whether the person who asks may withdraw it, or send it again.
+	MayChange bool `json:"mayChange"`
+
+	// Role What somebody may do in a team.
+	Role Role `json:"role"`
+}
+
+// Invitations defines model for Invitations.
+type Invitations struct {
+	// Invitations Sorted by email address.
+	Invitations []Invitation `json:"invitations"`
+}
+
 // Item defines model for Item.
 type Item struct {
 	// AuthorName Missing when the author is no longer in the team.
@@ -146,6 +179,16 @@ type ItemUpdate struct {
 	Version int32 `json:"version"`
 }
 
+// JoinedTeam defines model for JoinedTeam.
+type JoinedTeam struct {
+	TeamId openapi_types.UUID `json:"teamId"`
+}
+
+// LinkToken defines model for LinkToken.
+type LinkToken struct {
+	Token string `json:"token"`
+}
+
 // Me defines model for Me.
 type Me struct {
 	Email   string             `json:"email"`
@@ -164,6 +207,60 @@ type MyTeam struct {
 
 	// Role What somebody may do in a team.
 	Role Role `json:"role"`
+}
+
+// NewAccount defines model for NewAccount.
+type NewAccount struct {
+	Name string `json:"name"`
+
+	// Password Long passwords are strong. Rules about capitals and signs only make them hard to remember.
+	Password NewPassword `json:"password"`
+	Token    string      `json:"token"`
+}
+
+// NewInvitation defines model for NewInvitation.
+type NewInvitation struct {
+	Email string `json:"email"`
+
+	// Role What somebody may do in a team.
+	Role Role `json:"role"`
+}
+
+// NewPassword Long passwords are strong. Rules about capitals and signs only make them hard to remember.
+type NewPassword = string
+
+// NewTeam defines model for NewTeam.
+type NewTeam struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+// OpenInvitation defines model for OpenInvitation.
+type OpenInvitation struct {
+	Email string `json:"email"`
+
+	// HasAccount Whether this address already has an account with a password.
+	HasAccount bool   `json:"hasAccount"`
+	InvitedBy  string `json:"invitedBy"`
+
+	// Role What somebody may do in a team.
+	Role Role `json:"role"`
+
+	// SignedInAs The address of the person who is signed in, if there is one.
+	SignedInAs *string `json:"signedInAs,omitempty"`
+	Team       string  `json:"team"`
+}
+
+// PasswordChoice defines model for PasswordChoice.
+type PasswordChoice struct {
+	// Password Long passwords are strong. Rules about capitals and signs only make them hard to remember.
+	Password NewPassword `json:"password"`
+	Token    string      `json:"token"`
+}
+
+// PasswordSignIn defines model for PasswordSignIn.
+type PasswordSignIn struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
 }
 
 // Problem The one error format of the API (RFC 9457). Handlers return a Go error; internal/core/contract turns it into this.
@@ -187,6 +284,48 @@ type Problem struct {
 
 // Role What somebody may do in a team.
 type Role string
+
+// RoleChange defines model for RoleChange.
+type RoleChange struct {
+	// Role What somebody may do in a team.
+	Role Role `json:"role"`
+}
+
+// SignInOptions Which ways to sign in this app has.
+type SignInOptions struct {
+	Email bool `json:"email"`
+
+	// Mail The app can send email, so invitations work.
+	Mail bool `json:"mail"`
+
+	// SignUp Everybody may make an account with an email address.
+	SignUp bool `json:"signUp"`
+	Sso    bool `json:"sso"`
+}
+
+// TeamMember defines model for TeamMember.
+type TeamMember struct {
+	Email string `json:"email"`
+
+	// MayChange Whether the person who asks may change the role and remove this person.
+	MayChange bool   `json:"mayChange"`
+	Name      string `json:"name"`
+
+	// Role What somebody may do in a team.
+	Role   Role               `json:"role"`
+	UserId openapi_types.UUID `json:"userId"`
+}
+
+// TeamMembers defines model for TeamMembers.
+type TeamMembers struct {
+	// Members Sorted by name.
+	Members []TeamMember `json:"members"`
+}
+
+// TeamName defines model for TeamName.
+type TeamName struct {
+	Name string `json:"name"`
+}
 
 // InTeam defines model for InTeam.
 type InTeam = openapi_types.UUID
@@ -215,17 +354,104 @@ type ItemsListParamsDirection string
 // ItemsListParamsSort defines parameters for ItemsList.
 type ItemsListParamsSort string
 
+// InvitationApiOpenJSONRequestBody defines body for InvitationApiOpen for application/json ContentType.
+type InvitationApiOpenJSONRequestBody = LinkToken
+
+// InvitationApiAcceptJSONRequestBody defines body for InvitationApiAccept for application/json ContentType.
+type InvitationApiAcceptJSONRequestBody = LinkToken
+
+// InvitationApiCreateAccountJSONRequestBody defines body for InvitationApiCreateAccount for application/json ContentType.
+type InvitationApiCreateAccountJSONRequestBody = NewAccount
+
+// SignInApiForgotPasswordJSONRequestBody defines body for SignInApiForgotPassword for application/json ContentType.
+type SignInApiForgotPasswordJSONRequestBody = EmailAddress
+
+// SignInApiOpenLinkJSONRequestBody defines body for SignInApiOpenLink for application/json ContentType.
+type SignInApiOpenLinkJSONRequestBody = LinkToken
+
+// SignInApiCreateAccountJSONRequestBody defines body for SignInApiCreateAccount for application/json ContentType.
+type SignInApiCreateAccountJSONRequestBody = NewAccount
+
+// SignInApiChoosePasswordJSONRequestBody defines body for SignInApiChoosePassword for application/json ContentType.
+type SignInApiChoosePasswordJSONRequestBody = PasswordChoice
+
+// SignInApiSignUpJSONRequestBody defines body for SignInApiSignUp for application/json ContentType.
+type SignInApiSignUpJSONRequestBody = EmailAddress
+
+// SignInApiWithPasswordJSONRequestBody defines body for SignInApiWithPassword for application/json ContentType.
+type SignInApiWithPasswordJSONRequestBody = PasswordSignIn
+
+// TeamsApiCreateJSONRequestBody defines body for TeamsApiCreate for application/json ContentType.
+type TeamsApiCreateJSONRequestBody = TeamName
+
+// TeamsApiRenameJSONRequestBody defines body for TeamsApiRename for application/json ContentType.
+type TeamsApiRenameJSONRequestBody = TeamName
+
+// InvitationsApiCreateJSONRequestBody defines body for InvitationsApiCreate for application/json ContentType.
+type InvitationsApiCreateJSONRequestBody = NewInvitation
+
 // ItemsCreateJSONRequestBody defines body for ItemsCreate for application/json ContentType.
 type ItemsCreateJSONRequestBody = ItemFields
 
 // ItemsUpdateJSONRequestBody defines body for ItemsUpdate for application/json ContentType.
 type ItemsUpdateJSONRequestBody = ItemUpdate
 
+// MembersApiChangeRoleJSONRequestBody defines body for MembersApiChangeRole for application/json ContentType.
+type MembersApiChangeRoleJSONRequestBody = RoleChange
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 
+	// (POST /api/v1/invitation)
+	InvitationApiOpen(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/invitation/accept)
+	InvitationApiAccept(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/invitation/new-account)
+	InvitationApiCreateAccount(w http.ResponseWriter, r *http.Request)
+
 	// (GET /api/v1/me)
 	MeApiGet(w http.ResponseWriter, r *http.Request)
+
+	// (GET /api/v1/sign-in)
+	SignInApiOptions(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/sign-in/forgotten-password)
+	SignInApiForgotPassword(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/sign-in/link)
+	SignInApiOpenLink(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/sign-in/link/new-account)
+	SignInApiCreateAccount(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/sign-in/link/new-password)
+	SignInApiChoosePassword(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/sign-in/new-account)
+	SignInApiSignUp(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/sign-in/password)
+	SignInApiWithPassword(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/teams)
+	TeamsApiCreate(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /api/v1/teams/{teamId})
+	TeamsApiDelete(w http.ResponseWriter, r *http.Request, teamId InTeam)
+
+	// (PUT /api/v1/teams/{teamId})
+	TeamsApiRename(w http.ResponseWriter, r *http.Request, teamId InTeam)
+
+	// (GET /api/v1/teams/{teamId}/invitations)
+	InvitationsApiList(w http.ResponseWriter, r *http.Request, teamId InTeam)
+
+	// (POST /api/v1/teams/{teamId}/invitations)
+	InvitationsApiCreate(w http.ResponseWriter, r *http.Request, teamId InTeam)
+
+	// (DELETE /api/v1/teams/{teamId}/invitations/{id})
+	InvitationsApiDelete(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID)
 
 	// (GET /api/v1/teams/{teamId}/items)
 	ItemsList(w http.ResponseWriter, r *http.Request, teamId InTeam, params ItemsListParams)
@@ -241,6 +467,15 @@ type ServerInterface interface {
 
 	// (PUT /api/v1/teams/{teamId}/items/{id})
 	ItemsUpdate(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID)
+
+	// (GET /api/v1/teams/{teamId}/members)
+	MembersApiList(w http.ResponseWriter, r *http.Request, teamId InTeam)
+
+	// (DELETE /api/v1/teams/{teamId}/members/{id})
+	MembersApiRemove(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID)
+
+	// (PUT /api/v1/teams/{teamId}/members/{id})
+	MembersApiChangeRole(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -252,11 +487,304 @@ type ServerInterfaceWrapper struct {
 
 type MiddlewareFunc func(http.Handler) http.Handler
 
+// InvitationApiOpen operation middleware
+func (siw *ServerInterfaceWrapper) InvitationApiOpen(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InvitationApiOpen(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InvitationApiAccept operation middleware
+func (siw *ServerInterfaceWrapper) InvitationApiAccept(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InvitationApiAccept(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InvitationApiCreateAccount operation middleware
+func (siw *ServerInterfaceWrapper) InvitationApiCreateAccount(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InvitationApiCreateAccount(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // MeApiGet operation middleware
 func (siw *ServerInterfaceWrapper) MeApiGet(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.MeApiGet(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignInApiOptions operation middleware
+func (siw *ServerInterfaceWrapper) SignInApiOptions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignInApiOptions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignInApiForgotPassword operation middleware
+func (siw *ServerInterfaceWrapper) SignInApiForgotPassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignInApiForgotPassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignInApiOpenLink operation middleware
+func (siw *ServerInterfaceWrapper) SignInApiOpenLink(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignInApiOpenLink(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignInApiCreateAccount operation middleware
+func (siw *ServerInterfaceWrapper) SignInApiCreateAccount(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignInApiCreateAccount(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignInApiChoosePassword operation middleware
+func (siw *ServerInterfaceWrapper) SignInApiChoosePassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignInApiChoosePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignInApiSignUp operation middleware
+func (siw *ServerInterfaceWrapper) SignInApiSignUp(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignInApiSignUp(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SignInApiWithPassword operation middleware
+func (siw *ServerInterfaceWrapper) SignInApiWithPassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SignInApiWithPassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TeamsApiCreate operation middleware
+func (siw *ServerInterfaceWrapper) TeamsApiCreate(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TeamsApiCreate(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TeamsApiDelete operation middleware
+func (siw *ServerInterfaceWrapper) TeamsApiDelete(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TeamsApiDelete(w, r, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TeamsApiRename operation middleware
+func (siw *ServerInterfaceWrapper) TeamsApiRename(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TeamsApiRename(w, r, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InvitationsApiList operation middleware
+func (siw *ServerInterfaceWrapper) InvitationsApiList(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InvitationsApiList(w, r, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InvitationsApiCreate operation middleware
+func (siw *ServerInterfaceWrapper) InvitationsApiCreate(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InvitationsApiCreate(w, r, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// InvitationsApiDelete operation middleware
+func (siw *ServerInterfaceWrapper) InvitationsApiDelete(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.InvitationsApiDelete(w, r, teamId, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -491,6 +1019,102 @@ func (siw *ServerInterfaceWrapper) ItemsUpdate(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// MembersApiList operation middleware
+func (siw *ServerInterfaceWrapper) MembersApiList(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MembersApiList(w, r, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MembersApiRemove operation middleware
+func (siw *ServerInterfaceWrapper) MembersApiRemove(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MembersApiRemove(w, r, teamId, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MembersApiChangeRole operation middleware
+func (siw *ServerInterfaceWrapper) MembersApiChangeRole(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MembersApiChangeRole(w, r, teamId, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -611,14 +1235,156 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/invitation", wrapper.InvitationApiOpen)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/invitation/accept", wrapper.InvitationApiAccept)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/invitation/new-account", wrapper.InvitationApiCreateAccount)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/me", wrapper.MeApiGet)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/sign-in", wrapper.SignInApiOptions)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sign-in/forgotten-password", wrapper.SignInApiForgotPassword)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sign-in/link", wrapper.SignInApiOpenLink)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sign-in/link/new-account", wrapper.SignInApiCreateAccount)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sign-in/link/new-password", wrapper.SignInApiChoosePassword)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sign-in/new-account", wrapper.SignInApiSignUp)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/sign-in/password", wrapper.SignInApiWithPassword)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/teams", wrapper.TeamsApiCreate)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/teams/{teamId}", wrapper.TeamsApiDelete)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/teams/{teamId}", wrapper.TeamsApiRename)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/invitations", wrapper.InvitationsApiList)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/teams/{teamId}/invitations", wrapper.InvitationsApiCreate)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/teams/{teamId}/invitations/{id}", wrapper.InvitationsApiDelete)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/items", wrapper.ItemsList)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/teams/{teamId}/items", wrapper.ItemsCreate)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}", wrapper.ItemsDelete)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}", wrapper.ItemsGet)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}", wrapper.ItemsUpdate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/members", wrapper.MembersApiList)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/teams/{teamId}/members/{id}", wrapper.MembersApiRemove)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/teams/{teamId}/members/{id}", wrapper.MembersApiChangeRole)
 
 	return m
+}
+
+type InvitationApiOpenRequestObject struct {
+	Body *InvitationApiOpenJSONRequestBody
+}
+
+type InvitationApiOpenResponseObject interface {
+	VisitInvitationApiOpenResponse(w http.ResponseWriter) error
+}
+
+type InvitationApiOpen200JSONResponse OpenInvitation
+
+func (response InvitationApiOpen200JSONResponse) VisitInvitationApiOpenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvitationApiOpendefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response InvitationApiOpendefaultApplicationProblemPlusJSONResponse) VisitInvitationApiOpenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvitationApiAcceptRequestObject struct {
+	Body *InvitationApiAcceptJSONRequestBody
+}
+
+type InvitationApiAcceptResponseObject interface {
+	VisitInvitationApiAcceptResponse(w http.ResponseWriter) error
+}
+
+type InvitationApiAccept200JSONResponse JoinedTeam
+
+func (response InvitationApiAccept200JSONResponse) VisitInvitationApiAcceptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvitationApiAcceptdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response InvitationApiAcceptdefaultApplicationProblemPlusJSONResponse) VisitInvitationApiAcceptResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvitationApiCreateAccountRequestObject struct {
+	Body *InvitationApiCreateAccountJSONRequestBody
+}
+
+type InvitationApiCreateAccountResponseObject interface {
+	VisitInvitationApiCreateAccountResponse(w http.ResponseWriter) error
+}
+
+type InvitationApiCreateAccount204ResponseHeaders struct {
+	SetCookie string
+}
+
+type InvitationApiCreateAccount204Response struct {
+	Headers InvitationApiCreateAccount204ResponseHeaders
+}
+
+func (response InvitationApiCreateAccount204Response) VisitInvitationApiCreateAccountResponse(w http.ResponseWriter) error {
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+type InvitationApiCreateAccountdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response InvitationApiCreateAccountdefaultApplicationProblemPlusJSONResponse) VisitInvitationApiCreateAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type MeApiGetRequestObject struct {
@@ -648,6 +1414,497 @@ type MeApiGetdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response MeApiGetdefaultApplicationProblemPlusJSONResponse) VisitMeApiGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignInApiOptionsRequestObject struct {
+}
+
+type SignInApiOptionsResponseObject interface {
+	VisitSignInApiOptionsResponse(w http.ResponseWriter) error
+}
+
+type SignInApiOptions200JSONResponse SignInOptions
+
+func (response SignInApiOptions200JSONResponse) VisitSignInApiOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignInApiOptionsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SignInApiOptionsdefaultApplicationProblemPlusJSONResponse) VisitSignInApiOptionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignInApiForgotPasswordRequestObject struct {
+	Body *SignInApiForgotPasswordJSONRequestBody
+}
+
+type SignInApiForgotPasswordResponseObject interface {
+	VisitSignInApiForgotPasswordResponse(w http.ResponseWriter) error
+}
+
+type SignInApiForgotPassword204Response struct {
+}
+
+func (response SignInApiForgotPassword204Response) VisitSignInApiForgotPasswordResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SignInApiForgotPassworddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SignInApiForgotPassworddefaultApplicationProblemPlusJSONResponse) VisitSignInApiForgotPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignInApiOpenLinkRequestObject struct {
+	Body *SignInApiOpenLinkJSONRequestBody
+}
+
+type SignInApiOpenLinkResponseObject interface {
+	VisitSignInApiOpenLinkResponse(w http.ResponseWriter) error
+}
+
+type SignInApiOpenLink200JSONResponse EmailLink
+
+func (response SignInApiOpenLink200JSONResponse) VisitSignInApiOpenLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignInApiOpenLinkdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SignInApiOpenLinkdefaultApplicationProblemPlusJSONResponse) VisitSignInApiOpenLinkResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignInApiCreateAccountRequestObject struct {
+	Body *SignInApiCreateAccountJSONRequestBody
+}
+
+type SignInApiCreateAccountResponseObject interface {
+	VisitSignInApiCreateAccountResponse(w http.ResponseWriter) error
+}
+
+type SignInApiCreateAccount204ResponseHeaders struct {
+	SetCookie string
+}
+
+type SignInApiCreateAccount204Response struct {
+	Headers SignInApiCreateAccount204ResponseHeaders
+}
+
+func (response SignInApiCreateAccount204Response) VisitSignInApiCreateAccountResponse(w http.ResponseWriter) error {
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+type SignInApiCreateAccountdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SignInApiCreateAccountdefaultApplicationProblemPlusJSONResponse) VisitSignInApiCreateAccountResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignInApiChoosePasswordRequestObject struct {
+	Body *SignInApiChoosePasswordJSONRequestBody
+}
+
+type SignInApiChoosePasswordResponseObject interface {
+	VisitSignInApiChoosePasswordResponse(w http.ResponseWriter) error
+}
+
+type SignInApiChoosePassword204ResponseHeaders struct {
+	SetCookie string
+}
+
+type SignInApiChoosePassword204Response struct {
+	Headers SignInApiChoosePassword204ResponseHeaders
+}
+
+func (response SignInApiChoosePassword204Response) VisitSignInApiChoosePasswordResponse(w http.ResponseWriter) error {
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+type SignInApiChoosePassworddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SignInApiChoosePassworddefaultApplicationProblemPlusJSONResponse) VisitSignInApiChoosePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignInApiSignUpRequestObject struct {
+	Body *SignInApiSignUpJSONRequestBody
+}
+
+type SignInApiSignUpResponseObject interface {
+	VisitSignInApiSignUpResponse(w http.ResponseWriter) error
+}
+
+type SignInApiSignUp204Response struct {
+}
+
+func (response SignInApiSignUp204Response) VisitSignInApiSignUpResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type SignInApiSignUpdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SignInApiSignUpdefaultApplicationProblemPlusJSONResponse) VisitSignInApiSignUpResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SignInApiWithPasswordRequestObject struct {
+	Body *SignInApiWithPasswordJSONRequestBody
+}
+
+type SignInApiWithPasswordResponseObject interface {
+	VisitSignInApiWithPasswordResponse(w http.ResponseWriter) error
+}
+
+type SignInApiWithPassword204ResponseHeaders struct {
+	SetCookie string
+}
+
+type SignInApiWithPassword204Response struct {
+	Headers SignInApiWithPassword204ResponseHeaders
+}
+
+func (response SignInApiWithPassword204Response) VisitSignInApiWithPasswordResponse(w http.ResponseWriter) error {
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+type SignInApiWithPassworddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SignInApiWithPassworddefaultApplicationProblemPlusJSONResponse) VisitSignInApiWithPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TeamsApiCreateRequestObject struct {
+	Body *TeamsApiCreateJSONRequestBody
+}
+
+type TeamsApiCreateResponseObject interface {
+	VisitTeamsApiCreateResponse(w http.ResponseWriter) error
+}
+
+type TeamsApiCreate201JSONResponse NewTeam
+
+func (response TeamsApiCreate201JSONResponse) VisitTeamsApiCreateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TeamsApiCreatedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response TeamsApiCreatedefaultApplicationProblemPlusJSONResponse) VisitTeamsApiCreateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TeamsApiDeleteRequestObject struct {
+	TeamId InTeam `json:"teamId"`
+}
+
+type TeamsApiDeleteResponseObject interface {
+	VisitTeamsApiDeleteResponse(w http.ResponseWriter) error
+}
+
+type TeamsApiDelete204Response struct {
+}
+
+func (response TeamsApiDelete204Response) VisitTeamsApiDeleteResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type TeamsApiDeletedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response TeamsApiDeletedefaultApplicationProblemPlusJSONResponse) VisitTeamsApiDeleteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TeamsApiRenameRequestObject struct {
+	TeamId InTeam `json:"teamId"`
+	Body   *TeamsApiRenameJSONRequestBody
+}
+
+type TeamsApiRenameResponseObject interface {
+	VisitTeamsApiRenameResponse(w http.ResponseWriter) error
+}
+
+type TeamsApiRename204Response struct {
+}
+
+func (response TeamsApiRename204Response) VisitTeamsApiRenameResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type TeamsApiRenamedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response TeamsApiRenamedefaultApplicationProblemPlusJSONResponse) VisitTeamsApiRenameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvitationsApiListRequestObject struct {
+	TeamId InTeam `json:"teamId"`
+}
+
+type InvitationsApiListResponseObject interface {
+	VisitInvitationsApiListResponse(w http.ResponseWriter) error
+}
+
+type InvitationsApiList200JSONResponse Invitations
+
+func (response InvitationsApiList200JSONResponse) VisitInvitationsApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvitationsApiListdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response InvitationsApiListdefaultApplicationProblemPlusJSONResponse) VisitInvitationsApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvitationsApiCreateRequestObject struct {
+	TeamId InTeam `json:"teamId"`
+	Body   *InvitationsApiCreateJSONRequestBody
+}
+
+type InvitationsApiCreateResponseObject interface {
+	VisitInvitationsApiCreateResponse(w http.ResponseWriter) error
+}
+
+type InvitationsApiCreate204Response struct {
+}
+
+func (response InvitationsApiCreate204Response) VisitInvitationsApiCreateResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type InvitationsApiCreatedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response InvitationsApiCreatedefaultApplicationProblemPlusJSONResponse) VisitInvitationsApiCreateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type InvitationsApiDeleteRequestObject struct {
+	TeamId InTeam             `json:"teamId"`
+	Id     openapi_types.UUID `json:"id"`
+}
+
+type InvitationsApiDeleteResponseObject interface {
+	VisitInvitationsApiDeleteResponse(w http.ResponseWriter) error
+}
+
+type InvitationsApiDelete204Response struct {
+}
+
+func (response InvitationsApiDelete204Response) VisitInvitationsApiDeleteResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type InvitationsApiDeletedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response InvitationsApiDeletedefaultApplicationProblemPlusJSONResponse) VisitInvitationsApiDeleteResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -854,11 +2111,167 @@ func (response ItemsUpdatedefaultApplicationProblemPlusJSONResponse) VisitItemsU
 	return err
 }
 
+type MembersApiListRequestObject struct {
+	TeamId InTeam `json:"teamId"`
+}
+
+type MembersApiListResponseObject interface {
+	VisitMembersApiListResponse(w http.ResponseWriter) error
+}
+
+type MembersApiList200JSONResponse TeamMembers
+
+func (response MembersApiList200JSONResponse) VisitMembersApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MembersApiListdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response MembersApiListdefaultApplicationProblemPlusJSONResponse) VisitMembersApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MembersApiRemoveRequestObject struct {
+	TeamId InTeam             `json:"teamId"`
+	Id     openapi_types.UUID `json:"id"`
+}
+
+type MembersApiRemoveResponseObject interface {
+	VisitMembersApiRemoveResponse(w http.ResponseWriter) error
+}
+
+type MembersApiRemove204Response struct {
+}
+
+func (response MembersApiRemove204Response) VisitMembersApiRemoveResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type MembersApiRemovedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response MembersApiRemovedefaultApplicationProblemPlusJSONResponse) VisitMembersApiRemoveResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MembersApiChangeRoleRequestObject struct {
+	TeamId InTeam             `json:"teamId"`
+	Id     openapi_types.UUID `json:"id"`
+	Body   *MembersApiChangeRoleJSONRequestBody
+}
+
+type MembersApiChangeRoleResponseObject interface {
+	VisitMembersApiChangeRoleResponse(w http.ResponseWriter) error
+}
+
+type MembersApiChangeRole204Response struct {
+}
+
+func (response MembersApiChangeRole204Response) VisitMembersApiChangeRoleResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type MembersApiChangeRoledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response MembersApiChangeRoledefaultApplicationProblemPlusJSONResponse) VisitMembersApiChangeRoleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 
+	// (POST /api/v1/invitation)
+	InvitationApiOpen(ctx context.Context, request InvitationApiOpenRequestObject) (InvitationApiOpenResponseObject, error)
+
+	// (POST /api/v1/invitation/accept)
+	InvitationApiAccept(ctx context.Context, request InvitationApiAcceptRequestObject) (InvitationApiAcceptResponseObject, error)
+
+	// (POST /api/v1/invitation/new-account)
+	InvitationApiCreateAccount(ctx context.Context, request InvitationApiCreateAccountRequestObject) (InvitationApiCreateAccountResponseObject, error)
+
 	// (GET /api/v1/me)
 	MeApiGet(ctx context.Context, request MeApiGetRequestObject) (MeApiGetResponseObject, error)
+
+	// (GET /api/v1/sign-in)
+	SignInApiOptions(ctx context.Context, request SignInApiOptionsRequestObject) (SignInApiOptionsResponseObject, error)
+
+	// (POST /api/v1/sign-in/forgotten-password)
+	SignInApiForgotPassword(ctx context.Context, request SignInApiForgotPasswordRequestObject) (SignInApiForgotPasswordResponseObject, error)
+
+	// (POST /api/v1/sign-in/link)
+	SignInApiOpenLink(ctx context.Context, request SignInApiOpenLinkRequestObject) (SignInApiOpenLinkResponseObject, error)
+
+	// (POST /api/v1/sign-in/link/new-account)
+	SignInApiCreateAccount(ctx context.Context, request SignInApiCreateAccountRequestObject) (SignInApiCreateAccountResponseObject, error)
+
+	// (POST /api/v1/sign-in/link/new-password)
+	SignInApiChoosePassword(ctx context.Context, request SignInApiChoosePasswordRequestObject) (SignInApiChoosePasswordResponseObject, error)
+
+	// (POST /api/v1/sign-in/new-account)
+	SignInApiSignUp(ctx context.Context, request SignInApiSignUpRequestObject) (SignInApiSignUpResponseObject, error)
+
+	// (POST /api/v1/sign-in/password)
+	SignInApiWithPassword(ctx context.Context, request SignInApiWithPasswordRequestObject) (SignInApiWithPasswordResponseObject, error)
+
+	// (POST /api/v1/teams)
+	TeamsApiCreate(ctx context.Context, request TeamsApiCreateRequestObject) (TeamsApiCreateResponseObject, error)
+
+	// (DELETE /api/v1/teams/{teamId})
+	TeamsApiDelete(ctx context.Context, request TeamsApiDeleteRequestObject) (TeamsApiDeleteResponseObject, error)
+
+	// (PUT /api/v1/teams/{teamId})
+	TeamsApiRename(ctx context.Context, request TeamsApiRenameRequestObject) (TeamsApiRenameResponseObject, error)
+
+	// (GET /api/v1/teams/{teamId}/invitations)
+	InvitationsApiList(ctx context.Context, request InvitationsApiListRequestObject) (InvitationsApiListResponseObject, error)
+
+	// (POST /api/v1/teams/{teamId}/invitations)
+	InvitationsApiCreate(ctx context.Context, request InvitationsApiCreateRequestObject) (InvitationsApiCreateResponseObject, error)
+
+	// (DELETE /api/v1/teams/{teamId}/invitations/{id})
+	InvitationsApiDelete(ctx context.Context, request InvitationsApiDeleteRequestObject) (InvitationsApiDeleteResponseObject, error)
 
 	// (GET /api/v1/teams/{teamId}/items)
 	ItemsList(ctx context.Context, request ItemsListRequestObject) (ItemsListResponseObject, error)
@@ -874,6 +2287,15 @@ type StrictServerInterface interface {
 
 	// (PUT /api/v1/teams/{teamId}/items/{id})
 	ItemsUpdate(ctx context.Context, request ItemsUpdateRequestObject) (ItemsUpdateResponseObject, error)
+
+	// (GET /api/v1/teams/{teamId}/members)
+	MembersApiList(ctx context.Context, request MembersApiListRequestObject) (MembersApiListResponseObject, error)
+
+	// (DELETE /api/v1/teams/{teamId}/members/{id})
+	MembersApiRemove(ctx context.Context, request MembersApiRemoveRequestObject) (MembersApiRemoveResponseObject, error)
+
+	// (PUT /api/v1/teams/{teamId}/members/{id})
+	MembersApiChangeRole(ctx context.Context, request MembersApiChangeRoleRequestObject) (MembersApiChangeRoleResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -918,6 +2340,99 @@ type strictHandler struct {
 	options     StrictHTTPServerOptions
 }
 
+// InvitationApiOpen operation middleware
+func (sh *strictHandler) InvitationApiOpen(w http.ResponseWriter, r *http.Request) {
+	var request InvitationApiOpenRequestObject
+
+	var body InvitationApiOpenJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InvitationApiOpen(ctx, request.(InvitationApiOpenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InvitationApiOpen")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InvitationApiOpenResponseObject); ok {
+		if err := validResponse.VisitInvitationApiOpenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InvitationApiAccept operation middleware
+func (sh *strictHandler) InvitationApiAccept(w http.ResponseWriter, r *http.Request) {
+	var request InvitationApiAcceptRequestObject
+
+	var body InvitationApiAcceptJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InvitationApiAccept(ctx, request.(InvitationApiAcceptRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InvitationApiAccept")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InvitationApiAcceptResponseObject); ok {
+		if err := validResponse.VisitInvitationApiAcceptResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InvitationApiCreateAccount operation middleware
+func (sh *strictHandler) InvitationApiCreateAccount(w http.ResponseWriter, r *http.Request) {
+	var request InvitationApiCreateAccountRequestObject
+
+	var body InvitationApiCreateAccountJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InvitationApiCreateAccount(ctx, request.(InvitationApiCreateAccountRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InvitationApiCreateAccount")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InvitationApiCreateAccountResponseObject); ok {
+		if err := validResponse.VisitInvitationApiCreateAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // MeApiGet operation middleware
 func (sh *strictHandler) MeApiGet(w http.ResponseWriter, r *http.Request) {
 	var request MeApiGetRequestObject
@@ -935,6 +2450,392 @@ func (sh *strictHandler) MeApiGet(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(MeApiGetResponseObject); ok {
 		if err := validResponse.VisitMeApiGetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignInApiOptions operation middleware
+func (sh *strictHandler) SignInApiOptions(w http.ResponseWriter, r *http.Request) {
+	var request SignInApiOptionsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SignInApiOptions(ctx, request.(SignInApiOptionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignInApiOptions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignInApiOptionsResponseObject); ok {
+		if err := validResponse.VisitSignInApiOptionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignInApiForgotPassword operation middleware
+func (sh *strictHandler) SignInApiForgotPassword(w http.ResponseWriter, r *http.Request) {
+	var request SignInApiForgotPasswordRequestObject
+
+	var body SignInApiForgotPasswordJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SignInApiForgotPassword(ctx, request.(SignInApiForgotPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignInApiForgotPassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignInApiForgotPasswordResponseObject); ok {
+		if err := validResponse.VisitSignInApiForgotPasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignInApiOpenLink operation middleware
+func (sh *strictHandler) SignInApiOpenLink(w http.ResponseWriter, r *http.Request) {
+	var request SignInApiOpenLinkRequestObject
+
+	var body SignInApiOpenLinkJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SignInApiOpenLink(ctx, request.(SignInApiOpenLinkRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignInApiOpenLink")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignInApiOpenLinkResponseObject); ok {
+		if err := validResponse.VisitSignInApiOpenLinkResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignInApiCreateAccount operation middleware
+func (sh *strictHandler) SignInApiCreateAccount(w http.ResponseWriter, r *http.Request) {
+	var request SignInApiCreateAccountRequestObject
+
+	var body SignInApiCreateAccountJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SignInApiCreateAccount(ctx, request.(SignInApiCreateAccountRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignInApiCreateAccount")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignInApiCreateAccountResponseObject); ok {
+		if err := validResponse.VisitSignInApiCreateAccountResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignInApiChoosePassword operation middleware
+func (sh *strictHandler) SignInApiChoosePassword(w http.ResponseWriter, r *http.Request) {
+	var request SignInApiChoosePasswordRequestObject
+
+	var body SignInApiChoosePasswordJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SignInApiChoosePassword(ctx, request.(SignInApiChoosePasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignInApiChoosePassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignInApiChoosePasswordResponseObject); ok {
+		if err := validResponse.VisitSignInApiChoosePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignInApiSignUp operation middleware
+func (sh *strictHandler) SignInApiSignUp(w http.ResponseWriter, r *http.Request) {
+	var request SignInApiSignUpRequestObject
+
+	var body SignInApiSignUpJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SignInApiSignUp(ctx, request.(SignInApiSignUpRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignInApiSignUp")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignInApiSignUpResponseObject); ok {
+		if err := validResponse.VisitSignInApiSignUpResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SignInApiWithPassword operation middleware
+func (sh *strictHandler) SignInApiWithPassword(w http.ResponseWriter, r *http.Request) {
+	var request SignInApiWithPasswordRequestObject
+
+	var body SignInApiWithPasswordJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SignInApiWithPassword(ctx, request.(SignInApiWithPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SignInApiWithPassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SignInApiWithPasswordResponseObject); ok {
+		if err := validResponse.VisitSignInApiWithPasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TeamsApiCreate operation middleware
+func (sh *strictHandler) TeamsApiCreate(w http.ResponseWriter, r *http.Request) {
+	var request TeamsApiCreateRequestObject
+
+	var body TeamsApiCreateJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TeamsApiCreate(ctx, request.(TeamsApiCreateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TeamsApiCreate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TeamsApiCreateResponseObject); ok {
+		if err := validResponse.VisitTeamsApiCreateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TeamsApiDelete operation middleware
+func (sh *strictHandler) TeamsApiDelete(w http.ResponseWriter, r *http.Request, teamId InTeam) {
+	var request TeamsApiDeleteRequestObject
+
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TeamsApiDelete(ctx, request.(TeamsApiDeleteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TeamsApiDelete")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TeamsApiDeleteResponseObject); ok {
+		if err := validResponse.VisitTeamsApiDeleteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TeamsApiRename operation middleware
+func (sh *strictHandler) TeamsApiRename(w http.ResponseWriter, r *http.Request, teamId InTeam) {
+	var request TeamsApiRenameRequestObject
+
+	request.TeamId = teamId
+
+	var body TeamsApiRenameJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.TeamsApiRename(ctx, request.(TeamsApiRenameRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TeamsApiRename")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TeamsApiRenameResponseObject); ok {
+		if err := validResponse.VisitTeamsApiRenameResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InvitationsApiList operation middleware
+func (sh *strictHandler) InvitationsApiList(w http.ResponseWriter, r *http.Request, teamId InTeam) {
+	var request InvitationsApiListRequestObject
+
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InvitationsApiList(ctx, request.(InvitationsApiListRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InvitationsApiList")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InvitationsApiListResponseObject); ok {
+		if err := validResponse.VisitInvitationsApiListResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InvitationsApiCreate operation middleware
+func (sh *strictHandler) InvitationsApiCreate(w http.ResponseWriter, r *http.Request, teamId InTeam) {
+	var request InvitationsApiCreateRequestObject
+
+	request.TeamId = teamId
+
+	var body InvitationsApiCreateJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InvitationsApiCreate(ctx, request.(InvitationsApiCreateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InvitationsApiCreate")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InvitationsApiCreateResponseObject); ok {
+		if err := validResponse.VisitInvitationsApiCreateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// InvitationsApiDelete operation middleware
+func (sh *strictHandler) InvitationsApiDelete(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID) {
+	var request InvitationsApiDeleteRequestObject
+
+	request.TeamId = teamId
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.InvitationsApiDelete(ctx, request.(InvitationsApiDeleteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "InvitationsApiDelete")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(InvitationsApiDeleteResponseObject); ok {
+		if err := validResponse.VisitInvitationsApiDeleteResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -1083,6 +2984,93 @@ func (sh *strictHandler) ItemsUpdate(w http.ResponseWriter, r *http.Request, tea
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ItemsUpdateResponseObject); ok {
 		if err := validResponse.VisitItemsUpdateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MembersApiList operation middleware
+func (sh *strictHandler) MembersApiList(w http.ResponseWriter, r *http.Request, teamId InTeam) {
+	var request MembersApiListRequestObject
+
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.MembersApiList(ctx, request.(MembersApiListRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MembersApiList")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MembersApiListResponseObject); ok {
+		if err := validResponse.VisitMembersApiListResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MembersApiRemove operation middleware
+func (sh *strictHandler) MembersApiRemove(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID) {
+	var request MembersApiRemoveRequestObject
+
+	request.TeamId = teamId
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.MembersApiRemove(ctx, request.(MembersApiRemoveRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MembersApiRemove")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MembersApiRemoveResponseObject); ok {
+		if err := validResponse.VisitMembersApiRemoveResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MembersApiChangeRole operation middleware
+func (sh *strictHandler) MembersApiChangeRole(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID) {
+	var request MembersApiChangeRoleRequestObject
+
+	request.TeamId = teamId
+	request.Id = id
+
+	var body MembersApiChangeRoleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.MembersApiChangeRole(ctx, request.(MembersApiChangeRoleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MembersApiChangeRole")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MembersApiChangeRoleResponseObject); ok {
+		if err := validResponse.VisitMembersApiChangeRoleResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

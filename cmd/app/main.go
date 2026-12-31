@@ -30,6 +30,8 @@ const usage = `Usage: app <command>
   serve                          Run the server
   migrate                        Bring the database up to date
   health                         Exit with 0 when the server is ready
+  admin create <email address>   Print a link to make the account of an administrator
+  admin grant <user>             Make a user administrator (user ID or email address)
   admin revoke-sessions <user>   Sign a user out everywhere (user ID or email address)`
 
 func main() {
@@ -62,8 +64,17 @@ func run(ctx context.Context, args []string) error {
 		return db.Migrate(ctx, settings)
 	case command == "health" && len(args) == 1:
 		return health(ctx)
+	case command == "admin" && len(args) == 3 && args[1] == "create":
+		return createAdministrator(ctx, args[2])
+	case command == "admin" && len(args) == 3 && args[1] == "grant":
+		return changeUser(ctx, args[2], func(tx db.Tx, user users.Person) (string, error) {
+			return fmt.Sprintf("%s (%s) is administrator now.", user.Name, user.UserID), users.MakeAdministrator(ctx, tx, user.UserID)
+		})
 	case command == "admin" && len(args) == 3 && args[1] == "revoke-sessions":
-		return revokeSessions(ctx, args[2])
+		return changeUser(ctx, args[2], func(tx db.Tx, user users.Person) (string, error) {
+			count, err := auth.DeleteUserSessions(ctx, tx, user.UserID)
+			return fmt.Sprintf("Ended %d sessions of %s.", count, user.UserID), err
+		})
 	}
 	fmt.Fprintln(os.Stderr, usage)
 	return errors.New("unknown command")
@@ -72,7 +83,8 @@ func run(ctx context.Context, args []string) error {
 func serve(ctx context.Context) error {
 	env := config.NewEnv()
 	settings, mailConfig := config.LoadConfig(env), mail.LoadConfig(env)
-	authConfig, welcome, databaseURL := auth.LoadConfig(env), teams.LoadConfig(env), db.LoadConfig(env)
+	welcome, databaseURL := teams.LoadConfig(env), db.LoadConfig(env)
+	authConfig := auth.LoadConfig(env, welcome, mailConfig)
 	if err := env.Err(); err != nil {
 		return fmt.Errorf("settings:\n%w", err)
 	}
@@ -88,11 +100,11 @@ func serve(ctx context.Context) error {
 	if err := database.CheckSchema(ctx); err != nil {
 		return err
 	}
-	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailConfig), PublicURL: settings.PublicURL})
+	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailConfig, settings.PublicURL), PublicURL: settings.PublicURL})
 	if err != nil {
 		return err
 	}
-	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, welcome, database), queue)
+	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, welcome, database, queue), queue)
 	if err != nil {
 		return err
 	}
@@ -157,7 +169,8 @@ func health(ctx context.Context) error {
 	return nil
 }
 
-func revokeSessions(ctx context.Context, idOrEmail string) error {
+// changeUser does one thing with one user, and prints the result.
+func changeUser(ctx context.Context, idOrEmail string, do func(tx db.Tx, user users.Person) (string, error)) error {
 	env := config.NewEnv()
 	databaseURL := db.LoadConfig(env)
 	if err := env.Err(); err != nil {
@@ -168,17 +181,39 @@ func revokeSessions(ctx context.Context, idOrEmail string) error {
 		return err
 	}
 	defer database.Close()
-	var user users.Actor
-	count, err := db.InCore(ctx, database, func(tx db.Tx) (int64, error) {
-		user, err = users.Find(ctx, tx, idOrEmail)
+	result, err := db.InCore(ctx, database, func(tx db.Tx) (string, error) {
+		user, err := users.Find(ctx, tx, idOrEmail)
 		if err != nil {
-			return 0, fmt.Errorf("find user: %w", err)
+			return "", fmt.Errorf("find user: %w", err)
 		}
-		return auth.DeleteUserSessions(ctx, tx, user.UserID)
+		return do(tx, user)
 	})
 	if err != nil {
-		return fmt.Errorf("revoke sessions: %w", err)
+		return err
 	}
-	fmt.Printf("Ended %d sessions of %s.\n", count, user.UserID)
+	fmt.Println(result)
+	return nil
+}
+
+func createAdministrator(ctx context.Context, email string) error {
+	env := config.NewEnv()
+	settings, databaseURL := config.LoadConfig(env), db.LoadConfig(env)
+	signIn := auth.LoadConfig(env, teams.LoadConfig(env), mail.LoadConfig(env))
+	if err := env.Err(); err != nil {
+		return fmt.Errorf("settings:\n%w", err)
+	}
+	if !signIn.Email {
+		return errors.New("this app has no accounts with a password (SIGN_IN is sso). Let the person sign in once, and then run: admin grant " + email)
+	}
+	database, err := db.Open(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer database.Close()
+	link, err := auth.CreateAdministrator(ctx, database, settings.PublicURL, email)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Open this link within 24 hours to choose a password for %s. It gives all rights in the app, so show it to nobody else:\n%s\n", email, link)
 	return nil
 }

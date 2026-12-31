@@ -13,6 +13,7 @@ import (
 	"net/smtp"
 	"strings"
 	"time"
+	"unicode"
 
 	"example.com/myapp/internal/core/config"
 )
@@ -44,11 +45,54 @@ func LoadConfig(env *config.Env) Config {
 
 // Mailer sends plain text emails. Use it only inside a background job, so that
 // a slow or broken mail server is retried and never blocks a request.
-type Mailer struct{ config Config }
+type Mailer struct {
+	config    Config
+	publicURL string
+}
 
-func New(config Config) *Mailer { return &Mailer{config} }
+func New(config Config, publicURL string) *Mailer { return &Mailer{config, publicURL} }
 
-func (m *Mailer) Send(ctx context.Context, to, subject, body string) error {
+// Message is one email. Every email of the app has the same layout.
+type Message struct {
+	Subject Line
+	Text    []Line // one paragraph each
+	Link    string // starts with the address of the app
+}
+
+// Line is text of the app itself. Make it with Text when it contains something that a user typed.
+type Line string
+
+// Text fills in values, such as the name of a person. Mail programs turn text such as
+// www.example.com into a link, so everything that can make one becomes a space. Without this,
+// somebody could let the app send their own link to a stranger, in the name of the app.
+func Text(format string, values ...string) Line {
+	harmless := make([]any, len(values))
+	for i, value := range values {
+		value = strings.Map(func(r rune) rune {
+			if unicode.In(r, unicode.L, unicode.M, unicode.N) || strings.ContainsRune("-'’&()%+,!?€$", r) {
+				return r
+			}
+			return ' '
+		}, value)
+		harmless[i] = strings.Join(strings.Fields(value), " ")
+	}
+	return Line(fmt.Sprintf(format, harmless...))
+}
+
+func (m Message) body(sender string) string {
+	var body strings.Builder
+	for _, line := range m.Text {
+		body.WriteString(string(line) + "\n\n")
+	}
+	if m.Link != "" {
+		body.WriteString(m.Link + "\n\n")
+	}
+	// Mail programs recognise a signature by the two dashes and the space.
+	body.WriteString("-- \nSent by " + sender + "\n")
+	return body.String()
+}
+
+func (m *Mailer) Send(ctx context.Context, to string, content Message) error {
 	if m.config.Host == "" {
 		slog.WarnContext(ctx, "email not sent: SMTP_HOST is not set")
 		return nil
@@ -80,9 +124,9 @@ func (m *Mailer) Send(ctx context.Context, to, subject, body string) error {
 	// Address.String and QEncoding also make line breaks harmless, so user input cannot add headers.
 	fmt.Fprintf(message, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\n"+
 		"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
-		sender, recipient, mime.QEncoding.Encode("utf-8", oneLine(subject)), time.Now().UTC().Format(time.RFC1123Z))
+		sender, recipient, mime.QEncoding.Encode("utf-8", oneLine(string(content.Subject))), time.Now().UTC().Format(time.RFC1123Z))
 	text := quotedprintable.NewWriter(message)
-	if _, err := text.Write([]byte(body)); err != nil {
+	if _, err := text.Write([]byte(content.body(m.publicURL))); err != nil {
 		return fmt.Errorf("write message: %w", err)
 	}
 	if err := text.Close(); err != nil {

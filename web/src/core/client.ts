@@ -33,7 +33,12 @@ export async function unwrap<T>(call: Promise<{ data?: T; error?: Schemas["Probl
 /** Goes to the sign-in page, and comes back to the current page afterwards. */
 export function signIn() {
   const here = window.location.pathname + window.location.search;
-  window.location.assign(`/auth/login?next=${encodeURIComponent(here)}`);
+  window.location.assign(`/sign-in?next=${encodeURIComponent(here)}`);
+}
+
+/** Goes to the sign-in service, which is outside this app. */
+export function signInElsewhere(next: string) {
+  window.location.assign(`/auth/login?next=${encodeURIComponent(next)}`);
 }
 
 export async function signOut() {
@@ -42,3 +47,25 @@ export async function signOut() {
     throw new Error("Signing out failed. Try again.");
   }
 }
+
+/** Returns `next` when it is a page of this app, and the start page otherwise. A link can have any text there. */
+export function safePath(next: string): string {
+  const url = URL.canParse(next, window.location.origin) ? new URL(next, window.location.origin) : undefined;
+  if (!next.startsWith("/") || url?.origin !== window.location.origin || url.pathname.startsWith("/auth/")) {
+    return "/";
+  }
+  return url.pathname + url.search;
+}
+
+const invitation = "invitation";
+
+/** The secret in the address of an invitation. This tab remembers it, because somebody may have to sign in first. */
+export function invitationToken(): string {
+  const token = window.location.hash.slice(1);
+  if (token) {
+    sessionStorage.setItem(invitation, token);
+  }
+  return token || (sessionStorage.getItem(invitation) ?? "");
+}
+
+export const forgetInvitation = () => sessionStorage.removeItem(invitation);

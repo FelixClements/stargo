@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // ErrNotFound means that the record does not exist, or that this user may not know that it does.
@@ -28,6 +29,12 @@ func Found(err error, doing string) error {
 		return ErrNotFound
 	}
 	return fmt.Errorf("%s: %w", doing, err)
+}
+
+// Violates tells whether Postgres refused a change because of this constraint or trigger.
+func Violates(err error, constraint string) bool {
+	var refused *pgconn.PgError
+	return errors.As(err, &refused) && refused.ConstraintName == constraint
 }
 
 // Now returns the time with the precision that the database keeps.

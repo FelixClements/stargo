@@ -1,0 +1,262 @@
+package app_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+
+	"example.com/myapp/internal/apptest"
+	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/teams"
+	"example.com/myapp/internal/gen/api"
+)
+
+func invite(email, role string) string { return fmt.Sprintf(`{"email":%q,"role":%q}`, email, role) }
+
+func role(role string) string { return fmt.Sprintf(`{"role":%q}`, role) }
+
+func accept(token string) string { return fmt.Sprintf(`{"token":%q}`, token) }
+
+func member(person apptest.Person) string { return "members/" + person.UserID.String() }
+
+// people returns the roles of everybody in the team, by name.
+func people(t *testing.T, person apptest.Person) map[string]string {
+	t.Helper()
+	var list api.TeamMembers
+	person.Want(http.StatusOK, "GET", "members", "", &list)
+	roles := map[string]string{}
+	for _, one := range list.Members {
+		roles[one.Name] = string(one.Role)
+	}
+	return roles
+}
+
+func TestInvitation(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	app.Manager.Want(http.StatusNoContent, "POST", "invitations", invite(" Stranger@Example.com", "manager"), nil)
+	email := app.Mail.Wait("stranger@example.com", 1)
+	if !strings.Contains(email.Body, "manager invites you to the team owner.") || !strings.Contains(email.Body, "http://localhost/invitation#") {
+		t.Errorf("got email %s", email.Body)
+	}
+	token := email.Token()
+
+	// Only the invited person can use the link.
+	app.Visitor.Want(http.StatusUnauthorized, "POST", "/api/v1/invitation/accept", accept(token), nil)
+	app.Admin.Want(http.StatusForbidden, "POST", "/api/v1/invitation/accept", accept(token), nil)
+	app.Stranger.Want(http.StatusNotFound, "GET", "members", "", nil)
+	change(t, app, "UPDATE identities SET email_verified = false WHERE subject = 'stranger'")
+	app.Stranger.Want(http.StatusForbidden, "POST", "/api/v1/invitation/accept", accept(token), nil)
+	change(t, app, "UPDATE identities SET email_verified = true, email = 'Stranger@example.com' WHERE subject = 'stranger'")
+	var joined api.JoinedTeam
+	app.Stranger.Want(http.StatusOK, "POST", "/api/v1/invitation/accept", accept(token), &joined)
+	if joined.TeamId != app.Owner.Team || people(t, app.Stranger)["stranger"] != "manager" {
+		t.Errorf("joined %v as %q", joined.TeamId, people(t, app.Stranger)["stranger"])
+	}
+	app.Stranger.Want(http.StatusNotFound, "POST", "/api/v1/invitation/accept", accept(token), nil)
+	app.Owner.Want(http.StatusConflict, "POST", "invitations", invite("STRANGER@example.com", "member"), nil)
+	app.Owner.Want(http.StatusBadRequest, "POST", "invitations", invite("stranger", "member"), nil)
+}
+
+func TestInvitationsThatStopWorking(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	sent := 0
+	open := func(token string) int {
+		return app.Stranger.Send("POST", "/api/v1/invitation/accept", accept(token), nil)
+	}
+	for name, stop := range map[string]func(){
+		"withdrawn": func() {
+			var list api.Invitations
+			app.Colleague.Want(http.StatusForbidden, "GET", "invitations", "", nil)
+			app.Manager.Want(http.StatusOK, "GET", "invitations", "", &list)
+			if len(list.Invitations) != 1 || list.Invitations[0].Email != "stranger@example.com" || list.Invitations[0].InvitedBy != "manager" {
+				t.Fatalf("got %+v", list)
+			}
+			app.Stranger.InOwnTeam(app).Want(http.StatusNotFound, "DELETE", "invitations/"+list.Invitations[0].Id.String(), "", nil)
+			app.Manager.Want(http.StatusNoContent, "DELETE", "invitations/"+list.Invitations[0].Id.String(), "", nil)
+		},
+		"replaced": func() {
+			app.Owner.Want(http.StatusNoContent, "POST", "invitations", invite("stranger@example.com", "member"), nil)
+			sent++
+			app.Mail.Wait("stranger@example.com", sent)
+		},
+		"too old": func() { change(t, app, "UPDATE invitations SET expires_at = now()") },
+		"sender has less rights": func() {
+			app.Owner.Want(http.StatusNoContent, "PUT", member(app.Manager), role("member"), nil)
+			app.Owner.Want(http.StatusNoContent, "PUT", member(app.Manager), role("manager"), nil)
+		},
+		"sender was removed": func() {
+			app.Owner.Want(http.StatusNoContent, "DELETE", member(app.Manager), "", nil)
+			change(t, app, "INSERT INTO team_members VALUES ($1, $2, 'manager', now())", app.Owner.Team, app.Manager.UserID)
+		},
+	} {
+		app.Manager.Want(http.StatusNoContent, "POST", "invitations", invite("stranger@example.com", "manager"), nil)
+		sent++
+		token := app.Mail.Wait("stranger@example.com", sent).Token()
+		stop()
+		if got := open(token); got != http.StatusNotFound {
+			t.Errorf("%s: got status %d, want 404", name, got)
+		}
+		app.Visitor.Want(http.StatusNotFound, "POST", "/api/v1/invitation", accept(token), nil)
+	}
+}
+
+func TestNobodyGivesMoreThanTheyHave(t *testing.T) {
+	app := apptest.New(t)
+	app.Manager.Want(http.StatusForbidden, "POST", "invitations", invite("new@example.com", "owner"), nil)
+	app.Manager.Want(http.StatusForbidden, "PUT", member(app.Manager), role("owner"), nil)
+	app.Manager.Want(http.StatusForbidden, "PUT", member(app.Member), role("owner"), nil)
+	app.Manager.Want(http.StatusForbidden, "PUT", member(app.Owner), role("member"), nil)
+	app.Manager.Want(http.StatusForbidden, "DELETE", member(app.Owner), "", nil)
+	app.Member.Want(http.StatusForbidden, "DELETE", member(app.Colleague), "", nil)
+	app.Manager.Want(http.StatusNotFound, "PUT", member(app.Stranger), role("member"), nil)
+	app.Manager.Want(http.StatusNotFound, "DELETE", member(app.Stranger), "", nil)
+
+	// The invitation of an owner for an owner is not for a manager to change either.
+	app.Owner.Want(http.StatusNoContent, "POST", "invitations", invite("new@example.com", "owner"), nil)
+	app.Manager.Want(http.StatusForbidden, "POST", "invitations", invite("new@example.com", "member"), nil)
+	var list api.Invitations
+	app.Manager.Want(http.StatusOK, "GET", "invitations", "", &list)
+	if len(list.Invitations) != 1 || list.Invitations[0].MayChange || list.Invitations[0].Role != "owner" {
+		t.Fatalf("got %+v", list)
+	}
+	app.Manager.Want(http.StatusForbidden, "DELETE", "invitations/"+list.Invitations[0].Id.String(), "", nil)
+
+	app.Manager.Want(http.StatusNoContent, "PUT", member(app.Member), role("manager"), nil)
+	app.Manager.Want(http.StatusNoContent, "DELETE", member(app.Colleague), "", nil)
+	app.Colleague.Want(http.StatusNotFound, "GET", "members", "", nil)
+	app.Member.Want(http.StatusNoContent, "DELETE", member(app.Member), "", nil)
+	app.Member.Want(http.StatusNotFound, "GET", "members", "", nil)
+	if got := fmt.Sprint(people(t, app.Owner)); got != "map[manager:manager owner:owner]" {
+		t.Errorf("got %s", got)
+	}
+}
+
+func TestTeam(t *testing.T) {
+	app := apptest.New(t)
+	app.Owner.Want(http.StatusNoContent, "PUT", "/api/v1/teams/"+app.Owner.Team.String(), `{"name":" The  best "}`, nil)
+	app.Owner.Want(http.StatusBadRequest, "PUT", "/api/v1/teams/"+app.Owner.Team.String(), `{"name":"  "}`, nil)
+	var me api.Me
+	app.Member.Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
+	if len(me.Teams) != 2 || me.Teams[1].Name != "The best" {
+		t.Errorf("got %+v", me.Teams)
+	}
+
+	var made api.NewTeam
+	app.Member.Want(http.StatusCreated, "POST", "/api/v1/teams", `{"name":"Second"}`, &made)
+	app.Owner.Want(http.StatusNotFound, "DELETE", "/api/v1/teams/"+made.Id.String(), "", nil)
+	app.Member.Want(http.StatusNoContent, "DELETE", "/api/v1/teams/"+made.Id.String(), "", nil)
+	change(t, app, "UPDATE teams SET is_shared = true WHERE id = $1", app.Owner.Team)
+	app.Owner.Want(http.StatusConflict, "DELETE", "/api/v1/teams/"+app.Owner.Team.String(), "", nil)
+	change(t, app, "UPDATE teams SET is_shared = false")
+	app.Owner.Want(http.StatusNoContent, "DELETE", "/api/v1/teams/"+app.Owner.Team.String(), "", nil)
+	app.Member.Want(http.StatusNotFound, "GET", "members", "", nil)
+}
+
+func TestTeamKeepsAnOwner(t *testing.T) {
+	app := apptest.New(t)
+	app.Owner.Want(http.StatusConflict, "DELETE", member(app.Owner), "", nil)
+	app.Owner.Want(http.StatusConflict, "PUT", member(app.Owner), role("manager"), nil)
+
+	// Two owners remove each other, take each other's role away, or both leave: at the same moment.
+	for name, act := range map[string]func(self, other apptest.Person) int{
+		"remove each other": func(self, other apptest.Person) int { return self.Send("DELETE", member(other), "", nil) },
+		"demote each other": func(self, other apptest.Person) int { return self.Send("PUT", member(other), role("member"), nil) },
+		"leave":             func(self, _ apptest.Person) int { return self.Send("DELETE", member(self), "", nil) },
+		"demote themselves": func(self, _ apptest.Person) int { return self.Send("PUT", member(self), role("manager"), nil) },
+		"without the app": func(self, _ apptest.Person) int {
+			// Straight in the database, where only the trigger watches.
+			_, err := db.InCore(context.Background(), app.Database, func(tx db.Tx) (int64, error) {
+				tag, err := tx.Exec(context.Background(), "DELETE FROM team_members WHERE team_id = $1 AND user_id = $2", self.Team, self.UserID)
+				return tag.RowsAffected(), err
+			})
+			if err != nil {
+				return http.StatusConflict
+			}
+			return http.StatusNoContent
+		},
+	} {
+		for range 10 {
+			change(t, app, "DELETE FROM team_members WHERE team_id = $1 AND user_id = $2 AND role <> 'owner'", app.Owner.Team, app.Manager.UserID)
+			change(t, app, `INSERT INTO team_members SELECT $1, id, 'owner', now() FROM users WHERE id = ANY ($2)
+				ON CONFLICT (team_id, user_id) DO UPDATE SET role = 'owner'`, app.Owner.Team, []string{app.Owner.UserID.String(), app.Manager.UserID.String()})
+			var both sync.WaitGroup
+			var first, second int
+			both.Go(func() { first = act(app.Owner, app.Manager) })
+			both.Go(func() { second = act(app.Manager, app.Owner) })
+			both.Wait()
+			owners := 0
+			for _, role := range people(t, app.Member) {
+				if role == string(teams.RoleOwner) {
+					owners++
+				}
+			}
+			if owners != 1 || (first == http.StatusNoContent) == (second == http.StatusNoContent) {
+				t.Fatalf("%s: got answers %d and %d, and %d owners, want one owner", name, first, second, owners)
+			}
+		}
+	}
+}
+
+// A manager loses their role, and at the same moment helps somebody else up. Whoever is first,
+// the manager does not do it after losing the role.
+func TestRightsOfTheMomentCount(t *testing.T) {
+	app := apptest.New(t)
+	for range 20 {
+		change(t, app, "UPDATE team_members SET role = 'manager' WHERE user_id = $1 AND team_id = $2", app.Manager.UserID, app.Owner.Team)
+		change(t, app, "UPDATE team_members SET role = 'member' WHERE user_id = $1 AND team_id = $2", app.Member.UserID, app.Owner.Team)
+		change(t, app, "DELETE FROM invitations")
+		var all sync.WaitGroup
+		var helped int
+		all.Go(func() { app.Owner.Send("PUT", member(app.Manager), role("member"), nil) })
+		all.Go(func() { app.Manager.Send("POST", "invitations", invite("friend@example.com", "manager"), nil) })
+		all.Go(func() { helped = app.Manager.Send("PUT", member(app.Member), role("manager"), nil) })
+		all.Wait()
+		var list api.Invitations
+		app.Owner.Want(http.StatusOK, "GET", "invitations", "", &list)
+		if len(list.Invitations) != 0 {
+			t.Fatal("the invitation of somebody who is no longer manager still works")
+		}
+		if roles := people(t, app.Owner); (roles["member"] == "manager") != (helped == http.StatusNoContent) {
+			t.Fatalf("got answer %d and roles %v", helped, roles)
+		}
+	}
+}
+
+func TestAcceptingAtTheSameMoment(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	for i := range 10 {
+		app.Owner.Want(http.StatusNoContent, "POST", "invitations", invite("stranger@example.com", "manager"), nil)
+		token := app.Mail.Wait("stranger@example.com", i+1).Token()
+		var list api.Invitations
+		app.Owner.Want(http.StatusOK, "GET", "invitations", "", &list)
+		var all sync.WaitGroup
+		answers := make([]int, 3)
+		for n := range 2 {
+			all.Go(func() {
+				answers[n] = app.Stranger.Send("POST", "/api/v1/invitation/accept", accept(token), nil)
+			})
+		}
+		all.Go(func() {
+			answers[2] = app.Owner.Send("DELETE", "invitations/"+list.Invitations[0].Id.String(), "", nil)
+		})
+		all.Wait()
+		worked := 0
+		for _, answer := range answers {
+			if answer < 300 {
+				worked++
+			}
+		}
+		_, joined := people(t, app.Owner)["stranger"]
+		if worked != 1 || joined == (answers[2] == http.StatusNoContent) {
+			t.Fatalf("got answers %v, joined %v: want that only one of the three works", answers, joined)
+		}
+		change(t, app, "DELETE FROM team_members WHERE team_id = $1 AND user_id = $2", app.Owner.Team, app.Stranger.UserID)
+		change(t, app, "DELETE FROM attempts")
+	}
+}

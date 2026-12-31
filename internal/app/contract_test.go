@@ -25,7 +25,7 @@ type operation struct {
 
 func operations(t *testing.T) []operation {
 	t.Helper()
-	document, err := contract.Load()
+	document, err := contract.Load(func(string) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ const reached = http.StatusTeapot
 func onlyAccess(t *testing.T, app apptest.App) http.Handler {
 	t.Helper()
 	// The embedded interface is nil, so each handler panics.
-	checks, err := contract.NewHandler(struct{ api.StrictServerInterface }{}, app.Database, app.SignIn.Identify)
+	checks, err := contract.NewHandler(struct{ api.StrictServerInterface }{}, app.Database, app.SignIn)
 	if err != nil {
 		t.Fatal(err)
 	}

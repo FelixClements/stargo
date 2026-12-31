@@ -19,7 +19,7 @@ import (
 
 // NewHandler puts all routes together.
 func NewHandler(config config.Config, database *db.Database, signIn *auth.Auth, queue *jobs.Queue) (http.Handler, error) {
-	apiHandler, err := contract.NewHandler(newFeatures(database, queue), database, signIn.Identify)
+	apiHandler, err := contract.NewHandler(newFeatures(database, queue, signIn), database, signIn)
 	if err != nil {
 		return nil, err
 	}

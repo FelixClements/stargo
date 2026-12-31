@@ -1,0 +1,424 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+
+	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/internal/queries"
+	"example.com/myapp/internal/core/jobs"
+	"example.com/myapp/internal/core/limits"
+	"example.com/myapp/internal/core/mail"
+	"example.com/myapp/internal/core/members"
+	"example.com/myapp/internal/core/problem"
+	"example.com/myapp/internal/core/secret"
+	"example.com/myapp/internal/core/users"
+	"example.com/myapp/internal/gen/api"
+)
+
+// The limits count for every address that somebody types, also one without an account.
+//
+// passwordsForAccount stops many computers that guess together. It can also stop the owner of
+// the account, but never for good: choosing a new password by email goes on working.
+var (
+	passwordsFromNetwork = limits.Limit{Name: "passwords from a network", Max: 100, Per: 15 * time.Minute}
+	passwordsFromOne     = limits.Limit{Name: "passwords from a network for an account", Max: 10, Per: 15 * time.Minute}
+	passwordsForAccount  = limits.Limit{Name: "passwords for an account", Max: 100, Per: time.Hour}
+	emailsFromNetwork    = limits.Limit{Name: "emails from a network", Max: 30, Per: time.Hour}
+	emailsForAddress     = limits.Limit{Name: "emails for an address", Max: 5, Per: time.Hour}
+	linksFromNetwork     = limits.Limit{Name: "links from a network", Max: 100, Per: 15 * time.Minute}
+)
+
+// What an email link is for.
+const (
+	forNewAccount    = "sign-up"
+	forAdministrator = "administrator"
+	forNewPassword   = "reset"
+)
+
+var (
+	errWrongPassword = problem.New(http.StatusForbidden, "wrong_password", "The email address or the password is not right.")
+	errLinkGone      = problem.New(http.StatusNotFound, "link_gone", "This link does not work any more. It is too old, or was used before. Ask for a new one.")
+	errHasAccount    = problem.New(http.StatusConflict, "has_account", "This address already has an account. Sign in, or choose a new password if you forgot it.")
+)
+
+func (a *Auth) SignInApiOptions(context.Context, api.SignInApiOptionsRequestObject) (api.SignInApiOptionsResponseObject, error) {
+	return api.SignInApiOptions200JSONResponse{
+		Sso: a.config.SSO, Email: a.Offers("email"), SignUp: a.Offers("signUp"), Mail: a.Offers("mail"),
+	}, nil
+}
+
+func (a *Auth) SignInApiWithPassword(ctx context.Context, request api.SignInApiWithPasswordRequestObject) (api.SignInApiWithPasswordResponseObject, error) {
+	from := visitorOf(ctx)
+	email, err := users.CleanEmail(request.Body.Email)
+	if err != nil {
+		return nil, err
+	}
+	here := from.network + "\n" + email
+	err = errors.Join(
+		passwordsFromNetwork.Count(ctx, a.database, from.network),
+		passwordsFromOne.Count(ctx, a.database, here),
+		passwordsForAccount.Count(ctx, a.database, email),
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	// An address without an account goes through the same steps, so it takes the same time.
+	account, err := db.InCore(ctx, a.database, func(tx db.Tx) (queries.GetPasswordRow, error) { return queries.New(tx).GetPassword(ctx, email) })
+	err = db.Found(err, "get password")
+	unknown := errors.Is(err, db.ErrNotFound)
+	if unknown {
+		account.Hash = noAccount
+	} else if err != nil {
+		return nil, err
+	}
+	fits, err := passwordFits(ctx, request.Body.Password, account.Hash)
+	if err != nil {
+		return nil, err
+	}
+	if unknown || !fits {
+		return nil, errWrongPassword
+	}
+
+	cookie, err := db.InCore(ctx, a.database, func(tx db.Tx) (*http.Cookie, error) {
+		// Somebody may just have chosen a new password, which ends all sessions. This one must not escape.
+		_, err := queries.New(tx).KeepPassword(ctx, queries.KeepPasswordParams(account))
+		if err := db.Found(err, "keep password"); errors.Is(err, db.ErrNotFound) {
+			return nil, errWrongPassword
+		} else if err != nil {
+			return nil, err
+		}
+		if err := passwordsFromOne.Forget(ctx, tx, here); err != nil {
+			return nil, err
+		}
+		return a.newSession(ctx, tx, from, account.UserID, a.config.EmailSession)
+	})
+	if err != nil {
+		return nil, err
+	}
+	slog.InfoContext(ctx, "signed in", "user_id", account.UserID)
+	return api.SignInApiWithPassword204Response{Headers: api.SignInApiWithPassword204ResponseHeaders{SetCookie: cookie.String()}}, nil
+}
+
+func (a *Auth) SignInApiSignUp(ctx context.Context, request api.SignInApiSignUpRequestObject) (api.SignInApiSignUpResponseObject, error) {
+	return api.SignInApiSignUp204Response{}, a.requestLink(ctx, request.Body.Email, forNewAccount, 24*time.Hour)
+}
+
+func (a *Auth) SignInApiForgotPassword(ctx context.Context, request api.SignInApiForgotPasswordRequestObject) (api.SignInApiForgotPasswordResponseObject, error) {
+	return api.SignInApiForgotPassword204Response{}, a.requestLink(ctx, request.Body.Email, forNewPassword, time.Hour)
+}
+
+// requestLink does the same for every address. Only the job looks whether there is an account.
+func (a *Auth) requestLink(ctx context.Context, typed, purpose string, lifetime time.Duration) error {
+	email, err := users.CleanEmail(typed)
+	if err != nil {
+		return err
+	}
+	err = errors.Join(emailsFromNetwork.Count(ctx, a.database, visitorOf(ctx).network), emailsForAddress.Count(ctx, a.database, purpose+"\n"+email))
+	if err != nil {
+		return err
+	}
+	_, err = db.InCore(ctx, a.database, func(tx db.Tx) (struct{}, error) {
+		id := db.NewID()
+		err := queries.New(tx).CreateEmailLink(ctx, queries.CreateEmailLinkParams{
+			ID: id, Email: email, Purpose: purpose, TokenHash: nil, ExpiresAt: db.Now().Add(lifetime),
+		})
+		if err != nil {
+			return struct{}{}, fmt.Errorf("create link: %w", err)
+		}
+		return struct{}{}, a.queue.Enqueue(ctx, tx, linkRequested{LinkID: id})
+	})
+	return err
+}
+
+// linkRequested sends the link. Only the job makes the secret, so it is never stored.
+type linkRequested struct {
+	LinkID uuid.UUID `json:"link_id"`
+}
+
+func (linkRequested) Kind() string { return "link_requested" }
+
+func init() { jobs.RegisterCore(sendLink) }
+
+func sendLink(ctx context.Context, deps jobs.Deps, args linkRequested) error {
+	token, hash := secret.New()
+	var hasAccount bool
+	link, err := db.InCore(ctx, deps.Database, func(tx db.Tx) (queries.SetEmailLinkTokenRow, error) {
+		q := queries.New(tx)
+		link, err := q.SetEmailLinkToken(ctx, queries.SetEmailLinkTokenParams{ID: args.LinkID, TokenHash: hash, Now: db.Now()})
+		if err := db.Found(err, "set secret of link"); err != nil {
+			return link, err
+		}
+		hasAccount, err = accountExists(ctx, tx, link.Email)
+		return link, err
+	})
+	if errors.Is(err, db.ErrNotFound) {
+		return nil // too old, or no longer needed
+	}
+	if err != nil {
+		return err
+	}
+	message := mail.Message{Link: deps.PublicURL + "/link#" + token}
+	switch {
+	case link.Purpose == forNewAccount && hasAccount:
+		message.Subject, message.Link = "You already have an account", deps.PublicURL+"/sign-in"
+		message.Text = []mail.Line{
+			"Somebody, probably you, wanted to make an account with this address. But you already have one.",
+			"Sign in here. If you forgot your password, you can choose a new one there:",
+		}
+	case link.Purpose == forNewAccount:
+		message.Subject = "Finish your account"
+		message.Text = []mail.Line{
+			"Was this not you? Then you can ignore this email.",
+			"To finish your account, open this link. It works for 24 hours:",
+		}
+	case link.Purpose == forNewPassword && hasAccount:
+		message.Subject = "Choose a new password"
+		message.Text = []mail.Line{
+			"Was this not you? Then you can ignore this email. Your password stays the same.",
+			"To choose a new password, open this link. It works for 1 hour:",
+		}
+	default:
+		return nil // nobody has this address here
+	}
+	return deps.Mail.Send(ctx, link.Email, message)
+}
+
+func accountExists(ctx context.Context, tx db.Tx, email string) (bool, error) {
+	_, err := queries.New(tx).GetPassword(ctx, email)
+	err = db.Found(err, "find account")
+	if errors.Is(err, db.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// findLink does not use the link up.
+func (a *Auth) findLink(ctx context.Context, token string) (queries.GetEmailLinkRow, error) {
+	if err := linksFromNetwork.Count(ctx, a.database, visitorOf(ctx).network); err != nil {
+		return queries.GetEmailLinkRow{}, err
+	}
+	link, err := db.InCore(ctx, a.database, func(tx db.Tx) (queries.GetEmailLinkRow, error) {
+		return queries.New(tx).GetEmailLink(ctx, queries.GetEmailLinkParams{TokenHash: secret.Hash(token), Now: db.Now()})
+	})
+	if err = db.Found(err, "find link"); errors.Is(err, db.ErrNotFound) {
+		return link, errLinkGone
+	}
+	return link, err
+}
+
+func (a *Auth) SignInApiOpenLink(ctx context.Context, request api.SignInApiOpenLinkRequestObject) (api.SignInApiOpenLinkResponseObject, error) {
+	link, err := a.findLink(ctx, request.Body.Token)
+	return api.SignInApiOpenLink200JSONResponse{Email: link.Email, NewAccount: link.Purpose != forNewPassword}, err
+}
+
+func (a *Auth) SignInApiCreateAccount(ctx context.Context, request api.SignInApiCreateAccountRequestObject) (api.SignInApiCreateAccountResponseObject, error) {
+	name, err := users.CleanName(request.Body.Name)
+	if err != nil {
+		return nil, err
+	}
+	cookie, err := a.useLink(ctx, request.Body.Token, request.Body.Password, func(tx db.Tx, email, purpose, hash string) (uuid.UUID, error) {
+		if purpose == forNewPassword {
+			return uuid.Nil, errLinkGone
+		}
+		userID, err := createAccount(ctx, tx, email, name, hash)
+		if err != nil {
+			return uuid.Nil, err
+		}
+		if purpose == forAdministrator {
+			if err := users.MakeAdministrator(ctx, tx, userID); err != nil {
+				return uuid.Nil, err
+			}
+		}
+		return userID, a.welcome.NewUser(ctx, tx, userID, name)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.SignInApiCreateAccount204Response{Headers: api.SignInApiCreateAccount204ResponseHeaders{SetCookie: cookie.String()}}, nil
+}
+
+func (a *Auth) SignInApiChoosePassword(ctx context.Context, request api.SignInApiChoosePasswordRequestObject) (api.SignInApiChoosePasswordResponseObject, error) {
+	cookie, err := a.useLink(ctx, request.Body.Token, request.Body.Password, func(tx db.Tx, email, purpose, hash string) (uuid.UUID, error) {
+		if purpose != forNewPassword {
+			return uuid.Nil, errLinkGone
+		}
+		userID, err := queries.New(tx).ChangePassword(ctx, queries.ChangePasswordParams{Email: email, Hash: hash, Now: db.Now()})
+		if err := db.Found(err, "change password"); errors.Is(err, db.ErrNotFound) {
+			return uuid.Nil, errLinkGone
+		} else if err != nil {
+			return uuid.Nil, err
+		}
+		_, err = DeleteUserSessions(ctx, tx, userID)
+		return userID, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.SignInApiChoosePassword204Response{Headers: api.SignInApiChoosePassword204ResponseHeaders{SetCookie: cookie.String()}}, nil
+}
+
+// useLink uses up a link, does what it allows, and signs in: all together or nothing.
+func (a *Auth) useLink(ctx context.Context, token, password string, do func(tx db.Tx, email, purpose, hash string) (uuid.UUID, error)) (*http.Cookie, error) {
+	link, err := a.findLink(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	// This takes a while, so it is not in the transaction. Only somebody with a link gets here.
+	hash, err := hashPassword(ctx, password)
+	if err != nil {
+		return nil, err
+	}
+	return db.InCore(ctx, a.database, func(tx db.Tx) (*http.Cookie, error) {
+		q := queries.New(tx)
+		if err := users.Lock(ctx, tx, link.Email); err != nil {
+			return nil, err
+		}
+		purpose, err := q.UseEmailLink(ctx, queries.UseEmailLinkParams{TokenHash: secret.Hash(token), Now: db.Now()})
+		if err := db.Found(err, "use link"); errors.Is(err, db.ErrNotFound) {
+			return nil, errLinkGone // somebody was faster
+		} else if err != nil {
+			return nil, err
+		}
+		userID, err := do(tx, link.Email, purpose, hash)
+		if err != nil {
+			return nil, err
+		}
+		// Other links for this address are of no use any more.
+		if err := q.DeleteEmailLinks(ctx, link.Email); err != nil {
+			return nil, fmt.Errorf("delete links: %w", err)
+		}
+		slog.InfoContext(ctx, "signed in with a link", "user_id", userID)
+		return a.newSession(ctx, tx, visitorOf(ctx), userID, a.config.EmailSession)
+	})
+}
+
+// createAccount makes a user who signs in with a password. Somebody checked that the address is theirs.
+func createAccount(ctx context.Context, tx db.Tx, email, name, hash string) (uuid.UUID, error) {
+	userID, err := users.Create(ctx, tx, email, name)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	count, err := queries.New(tx).CreatePassword(ctx, queries.CreatePasswordParams{UserID: userID, Email: email, Hash: hash, Now: db.Now()})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("save password: %w", err)
+	}
+	if count == 0 {
+		return uuid.Nil, errHasAccount
+	}
+	return userID, nil
+}
+
+func (a *Auth) InvitationApiOpen(ctx context.Context, request api.InvitationApiOpenRequestObject) (api.InvitationApiOpenResponseObject, error) {
+	invitation, hasAccount, err := a.findInvitation(ctx, request.Body.Token)
+	if err != nil {
+		return nil, err
+	}
+	answer := api.InvitationApiOpen200JSONResponse{
+		Team: invitation.Team, InvitedBy: invitation.InvitedBy, Role: api.Role(invitation.Role), Email: invitation.Email,
+		HasAccount: hasAccount, SignedInAs: nil,
+	}
+	if actor, ok := users.ActorFrom(ctx); ok {
+		answer.SignedInAs = &actor.Email
+	}
+	return answer, nil
+}
+
+func (a *Auth) findInvitation(ctx context.Context, token string) (members.Invitation, bool, error) {
+	if err := linksFromNetwork.Count(ctx, a.database, visitorOf(ctx).network); err != nil {
+		return members.Invitation{}, false, err
+	}
+	var hasAccount bool
+	invitation, err := db.InCore(ctx, a.database, func(tx db.Tx) (members.Invitation, error) {
+		invitation, err := members.FindInvitation(ctx, tx, token)
+		if err != nil {
+			return invitation, err
+		}
+		hasAccount, err = accountExists(ctx, tx, invitation.Email)
+		return invitation, err
+	})
+	if errors.Is(err, db.ErrNotFound) {
+		err = members.ErrInvitationGone
+	}
+	return invitation, hasAccount, err
+}
+
+func (a *Auth) InvitationApiAccept(ctx context.Context, request api.InvitationApiAcceptRequestObject) (api.InvitationApiAcceptResponseObject, error) {
+	if err := linksFromNetwork.Count(ctx, a.database, visitorOf(ctx).network); err != nil {
+		return nil, err
+	}
+	teamID, err := db.InCore(ctx, a.database, func(tx db.Tx) (uuid.UUID, error) {
+		return members.Accept(ctx, tx, request.Body.Token, users.Current(ctx).UserID)
+	})
+	return api.InvitationApiAccept200JSONResponse{TeamId: teamID}, err
+}
+
+func (a *Auth) InvitationApiCreateAccount(ctx context.Context, request api.InvitationApiCreateAccountRequestObject) (api.InvitationApiCreateAccountResponseObject, error) {
+	name, err := users.CleanName(request.Body.Name)
+	if err != nil {
+		return nil, err
+	}
+	invitation, hasAccount, err := a.findInvitation(ctx, request.Body.Token)
+	if err != nil {
+		return nil, err
+	}
+	if hasAccount {
+		return nil, errHasAccount
+	}
+	hash, err := hashPassword(ctx, request.Body.Password)
+	if err != nil {
+		return nil, err
+	}
+	cookie, err := db.InCore(ctx, a.database, func(tx db.Tx) (*http.Cookie, error) {
+		if err := users.Lock(ctx, tx, invitation.Email); err != nil {
+			return nil, err
+		}
+		// The secret of the invitation was only in an email, so this person can read that address.
+		userID, err := createAccount(ctx, tx, invitation.Email, name, hash)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.welcome.InvitedUser(ctx, tx, userID, name); err != nil {
+			return nil, err
+		}
+		if _, err := members.Accept(ctx, tx, request.Body.Token, userID); err != nil {
+			return nil, err
+		}
+		if err := queries.New(tx).DeleteEmailLinks(ctx, invitation.Email); err != nil {
+			return nil, fmt.Errorf("delete links: %w", err)
+		}
+		return a.newSession(ctx, tx, visitorOf(ctx), userID, a.config.EmailSession)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.InvitationApiCreateAccount204Response{Headers: api.InvitationApiCreateAccount204ResponseHeaders{SetCookie: cookie.String()}}, nil
+}
+
+// CreateAdministrator returns a link with which the first administrator makes their account. Only
+// somebody who can run commands on the server can do this.
+func CreateAdministrator(ctx context.Context, database *db.Database, publicURL, typed string) (string, error) {
+	email, err := users.CleanEmail(typed)
+	if err != nil {
+		return "", err
+	}
+	token, hash := secret.New()
+	_, err = db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) {
+		if exists, err := accountExists(ctx, tx, email); err != nil {
+			return struct{}{}, err
+		} else if exists {
+			return struct{}{}, errors.New("this address already has an account. To make it an administrator, run: admin grant " + email)
+		}
+		return struct{}{}, queries.New(tx).CreateEmailLink(ctx, queries.CreateEmailLinkParams{
+			ID: db.NewID(), Email: email, Purpose: forAdministrator, TokenHash: hash, ExpiresAt: db.Now().Add(24 * time.Hour),
+		})
+	})
+	return publicURL + "/link#" + token, err
+}

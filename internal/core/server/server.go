@@ -1,5 +1,5 @@
 // Package server has the parts of the web server that are the same for every request:
-// the request ID, the log, security headers, and limits per visitor.
+// the request ID, the log, security headers, and the address of the visitor.
 package server
 
 import (
@@ -10,13 +10,11 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
-	"golang.org/x/time/rate"
 )
 
 type requestIDKey struct{}
@@ -126,48 +124,11 @@ func isTrusted(ip netip.Addr, proxies []netip.Prefix) bool {
 	return false
 }
 
-// LimitPerIP allows each address a number of requests per minute. The count is
-// kept in memory, so it starts again after a restart.
-func LimitPerIP(perMinute int, proxies []netip.Prefix, next http.Handler) http.Handler {
-	type visitor struct {
-		limiter *rate.Limiter
-		seen    time.Time
+// Network returns what limits count as one visitor. Somebody with IPv6 has a whole /64 network
+// of addresses, so all of those are one visitor.
+func Network(ip netip.Addr) string {
+	if ip.Is6() {
+		return netip.PrefixFrom(ip.WithZone(""), 64).Masked().String()
 	}
-	var mu sync.Mutex
-	visitors := map[netip.Addr]*visitor{}
-	cleaned := time.Now()
-
-	allow := func(ip netip.Addr) bool {
-		if ip.Is6() {
-			// One IPv6 user controls a whole /64 network.
-			ip = netip.PrefixFrom(ip.WithZone(""), 64).Masked().Addr()
-		}
-		mu.Lock()
-		defer mu.Unlock()
-		now := time.Now()
-		if now.Sub(cleaned) > time.Minute {
-			for key, v := range visitors {
-				if now.Sub(v.seen) > 2*time.Minute {
-					delete(visitors, key)
-				}
-			}
-			cleaned = now
-		}
-		v := visitors[ip]
-		if v == nil {
-			v = &visitor{limiter: rate.NewLimiter(rate.Every(time.Minute/time.Duration(perMinute)), perMinute)}
-			visitors[ip] = v
-		}
-		v.seen = now
-		return v.limiter.Allow()
-	}
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !allow(ClientIP(r, proxies)) {
-			w.Header().Set("Retry-After", "60")
-			http.Error(w, "Too many attempts. Wait a minute and try again.", http.StatusTooManyRequests)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+	return ip.String()
 }
