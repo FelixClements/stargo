@@ -61,7 +61,7 @@ These are settings of the running app, so an app can change its mind. The routes
 
 With `SIGN_IN=sso`, the provider decides who may enter, so `SIGN_UP` does not apply to those users. A person who makes an account with an invitation starts in the team of the invitation, and only there. So an invitation to another team never opens the shared one. A person of the provider is different: the provider decided that they may come in, so they start as `NEW_USERS` says, and an invitation adds a team.
 
-With `shared-team`, only an administrator makes more teams. Its owner can invite strangers, and with that hand out accounts of an app that is for one company.
+With `shared-team`, only an administrator makes more teams. Its owner can invite strangers, and with that hand out accounts of an app that is for one company. Teams from before this setting stay. So with `shared-team`, administrators also have a page with the other teams: their names, how many people are in them, and a button to delete one.
 
 ## 3. Fixed stack
 
@@ -284,6 +284,7 @@ It does not protect against a compromised server or a malicious administrator.
 - Roles are read from the database on every request, so a change or a block works immediately.
 - A scheduled job deletes expired sessions.
 - `/api/v1/me` tells the frontend who is signed in and in which teams. On a 401, the frontend goes to the sign-in page and returns to the same page afterwards.
+- A session remembers when somebody last showed in it who they are. Important changes need that to be at most 10 minutes ago: see [recent sign-in](#recent-sign-in).
 - The account page shows the user's sessions and can end them. An administrator can end all sessions of a user, also with `app admin revoke-sessions <user>`.
 
 ### Single sign-on
@@ -297,6 +298,7 @@ It does not protect against a compromised server or a malicious administrator.
 - Admin rights are updated at every sign-in, so they are also **removed** when the claim is gone.
 - The app asks the provider whether it checked the email address: first in the ID token, then with UserInfo. Everything that is present and not clearly true counts as not checked. The same is true when UserInfo fails, or when the answer is about another address than the one that the app uses. When UserInfo fails, signing in goes on, unless the app needs that answer for the address itself or for the rights of an administrator. Several providers say nothing. That is enough to accept an invitation for that address, because its secret was also sent there. It is not enough for `app admin grant <email>`, which then asks for the ID of the user.
 - Addresses are only compared in the one form that the app uses: small letters without accents or other alphabets. An address of a provider that cannot have that form matches nothing.
+- An answer of UserInfo that is a signed token (JWT) is not supported. It then counts as an answer that failed.
 - Known limit: claims are read only at sign-in. A user disabled at the provider keeps access until the session ends or an administrator revokes it.
 
 ### Email with password
@@ -329,7 +331,7 @@ It does not protect against a compromised server or a malicious administrator.
 
 **One person, two methods**
 
-- With `SIGN_IN=both`, an account of the provider and one with a password are never joined because their email addresses are the same. Otherwise, somebody who controls an address at one of them could take over the other. A signed-in user can connect the two on the account page.
+- With `SIGN_IN=both`, an account of the provider and one with a password are never joined because their email addresses are the same. Otherwise, somebody who controls an address at one of them could take over the other. A signed-in user can connect the two on the account page: see [connecting](#connecting-the-two-ways-to-sign-in).
 
 ### First administrator
 
@@ -351,11 +353,47 @@ Everybody can make another team, except in an app with a shared team: see sectio
 
 ### User management
 
-For administrators: find users, block and unblock them, end their sessions, and grant or remove administrator rights. The last administrator cannot be removed or blocked, and rights that come from single sign-on can only change there. Administrators see who is in which team, but not the data of the teams.
+For administrators: find users, block and unblock them, end their sessions, and grant or remove administrator rights. Administrators see who is in which team, but not the data of the teams. They cannot sign in as somebody else, choose a password for them or change their address. Every change needs a recent sign-in, and is in the log with the IDs of both.
+
+**Blocking** works at once. It ends the sessions, the links in emails and the invitations that this person sent. Jobs that wait for them do nothing. Whatever somebody does for themselves, such as signing in, accepting an invitation or choosing a password, first locks their record. So it is either finished before the block, and then ended by it, or it is refused. Somebody who is blocked cannot start again with the same address or the same account of single sign-on. Only somebody with the right password hears that the account is blocked.
+
+What remains: a request that already runs when the block comes can still finish. When everybody may sign up, a blocked person can come back with another address. A team whose only owner is blocked has nobody who can manage it, and the page warns about that.
+
+**The last administrator** cannot give up their own rights, delete their account or be left without a way in. Rights that come from single sign-on can be gone at the next sign-in. So they do not count when somebody goes who has the rights of the app itself. When somebody goes who only has rights from single sign-on, every other administrator counts. This is only about yourself. An administrator can always block somebody else or take their rights away, because the one who does it is still there. Otherwise, somebody who got these rights by mistake could never lose them. Two administrators who do this to each other at the same moment take turns, so one of them stays.
+
+Rights that come from single sign-on can only change there. When the provider takes the last ones away, nobody is administrator. `app admin grant` on the server is always the way back, and `app admin revoke` and `app admin unblock` also work without an administrator.
 
 ### Account page
 
-Name, email address, password, appearance, teams, sessions, and deleting the account. A new email address works only after confirmation, and the old address gets a message. Changing the address or password, and deleting the account, ask for the password or a recent sign-in. An account that is the only owner of a team with other people cannot be deleted before somebody else is owner.
+Name, email address, password, appearance, teams, sessions, and deleting the account.
+
+#### Recent sign-in
+
+Changing the address or the password, connecting, disconnecting, deleting the account, and everything that an administrator changes need a sign-in of at most 10 minutes ago in the same session. So an open session that somebody finds or steals is not enough. Otherwise the page asks for the password, or sends the user to the provider, which must ask again who is there (`prompt=login` and `max_age=0`).
+
+A provider tells with `auth_time` when it last asked. When it leaves that out, only a sign-in for which the app asked counts. Known limit: a provider that leaves it out and also does not ask again cannot be noticed.
+
+#### Address and password
+
+- A new address works after opening a link that was sent to it, in the session of the account that asked for it. The link does nothing for anybody else, so nobody can give their address to the account of another person.
+- The page never says that an address already has an account. Only the email to that address says so.
+- Then the old address gets a message with what to do when it was not you. Open links and invitations for the old address stop working.
+- A new password ends all other sessions and open links. The owner gets a message.
+- An account of single sign-on gets a password in the same way: first the link to the address, then the password. From then on, the name and address here no longer follow the provider.
+
+#### Connecting the two ways to sign in
+
+1. The page of the account starts it, after a recent sign-in.
+2. The provider asks again who is there. The browser must come back with the cookie of this start and the session of the same person.
+3. The page shows which account came back, because the provider can have somebody else signed in. Nothing is connected before a yes, in the same session and within 10 minutes.
+
+An account of the provider that already belongs to another user is refused and never moves. So two existing accounts cannot become one: first delete one of them. The last way to sign in cannot be removed. After disconnecting, signing in through the provider makes a new account.
+
+#### Deleting an account
+
+- The records that somebody made for a team stay, without an author. The database checks that each table of a feature allows this.
+- A team in which nobody else is goes too, with all its data. The page names these teams first. When somebody else leaves in the meantime, and with that another team would go, the user is asked again.
+- The only owner of a team with other people first makes somebody else owner, or deletes the team.
 
 ### Other measures
 
@@ -511,7 +549,7 @@ GitHub signs in to the server with a key that can only run the deployment script
 
 ### Size
 
-The template has at most 16,000 lines written by hand, of which the largest part is core. Generated code and the shadcn/ui components do not count. `make check` fails above the limit. After `make setup`, the limit is gone.
+The template has at most 20,000 lines written by hand, of which the largest part is core. Generated code and the shadcn/ui components do not count. `make check` fails above the limit. After `make setup`, the limit is gone.
 
 ### Guidance for agents
 

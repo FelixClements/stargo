@@ -196,7 +196,8 @@ func (a *Auth) readAttempt(r *http.Request) (attempt, error) {
 }
 
 // finish exchanges the code and checks the ID token. It also returns when this person showed who
-// they are. A provider can leave that out, and then this moment counts.
+// they are. A provider can leave that out. Then this moment counts, but only when the app asked for
+// a new sign-in: otherwise the provider can still have been open for somebody else.
 func (s sso) finish(ctx context.Context, started attempt, code string) (users.Identity, time.Time, error) {
 	claims, identity, err := s.identity(ctx, started, code)
 	provenAt := db.Now()
@@ -204,6 +205,8 @@ func (s sso) finish(ctx context.Context, started attempt, code string) (users.Id
 		if earlier := time.Unix(int64(seconds), 0); earlier.Before(provenAt) {
 			provenAt = earlier
 		}
+	} else if started.For == "" {
+		provenAt = time.Unix(0, 0)
 	}
 	return identity, provenAt, err
 }

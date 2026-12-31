@@ -25,7 +25,7 @@ function Prove({ account }: { account: Schemas["Account"] }) {
   const elsewhere = useChange(async () => goThere(await unwrap(api.POST("/api/v1/account/proof/sso"))));
   return (
     <Section title="First show that it is you">
-      <p>You signed in some time ago. Somebody else could be using this device, so important changes need a new sign-in. It counts for 10 minutes.</p>
+      <p>Somebody else could be using this device. So important changes need a new sign-in, just before. It counts for 10 minutes.</p>
       {options?.email && account.hasPassword && (
         <form onSubmit={onSubmit((read) => withPassword.mutate(read("password")))} className="space-y-4">
           <input type="hidden" autoComplete="username" value={account.email} />

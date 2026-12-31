@@ -351,7 +351,7 @@ func (a *Auth) AccountApiConfirmAddress(ctx context.Context, request api.Account
 		} else if err != nil {
 			return err
 		}
-		// At this moment, somebody else can have made an account with this address.
+		// Whoever gets this address also ends the links for it, so this is a second barrier.
 		if exists, err := accountExists(ctx, tx, email); err != nil {
 			return err
 		} else if exists {

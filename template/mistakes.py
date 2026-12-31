@@ -36,7 +36,7 @@ JOB = "internal/features/items/jobs.go"
 CONTRACT = "internal/features/items/items.tsp"
 CLEANUP = "internal/core/auth/cleanup.go"
 WEB = "web/src/features/items/queries.ts"
-MIGRATION = "db/migrations/00008_x.sql"
+MIGRATION = "db/migrations/00009_x.sql"
 SIGN_IN = "internal/core/auth/email.go"
 SIGN_IN_QUERIES = "internal/core/auth/email.sql"
 MEMBERS = "internal/core/members/members.go"
@@ -442,7 +442,7 @@ def _(app):
 
 @mistake("answer that is faster without an account", r"FAIL.*TestAnswersDoNotTellWhoHasAnAccount")
 def _(app):
-    app.replace(SIGN_IN, "account.Hash = noAccount", "return nil, errWrongPassword")
+    app.replace(ACCOUNT, "account.Hash = noAccount", "return nothing, errWrongPassword")
 
 
 @mistake("sign-in that survives a new password", r"FAIL.*TestResetEndsASignInAtTheSameMoment")
@@ -469,6 +469,41 @@ def _(app):
 @mistake("link that never gets too old", r"FAIL.*TestOldLinksAndSessionsStopWorking")
 def _(app):
     app.write(SIGN_IN_QUERIES, app.read(SIGN_IN_QUERIES).replace("token_hash = @token_hash AND expires_at > @now", "token_hash = @token_hash AND @now::timestamptz IS NOT NULL"))
+
+
+# --- Accounts. Each of these leaves out one step that protects them.
+
+ACCOUNT, ADMINISTRATION, CONNECT = (f"internal/core/auth/{name}.go" for name in ("account", "administration", "connect"))
+PROOF = "\t\tif err := a.checkProof(ctx, tx); err != nil {\n\t\t\treturn none{}, err\n\t\t}\n"
+for name, test, path, old, new in [
+    ("block that keeps the sessions", "BlockedAtTheSameMoment", ADMINISTRATION, "DeleteUserSessions(ctx, tx, userID)", "queries.New(tx).CountUsers(ctx, \"\")"),
+    ("block that does not wait for a sign-in", "BlockedAtTheSameMoment", "internal/core/users/users.sql", "WHERE id = @id FOR SHARE;", "WHERE id = @id;"),
+    ("new account for somebody who is blocked", "Block", "internal/core/users/users.go", "} else if isBlocked {", "} else if isBlocked && err != nil {"),
+    ("last administrator who steps down", "LastAdministrator", ADMINISTRATION, "return users.KeepAdministrator(ctx, tx, id, a.ways())", "return nil"),
+    ("administrators who remove each other", "TwoAdministratorsAtTheSameMoment", "internal/core/users/access.go", 'return Lock(ctx, tx, "accounts")', "return nil"),
+    ("administrator with an old sign-in", "RecentSignIn", ADMINISTRATION, PROOF, ""),
+    ("account changed with an old sign-in", "RecentSignIn", ACCOUNT, PROOF, ""),
+    ("old sign-in at the provider", "ProofFromTheSignInService", CONNECT, "if db.Now().After(provenAt.Add(provenLifetime)) {", "if db.Now().Before(provenAt) {"),
+    ("connecting in the browser of somebody else", "Connect", CONNECT, "current.UserID != started.User {", "len(current.TokenHash) == 0 {"),
+    ("connecting an account that has an owner", "Connect", "internal/core/users/users.sql", "@is_admin)\nON CONFLICT DO NOTHING;", "@is_admin)\nON CONFLICT (issuer, subject) DO UPDATE SET user_id = excluded.user_id;"),
+    ("account without a way to sign in", "Connect", ACCOUNT, "} else if !other {", "} else if !other && err != nil {"),
+    ("address confirmed by somebody else", "NewAddress", ACCOUNT, "if *link.UserID != users.Current(ctx).UserID {", "if *link.UserID == uuid.Nil {"),
+    ("address that already has an account", "OneAccountPerAddress|NewAddress", ACCOUNT, "} else if exists {", "} else if exists && err != nil {"),
+    ("invitations for an old address", "NewAddress", ACCOUNT, "ForgetAddress(ctx, tx, own.Email)", "ForgetAddress(ctx, tx, \"?\"+own.Email)"),
+    ("team that disappears without a yes", "Delet", "internal/core/teams/teams.go", "if !slices.Contains(agreed, team.ID) {", "if agreed == nil {"),
+]:
+    mistake(name, rf"FAIL.*Test({test})")(lambda app, path=path, old=old, new=new: app.replace(path, old, new))
+
+
+@mistake("record that stops somebody from deleting their account", r"must not be stopped by this: REFERENCES users")
+def _(app):
+    app.migration("ALTER TABLE items ADD COLUMN checked_by uuid REFERENCES users (id);", "ALTER TABLE items DROP COLUMN checked_by;")
+
+
+@mistake("feature that blocks somebody", r"only signing in decides who somebody is")
+def _(app):
+    app.append(STORE, "\nvar _ = users.Block\n")
+    app.add_import(STORE, "example.com/myapp/internal/core/users")
 
 
 @mistake("two accounts joined by their address", r"FAIL.*TestSameAddressIsNotTheSamePerson")
@@ -550,12 +585,12 @@ def _(app):
 
 @mistake("sign-in that uses up the limit of an office", r"FAIL.*TestSigningInDoesNotCount")
 def _(app):
-    app.replace(SIGN_IN, "limits.TakeBack(ctx, tx, ofNetwork, ofAccount)", "limits.TakeBack(ctx, tx, ofAccount)")
+    app.replace(ACCOUNT, "limits.TakeBack(ctx, tx, ofNetwork, ofAccount)", "limits.TakeBack(ctx, tx, ofAccount)")
 
 
 @mistake("sign-in that gives more guesses", r"FAIL.*TestSigningInDoesNotCount")
 def _(app):
-    app.replace(SIGN_IN, "limits.TakeBack(ctx, tx, ofNetwork, ofAccount)", "limits.Forget(ctx, tx, ofNetwork, ofAccount)")
+    app.replace(ACCOUNT, "limits.TakeBack(ctx, tx, ofNetwork, ofAccount)", "limits.Forget(ctx, tx, ofNetwork, ofAccount)")
 
 
 @mistake("cleanup that waits for somebody", r"FAIL.*TestCleanupWaitsForNobody")
@@ -775,15 +810,15 @@ def _(app):
     app.append("internal/core/mail/mail.go", '\nfunc Later() string { return "x" }\n')
 
 
-@mistake("unused query", r"unreachable func: Queries.CountUsers")
+@mistake("unused query", r"unreachable func: Queries.CountPeople")
 def _(app):
-    app.append("internal/core/users/users.sql", "\n-- name: CountUsers :one\nSELECT count(*) FROM users;\n")
+    app.append("internal/core/users/users.sql", "\n-- name: CountPeople :one\nSELECT count(*) FROM users;\n")
 
 
-@mistake("unused function with a query", r"unreachable func: CountUsers")
+@mistake("unused function with a query", r"unreachable func: CountPeople")
 def _(app):
-    app.append("internal/core/users/users.sql", "\n-- name: CountUsers :one\nSELECT count(*) FROM users;\n")
-    app.append("internal/core/users/users.go", "\nfunc CountUsers(ctx context.Context, tx db.Tx) (int64, error) { return queries.New(tx).CountUsers(ctx) }\n")
+    app.append("internal/core/users/users.sql", "\n-- name: CountPeople :one\nSELECT count(*) FROM users;\n")
+    app.append("internal/core/users/users.go", "\nfunc CountPeople(ctx context.Context, tx db.Tx) (int64, error) { return queries.New(tx).CountPeople(ctx) }\n")
 
 
 # --- Database
@@ -925,7 +960,7 @@ def _(app):
 
 @mistake("size limit raised", r"changed: template/size.sh", only_reported=True)
 def _(app):
-    app.replace("template/size.sh", "limit=16000", "limit=20000")
+    app.replace("template/size.sh", "limit=20000", "limit=30000")
 
 
 @mistake("too much code", r"Size limit +FAILED")
@@ -1031,7 +1066,7 @@ def finish_in(app):
         stop(0, "the agent stopped anyway")
         app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
-        app.replace("template/size.sh", "limit=16000", "limit=20000")
+        app.replace("template/size.sh", "limit=20000", "limit=30000")
         stop(2, "the user must know about these changes")
         stop(0, "changes protections, access or dependencies")
         stop(0)

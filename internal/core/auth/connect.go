@@ -86,8 +86,6 @@ func (a *Auth) returned(r *http.Request, started attempt, identity users.Identit
 			return none{}, users.ErrIdentityTaken
 		case isMine:
 			return none{}, nil
-		case !isProven(current):
-			return none{}, errProveFirst
 		}
 		saved := users.ForDatabase(identity)
 		err = queries.New(tx).SaveWaitingIdentity(ctx, queries.SaveWaitingIdentityParams{

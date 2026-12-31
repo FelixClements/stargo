@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -76,6 +77,16 @@ func TestBlock(t *testing.T) {
 	back := app.Visitor.Enter(signIn, body("email", "nora@example.com", "password", password))
 	back.Want(http.StatusNotFound, "PUT", account+"/address", body("token", address), nil)
 	app.Admin.Want(http.StatusNotFound, "PUT", "/api/v1/admin/users/"+uuid.NewString()+"/block", "", nil)
+
+	// A session that is still there does not work either, and there is no way to make one.
+	change(t, app, "UPDATE users SET blocked_at = now() WHERE id = $1", nora.UserID)
+	back.Want(http.StatusUnauthorized, "GET", "/api/v1/me", "", nil)
+	_, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (string, error) {
+		return auth.CreateSession(t.Context(), tx, nora.UserID, time.Hour, time.Now(), "")
+	})
+	if !errors.Is(err, users.ErrBlocked) {
+		t.Errorf("a session for somebody who is blocked: got %v", err)
+	}
 }
 
 // Whatever somebody is doing when they are blocked, it stops: here the administrator is a moment
@@ -225,6 +236,40 @@ func TestLastAdministrator(t *testing.T) {
 	app.Admin.Want(http.StatusNoContent, "PUT", admin(app.Owner, "/block"), "", nil)
 }
 
+// Without single sign-on, this person still has a password, but no rights.
+func TestLastAdministratorDisconnects(t *testing.T) {
+	app, service := ssoApp(t, teams.Welcome{})
+	app.StartJobs()
+	change(t, app, "UPDATE identities SET is_admin = false")
+	nora := register(app, "nora@example.com")
+	service.IDToken["groups"] = []string{"admins"}
+	address, cookies := nora.Start(account + "/sso")
+	back(t, service, nora, address, "nora", cookies)
+	nora.Want(http.StatusNoContent, "PUT", account+"/sso", "", nil)
+	nora.Want(http.StatusConflict, "DELETE", account+"/sso", "", nil)
+	grant(t, app, app.Owner)
+	nora.Want(http.StatusNoContent, "DELETE", account+"/sso", "", nil)
+}
+
+// Somebody signs in at the moment that an administrator ends their sessions.
+func TestSessionThatStartsWhileTheOthersEnd(t *testing.T) {
+	app := apptest.New(t)
+	var token string
+	answer := make(chan int, 1)
+	inCore(t, app, func(tx db.Tx) (err error) {
+		if token, err = auth.CreateSession(t.Context(), tx, app.Member.UserID, time.Hour, time.Now(), ""); err != nil {
+			return err
+		}
+		go func() { answer <- app.Admin.Send("DELETE", admin(app.Member, "/sessions"), "", nil) }()
+		time.Sleep(300 * time.Millisecond)
+		return nil
+	})
+	if got := <-answer; got != http.StatusNoContent {
+		t.Errorf("got status %d", got)
+	}
+	app.Visitor.At(&http.Cookie{Value: token}).Want(http.StatusUnauthorized, "GET", "/api/v1/me", "", nil)
+}
+
 // Two administrators take each other's rights or account away, or their own, at the same moment.
 func TestTwoAdministratorsAtTheSameMoment(t *testing.T) {
 	app := apptest.New(t)
@@ -302,6 +347,10 @@ func TestOtherTeams(t *testing.T) {
 	boss.Want(http.StatusOK, "GET", teamsPath+"?search=OWN", "", &found)
 	if found.Count != 1 || found.Teams[0].Id != app.Owner.Team || found.Teams[0].People != 4 {
 		t.Fatalf("got %+v, want the team of the owner", found)
+	}
+	boss.Want(http.StatusOK, "GET", teamsPath+"?search=everyone", "", &found)
+	if found.Count != 0 || len(found.Teams) != 0 {
+		t.Errorf("the shared team is one of the others: %+v", found)
 	}
 	boss.Want(http.StatusNoContent, "DELETE", teamsPath+"/"+app.Owner.Team.String(), "", nil)
 	app.Owner.Want(http.StatusNotFound, "GET", "members", "", nil)

@@ -16,6 +16,7 @@ import (
 	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/testdb"
 	"example.com/myapp/internal/core/testdb/provider"
+	"example.com/myapp/internal/core/users"
 	"example.com/myapp/internal/gen/api"
 )
 
@@ -198,7 +199,22 @@ func TestNewAddress(t *testing.T) {
 	app.Visitor.Want(http.StatusNotFound, "POST", useReset, body("token", reset, "password", password), nil)
 	app.Visitor.Want(http.StatusNotFound, "POST", "/api/v1/invitation", body("token", invitation), nil)
 	app.Visitor.Want(http.StatusForbidden, "POST", signIn, body("email", "nora@example.com", "password", password), nil)
-	app.Visitor.Enter(signIn, body("email", "new@example.com", "password", password))
+	again := app.Visitor.Enter(signIn, body("email", "new@example.com", "password", password))
+
+	// A new password also stops a change that somebody else may have started.
+	ask := func(email string) string {
+		again.Want(http.StatusNoContent, "POST", account+"/address", body("email", email), nil)
+		return app.Mail.Wait(email, 1).Token()
+	}
+	started := ask("started@example.com")
+	app.Visitor.Want(http.StatusNoContent, "POST", forgotten, body("email", "new@example.com"), nil)
+	again = app.Visitor.Enter(useReset, body("token", app.Mail.Wait("new@example.com", 2).Token(), "password", newPassword))
+	again.Want(http.StatusNotFound, "PUT", account+"/address", body("token", started), nil)
+
+	// Even with a link that works, an address never gets a second account.
+	late := ask("late@example.com")
+	change(t, app, "UPDATE passwords SET email = 'late@example.com' WHERE user_id = $1", eve.UserID)
+	again.Want(http.StatusConflict, "PUT", account+"/address", body("token", late), nil)
 }
 
 // Three people get a link for the same address, and use it at the same moment.
@@ -226,6 +242,25 @@ func TestOneAccountPerAddress(t *testing.T) {
 		if got[http.StatusNoContent] != 1 || got[http.StatusNotFound]+got[http.StatusConflict] != 2 {
 			t.Errorf("got answers %v, want one account with this address", got)
 		}
+	}
+
+	// Somebody who makes an account with the address goes first.
+	one.Want(http.StatusNoContent, "POST", account+"/address", body("email", "last@example.com"), nil)
+	token, answer := app.Mail.Wait("last@example.com", 1).Token(), make(chan int, 1)
+	inCore(t, app, func(tx db.Tx) error {
+		if err := users.Lock(t.Context(), tx, "last@example.com"); err != nil {
+			return err
+		}
+		go func() { answer <- one.Send("PUT", account+"/address", body("token", token), nil) }()
+		select {
+		case early := <-answer:
+			return fmt.Errorf("did not wait, and got answer %d", early)
+		case <-time.After(300 * time.Millisecond):
+			return nil
+		}
+	})
+	if got := <-answer; got != http.StatusNoContent {
+		t.Errorf("got status %d", got)
 	}
 }
 
@@ -333,6 +368,7 @@ func TestConnect(t *testing.T) {
 	app, service := ssoApp(t, teams.Welcome{})
 	app.StartJobs()
 	nora, eve := register(app, "nora@example.com"), register(app, "eve@example.com")
+	service.IDToken["auth_time"] = time.Now().Unix()
 	taken, _ := enterWithSSO(t, app, service, "taken")
 	taken.Want(http.StatusConflict, "DELETE", account+"/sso", "", nil)
 
@@ -398,9 +434,13 @@ func TestConnectedOnlyOnce(t *testing.T) {
 func TestProofFromTheSignInService(t *testing.T) {
 	app, service := ssoApp(t, teams.Welcome{})
 	app.StartJobs()
-	nora, _ := enterWithSSO(t, app, service, "nora")
 	isProven := func(person apptest.Person) bool { return accountOf(person).IsProven }
-	if !isProven(nora) {
+	nora, _ := enterWithSSO(t, app, service, "nora")
+	if isProven(nora) {
+		t.Error("the service did not say when it asked, but this counts as a recent sign-in")
+	}
+	service.IDToken["auth_time"] = time.Now().Unix()
+	if asked, _ := enterWithSSO(t, app, service, "nora"); !isProven(asked) {
 		t.Error("somebody who just signed in did not show who they are")
 	}
 	forgetProof(t, app)
@@ -419,6 +459,12 @@ func TestProofFromTheSignInService(t *testing.T) {
 	}
 	if got := back(t, service, nora, address, "nora", cookies).StatusCode; got != http.StatusSeeOther || !isProven(nora) {
 		t.Errorf("got status %d, want that this is enough", got)
+	}
+	// Many services do not say when. Then asking for a new sign-in must be enough.
+	forgetProof(t, app)
+	delete(service.IDToken, "auth_time")
+	if got := back(t, service, nora, address, "nora", cookies).StatusCode; got != http.StatusSeeOther || !isProven(nora) {
+		t.Errorf("without a time: got status %d, want that this is enough", got)
 	}
 
 	// With that, Nora can add a password. The address must be theirs too.
