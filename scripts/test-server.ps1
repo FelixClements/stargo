@@ -62,7 +62,8 @@ $provider = Start-Process python -ArgumentList '-m', 'http.server', '5556', '--b
 try {
   Test-That 'first install makes the database' { Invoke-Server "$work\server.ps1" install }
   Remove-Item Env:PGPASSWORD
-  (Get-Content "$app\app.env") -replace '^OIDC_ISSUER=.*', 'OIDC_ISSUER=http://127.0.0.1:5556' -replace '^(OIDC_CLIENT_\w+)=.*', '$1=test' | Set-Content "$app\app.env"
+  (Get-Content "$app\app.env") -replace '^SIGN_IN=.*', 'SIGN_IN=both' -replace '^SMTP_HOST=.*', 'SMTP_HOST=mail.invalid' -replace '^SMTP_FROM=.*', 'SMTP_FROM=app@example.com' `
+    -replace '^OIDC_ISSUER=.*', 'OIDC_ISSUER=http://127.0.0.1:5556' -replace '^(OIDC_CLIENT_\w+)=.*', '$1=test' | Set-Content "$app\app.env"
   Test-That 'second install starts the app' { Invoke-Server "$work\server.ps1" install }
   Test-That 'IIS is set up' { Invoke-Server "$work\server.ps1" iis app.example.com }
   Import-Module WebAdministration
@@ -89,6 +90,7 @@ try {
   Test-That 'app role sees one team at a time' { Test-OneTeam }
   Test-That 'app role cannot change the schema' { Invoke-Sql 'CREATE TABLE x (y int)'; $LASTEXITCODE -ne 0 }
   Test-That 'admin command works' { (& "$app\app.exe" admin revoke-sessions e@example.com) -like 'Ended 0 sessions*' }
+  Test-That 'the first administrator gets a link' { "$(& "$app\app.exe" admin create first@example.com)" -like '*https://app.example.com/link#*' }
 
   Stop-Process -Name app -Force
   Test-That 'app starts again after a crash' { Wait-For { (Get-Page '/api/v1/me') -eq '401' } }

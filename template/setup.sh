@@ -2,6 +2,7 @@
 # Turns the template into your own app, once. Run through `make setup`:
 #   make setup                 asks questions
 #   make setup NAME=my-app     asks nothing, for coding agents
+# The other choices are in the same form, such as SIGN_IN=sso. See .env.example.
 #
 # To add a choice: read it with `ask`, check it, and use it in `change_files`.
 set -eEuo pipefail
@@ -63,15 +64,24 @@ change_files() {
   # `myapp` is also in the module path of Go: example.com/myapp.
   git grep -Il myapp | while read -r file; do edit "$file" "s/myapp/$name/g"; done
   git ls-files | grep myapp | while read -r file; do mv "$file" "${file//myapp/$name}"; done
-  edit .env.example "s/^NEW_USERS=.*/NEW_USERS=$NEW_USERS/"
-  edit dev/dev.env "s/^NEW_USERS=.*/NEW_USERS=$NEW_USERS/"
+  for file in .env.example dev/dev.env; do
+    edit $file "s/^SIGN_IN=.*/SIGN_IN=$SIGN_IN/; s/^SIGN_UP=.*/SIGN_UP=$SIGN_UP/; s/^NEW_USERS=.*/NEW_USERS=$NEW_USERS/"
+  done
   gofmt -w cmd db internal spec tools web/*.go # names are lined up in some places
 }
 
+check_choices() {
+  [[ $SIGN_IN == email || $SIGN_IN == sso || $SIGN_IN == both ]] || stop "SIGN_IN must be email, sso or both"
+  [[ $SIGN_UP == invite || $SIGN_UP == open ]] || stop "SIGN_UP must be invite or open"
+  [[ $NEW_USERS == own-team || $NEW_USERS == shared-team ]] || stop "NEW_USERS must be own-team or shared-team"
+  [[ $SIGN_IN == sso || $SIGN_UP == invite || $NEW_USERS == own-team ]] ||
+    stop "SIGN_UP=open and NEW_USERS=shared-team do not go together: every stranger would see the data of that team"
+}
+
 main() {
-  # Everybody who does not choose a method gets the only one that works.
-  [[ -z ${SIGN_IN:-}${SIGN_UP:-} ]] || stop "SIGN_IN and SIGN_UP do not work yet. For now, people sign in with single sign-on"
-  [[ ${NEW_USERS:=own-team} == own-team || $NEW_USERS == shared-team ]] || stop "NEW_USERS must be own-team or shared-team"
+  local sign_in_chosen=${SIGN_IN:-}
+  : "${SIGN_IN:=email}" "${SIGN_UP:=invite}" "${NEW_USERS:=own-team}"
+  check_choices
   check_computer
   check_folder
 
@@ -87,6 +97,15 @@ main() {
       check_name "$name"
       [[ -z $problem ]] || echo "Sorry, $problem."
     done
+    if [[ -z $sign_in_chosen ]]; then
+      echo "How do people sign in? You can change this later."
+      echo "  email  with an email address and a password (the usual choice)"
+      echo "  sso    with an account at a sign-in service of your own, such as Microsoft Entra or Authentik"
+      echo "  both   people choose"
+      ask "email, sso or both? [email]"
+      SIGN_IN=${answer:-email}
+      check_choices
+    fi
   fi
 
   trap 'echo "Setup stopped halfway. Go back to the start with: git reset --hard && git clean -fd" >&2' ERR

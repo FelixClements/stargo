@@ -1,6 +1,12 @@
 # Production
 
-You need a server and a DNS name that points to it. Register the app at your sign-in provider (OpenID Connect), with the redirect address `https://<your domain>/auth/callback`. Then choose one way:
+You need a server and a DNS name that points to it. How people sign in is the setting `SIGN_IN`:
+
+- `email`: you need a mail server that sends the emails of the app (`SMTP_HOST` and the settings below it). Your email provider or hosting company can tell you these.
+- `sso`: register the app at your sign-in provider (OpenID Connect), with the redirect address `https://<your domain>/auth/callback`. A mail server is needed only for invitations.
+- `both`: you need both.
+
+Then choose one way to install the app. After that, make [the first administrator](#the-first-administrator).
 
 | Way | Choose it when |
 |---|---|
@@ -79,11 +85,27 @@ A backup is made daily. Docker also makes one at every start, and the other two 
 
 Restoring replaces all data. The replaced data stays in a second database, whose name ends with `before_restore`, until the next restore. A restore also brings back sign-in sessions from the time of the backup.
 
+## The first administrator
+
+Somebody has to be first, because with `SIGN_UP=invite` people need an invitation. On the server, run this with your own address:
+
+| Way | Command |
+|---|---|
+| Docker | `docker compose exec app /app admin create you@example.com` |
+| Linux | `sudo /opt/myapp/app admin create you@example.com` |
+| Windows | `& "C:\Program Files\myapp\app.exe" admin create you@example.com` |
+
+It prints a link. Open it within 24 hours to choose a name and a password. Then invite the others on the page of your team.
+
+With `SIGN_IN=sso`, sign in first. Then run `admin grant you@example.com` in the same way, or use `OIDC_ADMIN_VALUE`: see below. `admin grant` also makes somebody else an administrator later.
+
 ## Administrators and access
 
-- `NEW_USERS` decides where a new user starts: with `own-team` in a team of their own, and with `shared-team` in one team for everybody. The first person who signs in then owns that team. A change of this setting is only for people who sign in for the first time after it.
-- Users with the value `OIDC_ADMIN_VALUE` in the claim `OIDC_ADMIN_CLAIM` are administrators of the app. That gives no access to the data of teams. This is updated at every sign-in.
-- Someone who is disabled at the sign-in provider keeps access until the session ends, after at most 12 hours (`SESSION_LIFETIME`). To end it now, run `admin revoke-sessions someone@example.com` with the app: `docker compose exec app /app ...`, `sudo /opt/myapp/app ...` or `& "C:\Program Files\myapp\app.exe" ...`
+- `SIGN_UP` decides who may make an account with an email address: with `invite` only people with an invitation, and with `open` everybody. With `SIGN_IN=sso`, your provider decides who comes in.
+- `NEW_USERS` decides where a new user starts: with `own-team` in a team of their own, and with `shared-team` in one team for everybody. The first person who gets an account then owns that team. A change of this setting is only for people who are new after it. Somebody with an invitation starts in the team of the invitation. `SIGN_UP=open` and `NEW_USERS=shared-team` do not go together when people sign in by email: the app then refuses to start, because every stranger would see the data of that team.
+- With single sign-on, users with the value `OIDC_ADMIN_VALUE` in the claim `OIDC_ADMIN_CLAIM` are administrators of the app. This is updated at every sign-in. An administrator has no access to the data of teams.
+- People stay signed in for 30 days with a password and for 12 hours with single sign-on (`SESSION_LIFETIME`), and a session that nobody uses for 7 days ends. Somebody who is disabled at the sign-in provider keeps access until then. To end it now, run `admin revoke-sessions someone@example.com` with the app: `docker compose exec app /app ...`, `sudo /opt/myapp/app ...` or `& "C:\Program Files\myapp\app.exe" ...`
+- Somebody who tries too many passwords or asks for too many emails has to wait. The app counts this for each visitor, so your web server must pass on the address of the visitor.
 - To allow only an internal network, see the example in `deploy/Caddyfile`, or use the settings of your own web server.
 
 ## Watching the app

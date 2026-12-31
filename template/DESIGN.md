@@ -57,9 +57,9 @@ Something moves from "guide only" to "included" when most apps need it, or when 
 | `SIGN_UP` | `invite`: only people with an invitation<br>`open`: everyone | `invite` |
 | `NEW_USERS` | `own-team`: a new user starts with a team of their own<br>`shared-team`: every new user joins one team, for an app within one company | `own-team` |
 
-These are settings of the running app, so an app can change its mind. The routes of a sign-in method that is off do not exist. The app refuses to start with `SIGN_UP=open` and `NEW_USERS=shared-team` when people can sign up by email, because strangers would then see the company's data.
+These are settings of the running app, so an app can change its mind. The routes of a sign-in method that is off do not exist. The app refuses to start with `SIGN_UP=open` and `NEW_USERS=shared-team` when people can sign up by email, because strangers would then see the company's data. It also refuses to start when people sign in by email and `SMTP_HOST` is empty, because nobody could then finish an account.
 
-With `SIGN_IN=sso`, the provider decides who may enter, so `SIGN_UP` does not apply to those users.
+With `SIGN_IN=sso`, the provider decides who may enter, so `SIGN_UP` does not apply to those users. A person who comes in through an invitation starts in the team of the invitation, and gets no extra team of their own.
 
 ## 3. Fixed stack
 
@@ -278,7 +278,7 @@ It does not protect against a compromised server or a malicious administrator.
 - The cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, with the `__Host-` prefix in production.
 - A new session is created at every sign-in. Sign-out is a POST and deletes the session on the server.
 - Go's `http.CrossOriginProtection` blocks cross-site changes.
-- Session length is configurable. Default for single sign-on: 12 hours. Default for email: 30 days, or 7 days without activity.
+- Session length is configurable. Default for single sign-on: 12 hours. Default for email: 30 days. A session that nobody uses for 7 days always ends.
 - Roles are read from the database on every request, so a change or a block works immediately.
 - A scheduled job deletes expired sessions.
 - `/api/v1/me` tells the frontend who is signed in and in which teams. On a 401, the frontend goes to the sign-in page and returns to the same page afterwards.
@@ -293,6 +293,7 @@ It does not protect against a compromised server or a malicious administrator.
 - Users are identified by issuer and subject, never by email address.
 - A configured claim and value, such as a group or role, grants admin rights. The claim may be a single value or a list. If it is missing from the ID token, the app asks the provider's UserInfo endpoint.
 - Admin rights are updated at every sign-in, so they are also **removed** when the claim is gone.
+- An email address counts as checked, unless the provider says `email_verified: false`. Several providers leave that claim out. It decides only whether somebody can accept an invitation for that address.
 - Known limit: claims are read only at sign-in. A user disabled at the provider keeps access until the session ends or an administrator revokes it.
 
 ### Email with password
@@ -304,20 +305,21 @@ It does not protect against a compromised server or a malicious administrator.
 
 **Email links**
 
-- Email verification is required before the account can be used.
-- Links hold a random 256-bit token, stored as a hash and usable once. Verification links last 24 hours and reset links 1 hour.
+- Signing up asks only for the address. The name and the password come after opening the link in the email, so an account with an address that nobody checked does not exist, and nobody can leave a password behind for the real owner of an address.
+- Links hold a random 256-bit token, stored as a hash and usable once. Links to finish an account last 24 hours and reset links 1 hour.
 - Opening a link never uses it up, because mail scanners open links automatically. The page asks the user to confirm, which sends a POST.
 - The token is in the part of the link after `#`, which browsers do not send to servers. This keeps it out of logs.
 - A password reset ends all sessions.
 
 **Abuse**
 
-- Sign-up, sign-in, reset, resending of emails and token checks are all limited, per IP address and per email address.
-- Repeated failures slow sign-in down but never lock an account completely. Otherwise, an attacker could lock out any user.
+- Sign-up, sign-in, reset, resending of emails and token checks are all limited, per visitor and per email address. All addresses in one IPv6 network (/64) are one visitor.
+- Repeated failures never lock an account completely. After 100 wrong passwords in an hour, from anywhere, the password of that account does not work until the hour is over. Choosing a new password by email always goes on working, so an attacker cannot lock out the owner.
 - Limits are stored in the database, so they hold across restarts.
 - Responses do not reveal whether an address is registered. Sign-in does the same hashing work for unknown addresses, so response time does not reveal it either.
 - Email addresses are trimmed, lowercased and unique.
-- Signing up again with an unverified address replaces the earlier password and link. Unverified accounts are deleted after 7 days.
+- The answer to a request for an email comes before the app looks whether there is an account. Only the job that sends the email knows.
+- Text that users typed, such as the name of a team, loses the signs that can make a link before it goes into an email. Links start with `PUBLIC_URL`, never with an address from the request.
 
 **One person, two methods**
 
@@ -325,7 +327,7 @@ It does not protect against a compromised server or a malicious administrator.
 
 ### First administrator
 
-Created on the server with `app admin create <email>`, which prints a link to set a password, or `app admin grant <email>`. Signing up first never grants administrator rights. With single sign-on, the claim can grant them.
+Created on the server with `app admin create <email>`, which prints a link to set a password, or `app admin grant <email>`. The app must have started once, because that makes the tables. Signing up first never grants administrator rights. With single sign-on, the claim can grant them.
 
 ### Invitations
 
@@ -333,6 +335,12 @@ Created on the server with `app admin create <email>`, which prints a link to se
 - Only the invited address can accept: the signed-in user must have that address, verified.
 - An invitation never grants more than the role of the person who sent it.
 - With `SIGN_UP=invite`, the invitation is also the permission to make an account.
+- The invitations of somebody who leaves the team, or who gets a role that could not send them, stop working.
+- Without `SMTP_HOST`, which is possible with only single sign-on, there are no invitations.
+
+### Teams
+
+Everybody can make another team. The page of a team shows the people in it, with their roles. Managers invite and remove people and change roles, up to their own role. Owners also rename the team, or delete it when it is not the shared team. Everybody can leave. A team always has an owner: the database refuses the change that takes the last one away, also when two owners leave at the same moment.
 
 ### User management
 
@@ -490,7 +498,7 @@ GitHub signs in to the server with a key that can only run the deployment script
 | Wrong calculation | Tests of `rules.go` and the browser test, if their examples are right |
 | Work finished while the checks fail | A hook for Claude Code and Codex, and GitHub |
 
-**Rules that read the text of code** are the last choice. Agents get around them without noticing, and they reject good code. Such a rule stays only when the database, a compiler or a standard linter cannot do the same, and it must be short. Each check that we wrote ourselves has a mistake in `template/mistakes.py`: CI makes the mistake and expects the check to notice it. The file also contains correct code that the checks must accept.
+**Rules that read the text of code** are the last choice. Agents get around them without noticing, and they reject good code. Such a rule stays only when the database, a compiler or a standard linter cannot do the same, and it must be short. Each check that we wrote ourselves has a mistake in `template/mistakes.py`: CI makes the mistake and expects the check to notice it, in several parts at the same time. The file also contains correct code that the checks must accept.
 
 `make check` tells the user when a change touches core, weakens a check, removes tests, adds a dependency or opens an operation to everyone. It does not fail, because such a change can be right. These checks stop mistakes and shortcuts, not sabotage.
 

@@ -15,6 +15,7 @@ import (
 	"example.com/myapp/internal/core/auth"
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/teams"
+	"example.com/myapp/internal/core/testdb"
 	"example.com/myapp/internal/gen/api"
 )
 
@@ -279,7 +280,8 @@ func TestAnswersDoNotTellWhoHasAnAccount(t *testing.T) {
 	for _, times := range took {
 		slices.Sort(times)
 	}
-	known, unknown := took["nora@example.com"][8], took["nobody@example.com"][8]
+	// Slow answers come from a busy computer, so this compares fast ones.
+	known, unknown := took["nora@example.com"][3], took["nobody@example.com"][3]
 	t.Logf("a wrong password takes %v with an account and %v without", known, unknown)
 	if known > unknown*3/2 || unknown > known*3/2 {
 		t.Errorf("a wrong password takes %v with an account and %v without", known, unknown)
@@ -307,6 +309,11 @@ func TestSameAddressIsNotTheSamePerson(t *testing.T) {
 	other.Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
 	if me.Id == app.Admin.UserID || me.IsAdmin {
 		t.Error("an account with a password took over the one of single sign-on")
+	}
+	// And the other way round.
+	nora := register(app, "nora@example.com")
+	if later := testdb.NewUser(t, app.Database, "nora", true); later.UserID == nora.UserID {
+		t.Error("an account of single sign-on took over the one with a password")
 	}
 }
 

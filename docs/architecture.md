@@ -13,6 +13,8 @@ What happens when somebody saves an item:
 5. In that transaction, the handler uses the functions in `store.go` for data and those in `rules.go` for decisions. If one of them returns an error, nothing is saved.
 6. `internal/core/contract` turns an error into an answer that the page can show. `db.ErrNotFound` becomes 404, `teams.ErrNotAllowed` 403, and a `db.VersionConflictError` 409. Other errors become 500, and only the log says why.
 
+Somebody without a session gets the sign-in page. `internal/core/auth` handles signing in: with a password in `email.go`, and with single sign-on in `oidc.go`. The rest of the app does not see the difference. An operation with `@needs(Needs.email)` in the contract exists only when the settings turn that on. Otherwise its address gives a 404.
+
 ## Core and features
 
 `internal/core` and `web/src/core` came with the app: sign-in, teams, the database, jobs, email. `internal/features` and `web/src/features` are what the app is about. Features use core, and core never uses a feature. `internal/app` puts them together, and `internal/app/features.go` is the list of features.
@@ -23,10 +25,12 @@ A feature uses another feature only through its exported functions, with the sam
 
 Every record of a feature belongs to a team. Somebody who works alone is a team of one.
 
+People join a team with an invitation, and everybody can make another team. `internal/core/members` and the page `/t/<team>/team` do this, for every app.
+
 | Role | In code | May |
 |---|---|---|
-| Owner | `teams.RoleOwner` | Everything of a manager. Each team has at least one |
-| Manager | `teams.RoleManager` | Everything of a member, and in the example also change the items of others |
+| Owner | `teams.RoleOwner` | Everything of a manager, and rename or delete the team. Each team has at least one |
+| Manager | `teams.RoleManager` | Everything of a member, and invite and remove people up to their own role. In the example, also change the items of others |
 | Member | `teams.RoleMember` | Use the features |
 
 `@access(Access.manager)` in the contract is for operations that a member may never do. A rule that depends on the record, such as "only the author or a manager", is in `rules.go`. The administrator of the app is not a role in a team, and gives no access to the data of teams.
@@ -42,7 +46,7 @@ Postgres checks this for every row, with a policy on each table (row-level secur
 - Core has transactions of its own (`db.InCore`), for users, sessions and teams. The tables of features are empty in those. The linter keeps features away from them.
 - `internal/core/db/catalog_test.go` reads the structure of the migrated database. It fails when a table lacks one of these protections, or when a view or function goes around them.
 
-In the transaction of a team, `users` and `team_members` have only the people of that team.
+In the transaction of a team, `users` and `team_members` have only the people of that team. How they sign in is in other tables, such as `passwords` and `sessions`. In the transaction of a team, those are empty.
 
 ## A table of a feature
 
@@ -63,7 +67,7 @@ A reference that may become empty needs `ON DELETE SET NULL (customer_id)`, with
 
 ## Jobs
 
-A job is saved in the transaction of the change that causes it, and remembers the team and the user of that transaction. It runs later, for the same team, with `db.InTx(ctx, job.Team, ...)`. A job at a fixed time runs once for each team. A job that fails is tried again, so it can run twice.
+A job is saved in the transaction of the change that causes it, and remembers the team and the user of that transaction. It runs later, for the same team, with `db.InTx(ctx, job.Team, ...)`. A job of somebody who left the team in the meantime does not run. A job at a fixed time runs once for each team. A job that fails is tried again, so it can run twice.
 
 ## What is generated
 

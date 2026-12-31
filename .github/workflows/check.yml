@@ -47,9 +47,12 @@ jobs:
       - run: template/test-setup.sh
 
   # Makes mistakes on purpose, and expects the checks to notice each of them.
-  mistakes:
+  mistakes-part:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: { part: [1/5, 2/5, 3/5, 4/5, 5/5] }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -58,7 +61,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 26 }
       - run: npm --prefix spec ci && npm --prefix web ci
-      - run: template/mistakes.py
+      - run: template/mistakes.py ${{ matrix.part }}
+
+  # Also fails when a part was cancelled or did not run.
+  mistakes:
+    needs: mistakes-part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env: { RESULT: "${{ needs.mistakes-part.result }}" }
 
   # An app made from the template, without Docker, on real Linux and Windows servers.
   # Its name has a -, which services, accounts and databases do not all accept.

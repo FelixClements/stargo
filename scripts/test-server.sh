@@ -22,6 +22,13 @@ sees_one_team() {
   [[ $(sql 'SELECT count(*) FROM test_records') == 0 ]] &&
     [[ $(sql "BEGIN; SET LOCAL app.team_id = '00000000-0000-0000-0000-00000000000a'; SELECT count(*) FROM test_records") == 1 ]]
 }
+# Makes the account as the page does.
+first_administrator() {
+  local link; link=$($app/app admin create first@example.com | grep -o 'https://app.example.com/link#.*')
+  curl -sf -c "$work/cookies" -H 'Host: app.example.com' -H 'Content-Type: application/json' \
+    -d "{\"token\":\"${link#*#}\",\"name\":\"First\",\"password\":\"a long password\"}" http://127.0.0.1/api/v1/sign-in/link/new-account
+  [[ $(owner 'SELECT count(*) FROM administrators') == 1 ]]
+}
 as_app() { runuser -u myapp -- "$@"; }
 eventually() { for _ in {1..20}; do "$@" && return; sleep 0.5; done; return 1; }
 
@@ -31,7 +38,8 @@ echo '{"issuer":"http://127.0.0.1:5556","authorization_endpoint":"https://sign-i
 python3 -m http.server 5556 --bind 127.0.0.1 --directory "$work/provider" &>/dev/null &
 
 "$work/server.sh" install
-sed -i -e 's|^OIDC_ISSUER=.*|OIDC_ISSUER=http://127.0.0.1:5556|' -e 's|^OIDC_CLIENT_\(.*\)=.*|OIDC_CLIENT_\1=test|' $app/app.env
+sed -i -e 's|^SIGN_IN=.*|SIGN_IN=both|' -e 's|^SMTP_HOST=.*|SMTP_HOST=mail.invalid|' -e 's|^SMTP_FROM=.*|SMTP_FROM=app@example.com|' \
+  -e 's|^OIDC_ISSUER=.*|OIDC_ISSUER=http://127.0.0.1:5556|' -e 's|^OIDC_CLIENT_\(.*\)=.*|OIDC_CLIENT_\1=test|' $app/app.env
 "$work/server.sh" install
 cp "$work/nginx.conf" /etc/nginx/sites-enabled/myapp
 systemctl restart nginx
@@ -55,6 +63,7 @@ check "an update lets the app use a new table" "$work/server.sh" install
 check "app role sees one team at a time" sees_one_team
 check "app role cannot change the schema" refuses sql 'CREATE TABLE x (y int)'
 check "admin command works" bash -c "$app/app admin revoke-sessions e@example.com | grep -q 'Ended 0 sessions'"
+check "the first administrator gets a link" first_administrator
 
 systemctl kill -s KILL myapp
 check "app starts again after a crash" eventually status 401 /api/v1/me

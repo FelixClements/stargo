@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"example.com/myapp/internal/apptest"
 	"example.com/myapp/internal/core/db"
@@ -224,6 +225,33 @@ func TestRightsOfTheMomentCount(t *testing.T) {
 		if roles := people(t, app.Owner); (roles["member"] == "manager") != (helped == http.StatusNoContent) {
 			t.Fatalf("got answer %d and roles %v", helped, roles)
 		}
+	}
+}
+
+// The same, but with a manager who is certainly too late: the owner is still busy.
+func TestChangesInATeamTakeTurns(t *testing.T) {
+	app := apptest.New(t)
+	answer := make(chan int, 1)
+	_, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (int, error) {
+		if err := teams.Lock(t.Context(), tx, app.Owner.Team); err != nil {
+			return 0, err
+		}
+		if err := teams.SetRole(t.Context(), tx, app.Owner.Team, app.Manager.UserID, teams.RoleMember); err != nil {
+			return 0, err
+		}
+		go func() { answer <- app.Manager.Send("POST", "invitations", invite("friend@example.com", "member"), nil) }()
+		select {
+		case early := <-answer:
+			return 0, fmt.Errorf("the manager did not wait, and got answer %d", early)
+		case <-time.After(300 * time.Millisecond):
+			return 0, nil
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answer; got != http.StatusForbidden {
+		t.Errorf("got answer %d to somebody who is no longer manager, want 403", got)
 	}
 }
 
