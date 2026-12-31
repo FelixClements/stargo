@@ -59,7 +59,9 @@ Something moves from "guide only" to "included" when most apps need it, or when 
 
 These are settings of the running app, so an app can change its mind. The routes of a sign-in method that is off do not exist. The app refuses to start with `SIGN_UP=open` and `NEW_USERS=shared-team` when people can sign up by email, because strangers would then see the company's data. It also refuses to start when people sign in by email and `SMTP_HOST` is empty, because nobody could then finish an account.
 
-With `SIGN_IN=sso`, the provider decides who may enter, so `SIGN_UP` does not apply to those users. A person who comes in through an invitation starts in the team of the invitation, and gets no extra team of their own.
+With `SIGN_IN=sso`, the provider decides who may enter, so `SIGN_UP` does not apply to those users. A person who makes an account with an invitation starts in the team of the invitation, and only there. So an invitation to another team never opens the shared one. A person of the provider is different: the provider decided that they may come in, so they start as `NEW_USERS` says, and an invitation adds a team.
+
+With `shared-team`, only an administrator makes more teams. Its owner can invite strangers, and with that hand out accounts of an app that is for one company.
 
 ## 3. Fixed stack
 
@@ -293,7 +295,8 @@ It does not protect against a compromised server or a malicious administrator.
 - Users are identified by issuer and subject, never by email address.
 - A configured claim and value, such as a group or role, grants admin rights. The claim may be a single value or a list. If it is missing from the ID token, the app asks the provider's UserInfo endpoint.
 - Admin rights are updated at every sign-in, so they are also **removed** when the claim is gone.
-- An email address counts as checked, unless the provider says `email_verified: false`. Several providers leave that claim out. It decides only whether somebody can accept an invitation for that address.
+- The app asks the provider whether it checked the email address: first in the ID token, then with UserInfo. Everything that is present and not clearly true counts as not checked. Several providers say nothing. That is enough to accept an invitation for that address, because its secret was also sent there. It is not enough for `app admin grant <email>`, which then asks for the ID of the user.
+- Addresses are only compared in the one form that the app uses: small letters without accents or other alphabets. An address of a provider that cannot have that form matches nothing.
 - Known limit: claims are read only at sign-in. A user disabled at the provider keeps access until the session ends or an administrator revokes it.
 
 ### Email with password
@@ -308,18 +311,20 @@ It does not protect against a compromised server or a malicious administrator.
 - Signing up asks only for the address. The name and the password come after opening the link in the email, so an account with an address that nobody checked does not exist, and nobody can leave a password behind for the real owner of an address.
 - Links hold a random 256-bit token, stored as a hash and usable once. Links to finish an account last 24 hours and reset links 1 hour.
 - Opening a link never uses it up, because mail scanners open links automatically. The page asks the user to confirm, which sends a POST.
-- The token is in the part of the link after `#`, which browsers do not send to servers. This keeps it out of logs.
+- The token is in the part of the link after `#`, which browsers do not send to servers. This keeps it out of logs. The page takes it out of the address before it shows anything, so that it does not stay in the address bar or the history. After loading the page again, the link must be opened again. Only the secret of an invitation is kept, in the tab, because somebody may have to sign in first.
 - A password reset ends all sessions.
 
 **Abuse**
 
-- Sign-up, sign-in, reset, resending of emails and token checks are all limited, per visitor and per email address. All addresses in one IPv6 network (/64) are one visitor.
-- Repeated failures never lock an account completely. After 100 wrong passwords in an hour, from anywhere, the password of that account does not work until the hour is over. Choosing a new password by email always goes on working, so an attacker cannot lock out the owner.
+- Sign-up, sign-in, reset, resending of emails and token checks are all limited, per visitor and per email address. All addresses in one IPv6 network (/64) are one visitor. For the limits about one account, a /48 is, because one connection can have many /64 networks.
+- The limits of one attempt are counted together. When one of them is reached, the attempt counts for none, so somebody who is refused cannot use up the limit of an account or an address.
+- One visitor gets 10 tries in an hour for an account, and can never lock it for others. After 100 tries from everywhere, the password of that account does not work until the hour is over. Choosing a new password by email makes it work again at once.
+- What remains: somebody with about ten networks or more can stop the password of an account for an hour, again and again. The same is true for emails to one address (3 for each visitor and 20 together in an hour), but those emails still arrive.
 - Limits are stored in the database, so they hold across restarts.
 - Responses do not reveal whether an address is registered. Sign-in does the same hashing work for unknown addresses, so response time does not reveal it either.
 - Email addresses are trimmed, lowercased and unique.
 - The answer to a request for an email comes before the app looks whether there is an account. Only the job that sends the email knows.
-- Text that users typed, such as the name of a team, loses the signs that can make a link before it goes into an email. Links start with `PUBLIC_URL`, never with an address from the request.
+- Text that users typed, such as the name of a team, loses the signs that can make a link before it goes into an email. Links start with `PUBLIC_URL`, never with an address from the request. What remains: such a text can still have a phone number or a sentence, for example in the name of a team in an invitation.
 
 **One person, two methods**
 
@@ -334,13 +339,14 @@ Created on the server with `app admin create <email>`, which prints a link to se
 - A manager invites an email address for a role. The link holds a random 256-bit token, stored as a hash, usable once and valid for 7 days. It can be withdrawn.
 - Only the invited address can accept: the signed-in user must have that address, verified.
 - An invitation never grants more than the role of the person who sent it.
-- With `SIGN_UP=invite`, the invitation is also the permission to make an account.
+- With `SIGN_UP=invite`, the invitation is also the permission to make an account. Links from a time when everybody could sign up stop working.
+- Invitations are limited per user and per team, for each address and in total. For one address there is also a higher limit for all teams together. Only an invitation that is really sent counts.
 - The invitations of somebody who leaves the team, or who gets a role that could not send them, stop working.
 - Without `SMTP_HOST`, which is possible with only single sign-on, there are no invitations.
 
 ### Teams
 
-Everybody can make another team. The page of a team shows the people in it, with their roles. Managers invite and remove people and change roles, up to their own role. Owners also rename the team, or delete it when it is not the shared team. Everybody can leave. A team always has an owner: the database refuses the change that takes the last one away, also when two owners leave at the same moment.
+Everybody can make another team, except in an app with a shared team: see section 2. The page of a team shows the people in it, with their roles. Managers invite and remove people and change roles, up to their own role. Owners also rename the team, or delete it when it is not the shared team. Everybody can leave. A team always has an owner: the database refuses the change that takes the last one away, also when two owners leave at the same moment.
 
 ### User management
 

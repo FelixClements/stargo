@@ -1,20 +1,23 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { api, unwrap } from "@/core/client";
+import { api, linkToken, unwrap } from "@/core/client";
 import { ErrorMessage } from "@/core/error-message";
 import { Field, onSubmit } from "@/core/field";
 import { BackToSignIn } from "./email-pages";
 import { Panel } from "./public-layout";
 
-/** Where a link in an email goes. The secret is after the #, which browsers do not send to servers. */
+/** Where a link in an email goes. */
 export function LinkPage() {
-  const [token] = useState(() => window.location.hash.slice(1));
+  const token = linkToken();
   const link = useQuery({
     queryKey: ["link", token],
     queryFn: () => unwrap(api.POST("/api/v1/sign-in/link", { body: { token } })),
     staleTime: Number.POSITIVE_INFINITY,
+    enabled: token !== "",
   });
+  if (!token) {
+    return <OpenLinkAgain />;
+  }
   if (!link.data) {
     return link.error ? (
       <Panel title="This does not work">
@@ -39,6 +42,16 @@ export function LinkPage() {
         }
       />
       {!newAccount && <p className="text-muted-foreground text-sm">This also signs you out on all other devices.</p>}
+    </Panel>
+  );
+}
+
+/** The page was loaded again, and the app does not keep the secret. */
+export function OpenLinkAgain() {
+  return (
+    <Panel title="Open the link again">
+      <p>For your safety, this page works only when you come from the link in your email. Open that link again.</p>
+      <BackToSignIn />
     </Panel>
   );
 }

@@ -37,4 +37,9 @@ func TestNetwork(t *testing.T) {
 			t.Errorf("Network(%s) = %s, want %s", ip, got, want)
 		}
 	}
+	for ip, want := range map[string]string{"203.0.113.9": "203.0.113.9", "2001:db8:1:2::1": "2001:db8:1::/48", "2001:db8:1:ffff::1": "2001:db8:1::/48"} {
+		if got := Site(netip.MustParseAddr(ip)); got != want {
+			t.Errorf("Site(%s) = %s, want %s", ip, got, want)
+		}
+	}
 }

@@ -126,9 +126,16 @@ func isTrusted(ip netip.Addr, proxies []netip.Prefix) bool {
 
 // Network returns what limits count as one visitor. Somebody with IPv6 has a whole /64 network
 // of addresses, so all of those are one visitor.
-func Network(ip netip.Addr) string {
+func Network(ip netip.Addr) string { return network(ip, 64) }
+
+// Site is for limits about one account. One connection to the internet can have many /64
+// networks, and somebody could use all of those together against the account. Together they are
+// never more than a /48 network.
+func Site(ip netip.Addr) string { return network(ip, 48) }
+
+func network(ip netip.Addr, bits int) string {
 	if ip.Is6() {
-		return netip.PrefixFrom(ip.WithZone(""), 64).Masked().String()
+		return netip.PrefixFrom(ip.WithZone(""), bits).Masked().String()
 	}
 	return ip.String()
 }

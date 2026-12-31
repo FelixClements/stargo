@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -57,7 +58,7 @@ type Identity struct {
 	Issuer        string
 	Subject       string
 	Email         string
-	EmailVerified bool
+	EmailVerified *bool // nil when the provider does not tell
 	Name          string
 	IsAdmin       bool
 }
@@ -69,10 +70,17 @@ func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity, welcome teams.
 	if err := Lock(ctx, tx, identity.Issuer+"\n"+identity.Subject); err != nil {
 		return Actor{}, err
 	}
+	// An address in another form than the app uses never matches anything. This looks at what the
+	// provider really sent, because without its hidden signs it can be the address of somebody else.
+	var address *string
+	if clean, err := CleanEmail(identity.Email); err == nil {
+		address = &clean
+	}
+	identity.Email, identity.Name = withoutControls(identity.Email), withoutControls(identity.Name)
 	q := queries.New(tx)
 	userID, err := q.UpdateIdentity(ctx, queries.UpdateIdentityParams{
 		Issuer: identity.Issuer, Subject: identity.Subject,
-		Email: identity.Email, EmailVerified: identity.EmailVerified, IsAdmin: identity.IsAdmin,
+		Email: address, EmailVerified: identity.EmailVerified, IsAdmin: identity.IsAdmin,
 	})
 	switch err := db.Found(err, "update identity"); {
 	case errors.Is(err, db.ErrNotFound):
@@ -81,7 +89,7 @@ func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity, welcome teams.
 		}
 		err := q.CreateIdentity(ctx, queries.CreateIdentityParams{
 			Issuer: identity.Issuer, Subject: identity.Subject, UserID: userID,
-			Email: identity.Email, EmailVerified: identity.EmailVerified, IsAdmin: identity.IsAdmin,
+			Email: address, EmailVerified: identity.EmailVerified, IsAdmin: identity.IsAdmin,
 		})
 		if err != nil {
 			return Actor{}, fmt.Errorf("create identity: %w", err)
@@ -138,13 +146,18 @@ func MakeAdministrator(ctx context.Context, tx db.Tx, id uuid.UUID) error {
 	return nil
 }
 
-// HasAddress tells whether somebody checked that this address belongs to the user.
-func HasAddress(ctx context.Context, tx db.Tx, id uuid.UUID, email string) (bool, error) {
-	has, err := queries.New(tx).HasAddress(ctx, queries.HasAddressParams{UserID: id, Email: email})
+// WithAddress returns the users to whom an address of CleanEmail belongs. The provider of single
+// sign-on may leave out whether it checked the address.
+func WithAddress(ctx context.Context, tx db.Tx, email string) ([]uuid.UUID, error) {
+	return withAddress(ctx, tx, email, false)
+}
+
+func withAddress(ctx context.Context, tx db.Tx, email string, surely bool) ([]uuid.UUID, error) {
+	found, err := queries.New(tx).UsersWithAddress(ctx, queries.UsersWithAddressParams{Email: email, Surely: surely})
 	if err != nil {
-		return false, fmt.Errorf("check address: %w", err)
+		return nil, fmt.Errorf("find users with address: %w", err)
 	}
-	return has, nil
+	return found, nil
 }
 
 // Get returns a user. In the transaction of a team, it finds only people in that team.
@@ -158,7 +171,8 @@ func Find(ctx context.Context, tx db.Tx, idOrEmail string) (Person, error) {
 	if id, err := uuid.Parse(idOrEmail); err == nil {
 		return Get(ctx, tx, id)
 	}
-	found, err := queries.New(tx).FindUsersByEmail(ctx, idOrEmail)
+	email, _ := CleanEmail(idOrEmail) // empty finds nobody
+	found, err := queries.New(tx).FindUsersByEmail(ctx, queries.FindUsersByEmailParams{Typed: idOrEmail, Email: email})
 	if err != nil {
 		return Person{}, fmt.Errorf("find user: %w", err)
 	}
@@ -173,6 +187,21 @@ func Find(ctx context.Context, tx db.Tx, idOrEmail string) (Person, error) {
 		ids[i] = user.ID.String()
 	}
 	return Person{}, fmt.Errorf("several users have this email address, so use a user ID: %s", strings.Join(ids, ", "))
+}
+
+// FindForRights is Find for giving somebody more rights. An address is enough only when it is
+// certain that it belongs to this user: anybody can type the address of somebody else at some providers.
+func FindForRights(ctx context.Context, tx db.Tx, idOrEmail string) (Person, error) {
+	user, err := Find(ctx, tx, idOrEmail)
+	if _, notID := uuid.Parse(idOrEmail); err != nil || notID == nil {
+		return user, err
+	}
+	email, _ := CleanEmail(idOrEmail)
+	sure, err := withAddress(ctx, tx, email, true)
+	if err == nil && !slices.Contains(sure, user.UserID) {
+		err = fmt.Errorf("the sign-in service does not say that it checked this address. If you are sure that %s (%s) is the right person, use this instead of the address: %s", user.Name, user.Email, user.UserID)
+	}
+	return user, err
 }
 
 func fromRow(user queries.User) Person {

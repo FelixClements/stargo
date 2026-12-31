@@ -35,8 +35,8 @@ type CreateIdentityParams struct {
 	Issuer        string
 	Subject       string
 	UserID        uuid.UUID
-	Email         string
-	EmailVerified bool
+	Email         *string
+	EmailVerified *bool
 	IsAdmin       bool
 }
 
@@ -76,11 +76,20 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 }
 
 const findUsersByEmail = `-- name: FindUsersByEmail :many
-SELECT id, email, name, created_at, updated_at FROM users WHERE lower(email) = lower($1) ORDER BY created_at LIMIT 10
+SELECT id, email, name, created_at, updated_at FROM users WHERE users.email = $1
+    OR id IN (SELECT user_id FROM passwords WHERE passwords.email = $2)
+    OR id IN (SELECT user_id FROM identities WHERE identities.email = $2)
+ORDER BY created_at LIMIT 10
 `
 
-func (q *Queries) FindUsersByEmail(ctx context.Context, email string) ([]User, error) {
-	rows, err := q.db.Query(ctx, findUsersByEmail, email)
+type FindUsersByEmailParams struct {
+	Typed string
+	Email string
+}
+
+// For the commands on the server. The address of a contact is found only when it is exactly the same.
+func (q *Queries) FindUsersByEmail(ctx context.Context, arg FindUsersByEmailParams) ([]User, error) {
+	rows, err := q.db.Query(ctx, findUsersByEmail, arg.Typed, arg.Email)
 	if err != nil {
 		return nil, err
 	}
@@ -122,23 +131,6 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 	return i, err
 }
 
-const hasAddress = `-- name: HasAddress :one
-SELECT (EXISTS (SELECT FROM passwords WHERE passwords.user_id = $1 AND passwords.email = $2)
-    OR EXISTS (SELECT FROM identities WHERE identities.user_id = $1 AND lower(identities.email) = $2 AND email_verified))::boolean
-`
-
-type HasAddressParams struct {
-	UserID uuid.UUID
-	Email  string
-}
-
-func (q *Queries) HasAddress(ctx context.Context, arg HasAddressParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasAddress, arg.UserID, arg.Email)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const isAdministrator = `-- name: IsAdministrator :one
 SELECT (EXISTS (SELECT FROM administrators WHERE administrators.user_id = $1)
     OR EXISTS (SELECT FROM identities WHERE identities.user_id = $1 AND is_admin))::boolean
@@ -167,8 +159,8 @@ RETURNING user_id
 `
 
 type UpdateIdentityParams struct {
-	Email         string
-	EmailVerified bool
+	Email         *string
+	EmailVerified *bool
 	IsAdmin       bool
 	Issuer        string
 	Subject       string
@@ -208,4 +200,37 @@ func (q *Queries) UpdateUserFromIdentity(ctx context.Context, arg UpdateUserFrom
 		arg.ID,
 	)
 	return err
+}
+
+const usersWithAddress = `-- name: UsersWithAddress :many
+SELECT user_id FROM passwords WHERE passwords.email = $1
+UNION SELECT user_id FROM identities
+WHERE identities.email = $1 AND (email_verified OR email_verified IS NULL AND NOT $2::boolean)
+`
+
+type UsersWithAddressParams struct {
+	Email  string
+	Surely bool
+}
+
+// The users to whom an address belongs. A provider that says nothing about the address is enough for
+// an invitation, because its secret was also sent to that address. For more rights it is not.
+func (q *Queries) UsersWithAddress(ctx context.Context, arg UsersWithAddressParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, usersWithAddress, arg.Email, arg.Surely)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

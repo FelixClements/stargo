@@ -84,7 +84,7 @@ func (a *Auth) Routes() http.Handler {
 
 func (a *Auth) limited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		err := ssoRequests.Count(r.Context(), a.database, a.visitor(r).network)
+		err := limits.Count(r.Context(), a.database, ssoRequests.By(a.visitor(r).network))
 		var tooMany problem.Error
 		switch {
 		case errors.As(err, &tooMany):
@@ -161,6 +161,9 @@ func (a *Auth) readAttempt(r *http.Request) (attempt, error) {
 	if started.State == "" || subtle.ConstantTimeCompare([]byte(started.State), []byte(r.URL.Query().Get("state"))) != 1 {
 		return attempt{}, errors.New("state does not match")
 	}
+	if started.Nonce == "" || started.Verifier == "" {
+		return attempt{}, errors.New("incomplete sign-in cookie")
+	}
 	return started, nil
 }
 
@@ -195,7 +198,7 @@ func (s sso) finish(ctx context.Context, started attempt, code string) (users.Id
 	}
 
 	// Some providers put only part of the claims in the ID token.
-	if claims["email"] == nil || s.config.AdminValue != "" && claims[s.config.AdminClaim] == nil {
+	if claims["email"] == nil || claims["email_verified"] == nil || s.config.AdminValue != "" && claims[s.config.AdminClaim] == nil {
 		if err := addUserInfo(ctx, provider, token, idToken.Subject, claims); err != nil {
 			return users.Identity{}, err
 		}
@@ -207,8 +210,7 @@ func (s sso) finish(ctx context.Context, started attempt, code string) (users.Id
 	}
 	return users.Identity{
 		Issuer: idToken.Issuer, Subject: idToken.Subject, Email: email, Name: name,
-		// Many providers of companies leave this out, because they gave out the address themselves.
-		EmailVerified: claims["email_verified"] != false && claims["email_verified"] != "false",
+		EmailVerified: isVerified(claims),
 		IsAdmin:       s.config.AdminValue != "" && hasValue(claims[s.config.AdminClaim], s.config.AdminValue),
 	}, nil
 }
@@ -228,12 +230,26 @@ func addUserInfo(ctx context.Context, provider *oidc.Provider, token *oauth2.Tok
 	if err := info.Claims(&extra); err != nil {
 		return fmt.Errorf("read user info: %w", err)
 	}
+	// What this says about an address is not about another one in the ID token.
+	if claims["email"] != nil && extra["email"] != nil && claims["email"] != extra["email"] {
+		extra["email_verified"] = false
+	}
 	for name, value := range extra {
 		if claims[name] == nil {
 			claims[name] = value
 		}
 	}
 	return nil
+}
+
+// isVerified tells what the provider says about the address: true, false or nothing. Many
+// providers of companies say nothing, because they gave out the address themselves.
+func isVerified(claims map[string]any) *bool {
+	claim, present := claims["email_verified"]
+	if !present {
+		return nil
+	}
+	return new(claim == true || claim == "true")
 }
 
 // hasValue accepts a claim that is one text or a list of texts.

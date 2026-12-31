@@ -23,6 +23,11 @@ test("somebody makes an account, signs in, and chooses a new password", async ({
   await page.goto(link);
   await expect(page.getByLabel("Email address")).toHaveValue(email);
   await expectToFit(page);
+  // The secret is not in the address, so it is not in the history of the browser either.
+  expect(await page.evaluate(() => window.location.href)).toBe("http://localhost:4100/link");
+  await page.reload();
+  await expect(page.getByText("Open that link again.")).toBeVisible();
+  await page.goto(link);
   await finishAccount(page, "Nora", "Make account");
   await expect(page.getByRole("heading", { name: "Welcome, Nora" })).toBeVisible();
 
@@ -57,10 +62,12 @@ test("somebody makes an account, signs in, and chooses a new password", async ({
 
 test("a link to another website does not work after signing in", async ({ page }) => {
   await signInAs(page, "Uma User");
-  await page.goto("/sign-in?next=//evil.example/");
-  await signIn(page, "uma.user@example.com", "a long password for tests");
-  await expect(page.getByRole("heading", { name: "Welcome" })).toBeVisible();
-  expect(new URL(page.url()).host).toBe("localhost:4100");
+  for (const next of ["//evil.example/", "/.//evil.example/"]) {
+    await page.goto(`/sign-in?next=${next}`);
+    await signIn(page, "uma.user@example.com", "a long password for tests");
+    await expect(page.getByRole("heading", { name: "Welcome" })).toBeVisible();
+    expect(new URL(page.url()).host).toBe("localhost:4100");
+  }
 });
 
 test("single sign-on returns to the app", async ({ page }) => {

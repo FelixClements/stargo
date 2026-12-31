@@ -24,14 +24,16 @@ import (
 
 // The limits count for every address that somebody types, also one without an account.
 //
-// passwordsForAccount stops many computers that guess together. It can also stop the owner of
-// the account, but never for good: choosing a new password by email goes on working.
+// Those for an account stop many networks that work together. They also stop the owner of the
+// account, so one network must never reach them alone: its own limit for that account is much
+// lower. An hour can touch two periods of that limit, so it may be twice as much.
 var (
+	passwordsFromSite    = limits.Limit{Name: "passwords from a site for an account", Max: 10, Per: time.Hour}
 	passwordsFromNetwork = limits.Limit{Name: "passwords from a network", Max: 100, Per: 15 * time.Minute}
-	passwordsFromOne     = limits.Limit{Name: "passwords from a network for an account", Max: 10, Per: 15 * time.Minute}
 	passwordsForAccount  = limits.Limit{Name: "passwords for an account", Max: 100, Per: time.Hour}
+	emailsFromSite       = limits.Limit{Name: "emails from a site for an address", Max: 3, Per: time.Hour}
 	emailsFromNetwork    = limits.Limit{Name: "emails from a network", Max: 30, Per: time.Hour}
-	emailsForAddress     = limits.Limit{Name: "emails for an address", Max: 5, Per: time.Hour}
+	emailsForAddress     = limits.Limit{Name: "emails for an address", Max: 20, Per: time.Hour}
 	linksFromNetwork     = limits.Limit{Name: "links from a network", Max: 100, Per: 15 * time.Minute}
 )
 
@@ -60,12 +62,8 @@ func (a *Auth) SignInApiWithPassword(ctx context.Context, request api.SignInApiW
 	if err != nil {
 		return nil, err
 	}
-	here := from.network + "\n" + email
-	err = errors.Join(
-		passwordsFromNetwork.Count(ctx, a.database, from.network),
-		passwordsFromOne.Count(ctx, a.database, here),
-		passwordsForAccount.Count(ctx, a.database, email),
-	)
+	err = limits.Count(ctx, a.database,
+		passwordsFromSite.By(from.site+"\n"+email), passwordsFromNetwork.By(from.network), passwordsForAccount.By(email))
 	if err != nil {
 		return nil, err
 	}
@@ -95,7 +93,7 @@ func (a *Auth) SignInApiWithPassword(ctx context.Context, request api.SignInApiW
 		} else if err != nil {
 			return nil, err
 		}
-		if err := passwordsFromOne.Forget(ctx, tx, here); err != nil {
+		if err := limits.Forget(ctx, tx, passwordsFromSite.By(from.site+"\n"+email)); err != nil {
 			return nil, err
 		}
 		return a.newSession(ctx, tx, from, account.UserID, a.config.EmailSession)
@@ -121,7 +119,9 @@ func (a *Auth) requestLink(ctx context.Context, typed, purpose string, lifetime 
 	if err != nil {
 		return err
 	}
-	err = errors.Join(emailsFromNetwork.Count(ctx, a.database, visitorOf(ctx).network), emailsForAddress.Count(ctx, a.database, purpose+"\n"+email))
+	// A purpose has its own count, so that nobody can stop a new password by asking for accounts.
+	from, about := visitorOf(ctx), purpose+"\n"+email
+	err = limits.Count(ctx, a.database, emailsFromSite.By(from.site+"\n"+about), emailsFromNetwork.By(from.network), emailsForAddress.By(about))
 	if err != nil {
 		return err
 	}
@@ -200,16 +200,17 @@ func accountExists(ctx context.Context, tx db.Tx, email string) (bool, error) {
 	return err == nil, err
 }
 
-// findLink does not use the link up.
+// findLink does not use the link up. A link to make an account stops working when the app no
+// longer lets everybody in.
 func (a *Auth) findLink(ctx context.Context, token string) (queries.GetEmailLinkRow, error) {
-	if err := linksFromNetwork.Count(ctx, a.database, visitorOf(ctx).network); err != nil {
+	if err := limits.Count(ctx, a.database, linksFromNetwork.By(visitorOf(ctx).network)); err != nil {
 		return queries.GetEmailLinkRow{}, err
 	}
 	link, err := db.InCore(ctx, a.database, func(tx db.Tx) (queries.GetEmailLinkRow, error) {
 		return queries.New(tx).GetEmailLink(ctx, queries.GetEmailLinkParams{TokenHash: secret.Hash(token), Now: db.Now()})
 	})
-	if err = db.Found(err, "find link"); errors.Is(err, db.ErrNotFound) {
-		return link, errLinkGone
+	if err = db.Found(err, "find link"); errors.Is(err, db.ErrNotFound) || link.Purpose == forNewAccount && !a.config.SignUp {
+		return queries.GetEmailLinkRow{}, errLinkGone
 	}
 	return link, err
 }
@@ -256,8 +257,11 @@ func (a *Auth) SignInApiChoosePassword(ctx context.Context, request api.SignInAp
 		} else if err != nil {
 			return uuid.Nil, err
 		}
-		_, err = DeleteUserSessions(ctx, tx, userID)
-		return userID, err
+		if _, err := DeleteUserSessions(ctx, tx, userID); err != nil {
+			return uuid.Nil, err
+		}
+		// This is the owner, whoever tried passwords before.
+		return userID, limits.Forget(ctx, tx, passwordsFromSite.By(visitorOf(ctx).site+"\n"+email), passwordsForAccount.By(email))
 	})
 	if err != nil {
 		return nil, err
@@ -332,7 +336,7 @@ func (a *Auth) InvitationApiOpen(ctx context.Context, request api.InvitationApiO
 }
 
 func (a *Auth) findInvitation(ctx context.Context, token string) (members.Invitation, bool, error) {
-	if err := linksFromNetwork.Count(ctx, a.database, visitorOf(ctx).network); err != nil {
+	if err := limits.Count(ctx, a.database, linksFromNetwork.By(visitorOf(ctx).network)); err != nil {
 		return members.Invitation{}, false, err
 	}
 	var hasAccount bool
@@ -351,7 +355,7 @@ func (a *Auth) findInvitation(ctx context.Context, token string) (members.Invita
 }
 
 func (a *Auth) InvitationApiAccept(ctx context.Context, request api.InvitationApiAcceptRequestObject) (api.InvitationApiAcceptResponseObject, error) {
-	if err := linksFromNetwork.Count(ctx, a.database, visitorOf(ctx).network); err != nil {
+	if err := limits.Count(ctx, a.database, linksFromNetwork.By(visitorOf(ctx).network)); err != nil {
 		return nil, err
 	}
 	teamID, err := db.InCore(ctx, a.database, func(tx db.Tx) (uuid.UUID, error) {
@@ -381,11 +385,10 @@ func (a *Auth) InvitationApiCreateAccount(ctx context.Context, request api.Invit
 			return nil, err
 		}
 		// The secret of the invitation was only in an email, so this person can read that address.
+		// They get no other team than the one of the invitation, certainly not the shared one:
+		// anybody with a team can invite a stranger.
 		userID, err := createAccount(ctx, tx, invitation.Email, name, hash)
 		if err != nil {
-			return nil, err
-		}
-		if err := a.welcome.InvitedUser(ctx, tx, userID, name); err != nil {
 			return nil, err
 		}
 		if _, err := members.Accept(ctx, tx, request.Body.Token, userID); err != nil {

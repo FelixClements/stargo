@@ -38,6 +38,7 @@ function useChange<T>(change: (value: T) => Promise<unknown>) {
 export function TeamPage() {
   const team = useTeam();
   const canManage = team.role !== "member";
+  const mayMakeTeam = useQuery(meQuery).data?.mayMakeTeam;
   const canInvite = useQuery(signInQuery).data?.mail;
   return (
     <>
@@ -54,9 +55,11 @@ export function TeamPage() {
           <Rename />
         </Section>
       )}
-      <Section title="Another team">
-        <NewTeam />
-      </Section>
+      {mayMakeTeam && (
+        <Section title="Another team">
+          <NewTeam />
+        </Section>
+      )}
       {team.role === "owner" && (
         <Section title="Delete this team">
           <DeleteTeam />

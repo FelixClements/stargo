@@ -7,13 +7,14 @@ export const Route = createFileRoute("/")({ component: StartPage });
 
 /** Goes to the first team. */
 function StartPage() {
-  const [team] = useQuery(meQuery).data?.teams ?? [];
+  const me = useQuery(meQuery).data;
+  const [team] = me?.teams ?? [];
   if (!team) {
     return (
       <>
         <h1 className="text-2xl font-semibold">You are not in a team yet</h1>
-        <p className="text-muted-foreground">Ask somebody to invite you, or make a team of your own.</p>
-        <NewTeam />
+        <p className="text-muted-foreground">Ask somebody to invite you{me?.mayMakeTeam && ", or make a team of your own"}.</p>
+        {me?.mayMakeTeam && <NewTeam />}
       </>
     );
   }

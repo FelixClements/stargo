@@ -6,8 +6,12 @@ INSERT INTO users (id, email, name, created_at, updated_at) VALUES (@id, @email,
 -- name: GetUser :one
 SELECT * FROM users WHERE id = @id;
 
+-- For the commands on the server. The address of a contact is found only when it is exactly the same.
 -- name: FindUsersByEmail :many
-SELECT * FROM users WHERE lower(email) = lower(@email) ORDER BY created_at LIMIT 10;
+SELECT * FROM users WHERE users.email = @typed
+    OR id IN (SELECT user_id FROM passwords WHERE passwords.email = @email)
+    OR id IN (SELECT user_id FROM identities WHERE identities.email = @email)
+ORDER BY created_at LIMIT 10;
 
 -- name: LockText :exec
 SELECT pg_advisory_xact_lock(hashtextextended(@text, 0));
@@ -33,6 +37,9 @@ SELECT (EXISTS (SELECT FROM administrators WHERE administrators.user_id = @user_
 -- name: AddAdministrator :exec
 INSERT INTO administrators (user_id, created_at) VALUES (@user_id, @now) ON CONFLICT DO NOTHING;
 
--- name: HasAddress :one
-SELECT (EXISTS (SELECT FROM passwords WHERE passwords.user_id = @user_id AND passwords.email = @email)
-    OR EXISTS (SELECT FROM identities WHERE identities.user_id = @user_id AND lower(identities.email) = @email AND email_verified))::boolean;
+-- The users to whom an address belongs. A provider that says nothing about the address is enough for
+-- an invitation, because its secret was also sent to that address. For more rights it is not.
+-- name: UsersWithAddress :many
+SELECT user_id FROM passwords WHERE passwords.email = @email
+UNION SELECT user_id FROM identities
+WHERE identities.email = @email AND (email_verified OR email_verified IS NULL AND NOT @surely::boolean);

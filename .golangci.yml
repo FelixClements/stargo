@@ -42,7 +42,7 @@ linters:
         - { pattern: '^queries\.DBTX\.', pkg: '/internal/queries$', msg: "write the query in the .sql file of the feature" }
         - { pattern: '^db\.(Database(\..+)?|InCore|Open|Migrate)$', pkg: 'internal/core/db$', msg: "only core works outside a team; use teams.Current(ctx).Team" }
         - { pattern: '^teams\.(Add|Create|Delete|Find|IDs|Lock|Remove|Rename|SetRole|Sit|WithSeat|Welcome)$', pkg: 'internal/core/teams$', msg: "only core decides who is in a team" }
-        - { pattern: '^users\.(Create|FindActor|HasAddress|Lock|MakeAdministrator|SaveSignIn|WithActor)$', pkg: 'internal/core/users$', msg: "only signing in decides who somebody is" }
+        - { pattern: '^users\.(Create|FindActor|FindForRights|Lock|MakeAdministrator|SaveSignIn|WithActor|WithAddress)$', pkg: 'internal/core/users$', msg: "only signing in decides who somebody is" }
         - { pattern: '^jobs\.(RegisterCore|Schedule)$', pkg: 'internal/core/jobs$', msg: "a job of a feature works for a team; use jobs.Register or jobs.EveryTeam" }
         # Everywhere else.
         - { pattern: '^os\.(Getenv|LookupEnv|Environ|ExpandEnv)$', msg: "read settings in a LoadConfig function" }

@@ -51,21 +51,38 @@ export async function signOut() {
 /** Returns `next` when it is a page of this app, and the start page otherwise. A link can have any text there. */
 export function safePath(next: string): string {
   const url = URL.canParse(next, window.location.origin) ? new URL(next, window.location.origin) : undefined;
-  if (!next.startsWith("/") || url?.origin !== window.location.origin || url.pathname.startsWith("/auth/")) {
+  // "/.//other.example" is a page of this app, but its path "//other.example" is another website.
+  if (!next.startsWith("/") || url?.origin !== window.location.origin || /^\/(\/|auth\/)/.test(url.pathname)) {
     return "/";
   }
   return url.pathname + url.search;
 }
 
+// The secret of a link in an email is after the # of its address. Browsers do not send that part to
+// a server, but they do show it and remember it. So the app takes it out before it shows anything.
+
+const pages = ["/link", "/invitation"];
 const invitation = "invitation";
 
-/** The secret in the address of an invitation. This tab remembers it, because somebody may have to sign in first. */
-export function invitationToken(): string {
-  const token = window.location.hash.slice(1);
-  if (token) {
-    sessionStorage.setItem(invitation, token);
+let secret = "";
+
+/** Runs once, when the app starts. A browser does not load the page again for another # by itself. */
+export function takeSecret() {
+  const { pathname, search, hash } = window.location;
+  if (hash && pages.includes(pathname)) {
+    secret = hash.slice(1);
+    window.history.replaceState(null, "", pathname + search);
+    if (pathname === "/invitation") {
+      // This tab remembers it, because somebody may have to sign in first.
+      sessionStorage.setItem(invitation, secret);
+    }
   }
-  return token || (sessionStorage.getItem(invitation) ?? "");
+  window.addEventListener("hashchange", () => window.location.hash && pages.includes(window.location.pathname) && window.location.reload());
 }
+
+/** The secret of the link, or an empty text when the page was loaded again. */
+export const linkToken = () => secret;
+
+export const invitationToken = () => sessionStorage.getItem(invitation) ?? "";
 
 export const forgetInvitation = () => sessionStorage.removeItem(invitation);

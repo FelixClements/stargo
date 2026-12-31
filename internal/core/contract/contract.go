@@ -3,12 +3,18 @@
 package contract
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -56,7 +62,7 @@ func NewHandler(handlers api.StrictServerInterface, database *db.Database, signI
 		ErrorHandlerWithOpts: func(_ context.Context, err error, w http.ResponseWriter, r *http.Request, opts validator.ErrorHandlerOpts) {
 			writeRefused(w, r, err, opts.StatusCode)
 		},
-	})(routes)
+	})(refuseUnusableText(routes))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, err := signIn.Identify(r)
@@ -68,6 +74,46 @@ func NewHandler(handlers api.StrictServerInterface, database *db.Database, signI
 		r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
 		checked.ServeHTTP(w, r.WithContext(teams.WithSeat(ctx)))
 	}), nil
+}
+
+// refuseUnusableText refuses text that Postgres cannot store: the character with number 0, and
+// bytes that are no text. No field or handler has to think of it.
+func refuseUnusableText(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		usable := isUsable(r.URL.Path)
+		for name, texts := range r.URL.Query() {
+			usable = usable && isUsable(name) && !slices.ContainsFunc(texts, func(text string) bool { return !isUsable(text) })
+		}
+		if usable && strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "application/json") {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				writeBadRequest(w, r, err)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+			usable = isUsableJSON(body)
+		}
+		if !usable {
+			writeError(w, r, problem.Invalid("The text contains a sign that cannot be saved. Remove it, or type the text again."))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isUsable(text string) bool { return utf8.ValidString(text) && !strings.Contains(text, "\x00") }
+
+// isUsableJSON looks at the names and the texts after decoding, because \u0000 is only then visible.
+func isUsableJSON(body []byte) bool {
+	for decoder := json.NewDecoder(bytes.NewReader(body)); ; {
+		token, err := decoder.Token()
+		if err != nil {
+			return true // the end, or a mistake that the handler reports
+		}
+		if text, isText := token.(string); isText && !isUsable(text) {
+			return false
+		}
+	}
 }
 
 // Load reads the contract and turns each x-access level into a security

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,11 +24,14 @@ import (
 
 const invitationLifetime = 7 * 24 * time.Hour
 
-// Without these, somebody could let the app send endless email to strangers.
+// Without these, somebody could let the app send endless email to strangers. The last one is for
+// all teams together. Nobody reaches it alone, because then others could not invite that person.
 var (
-	invitationsOfTeam  = limits.Limit{Name: "invitations of a team", Max: 100, Per: 24 * time.Hour}
-	invitationsOfUser  = limits.Limit{Name: "invitations of a user", Max: 100, Per: 24 * time.Hour}
-	invitationsForMail = limits.Limit{Name: "invitations for an address", Max: 10, Per: 24 * time.Hour}
+	fromUserToAddress = limits.Limit{Name: "invitations of a user for an address", Max: 5, Per: 24 * time.Hour}
+	fromTeamToAddress = limits.Limit{Name: "invitations of a team for an address", Max: 10, Per: 24 * time.Hour}
+	invitationsOfUser = limits.Limit{Name: "invitations of a user", Max: 100, Per: 24 * time.Hour}
+	invitationsOfTeam = limits.Limit{Name: "invitations of a team", Max: 100, Per: 24 * time.Hour}
+	toAddress         = limits.Limit{Name: "invitations for an address", Max: 50, Per: 24 * time.Hour}
 )
 
 func (h Api) InvitationsApiList(ctx context.Context, _ api.InvitationsApiListRequestObject) (api.InvitationsApiListResponseObject, error) {
@@ -58,23 +61,17 @@ func (h Api) InvitationsApiCreate(ctx context.Context, request api.InvitationsAp
 	if !mayGive(member.Role, role) {
 		return nil, teams.ErrNotAllowed
 	}
-	err = errors.Join(
-		invitationsOfTeam.Count(ctx, h.Database, member.Team.ID().String()),
-		invitationsOfUser.Count(ctx, h.Database, member.UserID.String()),
-		invitationsForMail.Count(ctx, h.Database, email),
-	)
-	if err != nil {
-		return nil, err
-	}
 	return api.InvitationsApiCreate204Response{}, change(ctx, h.Database, func(tx db.Tx, team uuid.UUID, own teams.Role) error {
 		q, now := queries.New(tx), db.Now()
-		people, err := teams.Members(ctx, tx, team)
+		people, err := users.WithAddress(ctx, tx, email)
 		if err != nil {
 			return err
 		}
 		for _, person := range people {
-			if strings.EqualFold(person.Email, email) {
+			if _, err := teams.RoleOf(ctx, tx, team, person); err == nil {
 				return problem.New(http.StatusConflict, "already_member", "Somebody with this address is already in the team.")
+			} else if !errors.Is(err, db.ErrNotFound) {
+				return err
 			}
 		}
 		earlier, err := q.GetInvitationRoleByEmail(ctx, queries.GetInvitationRoleByEmailParams{TeamID: team, Email: email, Now: now})
@@ -83,6 +80,13 @@ func (h Api) InvitationsApiCreate(ctx context.Context, request api.InvitationsAp
 		}
 		if !mayGive(own, role) || earlier != "" && !mayGive(own, teams.Role(earlier)) {
 			return teams.ErrNotAllowed
+		}
+		// Only now, so that an invitation that is refused does not count.
+		ofUser, ofTeam := member.UserID.String(), team.String()
+		err = limits.CountIn(ctx, tx, fromUserToAddress.By(ofUser+"\n"+email), fromTeamToAddress.By(ofTeam+"\n"+email),
+			invitationsOfUser.By(ofUser), invitationsOfTeam.By(ofTeam), toAddress.By(email))
+		if err != nil {
+			return err
 		}
 		id := db.NewID()
 		err = q.SaveInvitation(ctx, queries.SaveInvitationParams{
@@ -171,11 +175,11 @@ func Accept(ctx context.Context, tx db.Tx, token string, userID uuid.UUID) (uuid
 	if err != nil {
 		return uuid.Nil, err
 	}
-	isTheirs, err := users.HasAddress(ctx, tx, userID, invitation.Email)
+	people, err := users.WithAddress(ctx, tx, invitation.Email)
 	if err != nil {
 		return uuid.Nil, err
 	}
-	if !isTheirs {
+	if !slices.Contains(people, userID) {
 		return uuid.Nil, problem.New(http.StatusForbidden, "other_address",
 			"This invitation is for "+invitation.Email+". Sign out, and sign in with that address.")
 	}

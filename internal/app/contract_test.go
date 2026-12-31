@@ -125,6 +125,18 @@ func TestRequestRules(t *testing.T) {
 	}
 }
 
+// Postgres cannot store the character with number 0. The answer is that the text is wrong, but only
+// to somebody who may use the operation.
+func TestUnusableText(t *testing.T) {
+	app := apptest.New(t)
+	app.Owner.Want(http.StatusBadRequest, "GET", "/api/v1/me?unknown=%00", "", nil)
+	const body = `{"name":"a\u0000b"}`
+	app.Owner.Want(http.StatusBadRequest, "POST", "/api/v1/teams", body, nil)
+	app.Owner.Want(http.StatusBadRequest, "PUT", "/api/v1/teams/"+app.Owner.Team.String(), body, nil)
+	app.Member.Want(http.StatusForbidden, "PUT", "/api/v1/teams/"+app.Owner.Team.String(), body, nil)
+	app.Visitor.Want(http.StatusUnauthorized, "POST", "/api/v1/teams", body, nil)
+}
+
 func TestMe(t *testing.T) {
 	app := apptest.New(t)
 	var me api.Me

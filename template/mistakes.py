@@ -457,7 +457,7 @@ def _(app):
 
 @mistake("new password that keeps the old sessions", r"FAIL.*TestForgottenPassword")
 def _(app):
-    app.replace(SIGN_IN, "_, err = DeleteUserSessions(ctx, tx, userID)\n\t\treturn userID, err", "return userID, nil")
+    app.replace(SIGN_IN, "if _, err := DeleteUserSessions(ctx, tx, userID); err != nil {\n\t\t\treturn uuid.Nil, err\n\t\t}\n", "")
 
 
 @mistake("link that works again", r"FAIL.*TestNewAccount|FAIL.*TestLinkWorksOnce|FAIL.*TestForgottenPassword")
@@ -478,12 +478,47 @@ def _(app):
 
 @mistake("address that nobody checked", r"FAIL.*TestInvit")
 def _(app):
-    app.replace("internal/core/users/users.sql", "lower(identities.email) = @email AND email_verified", "lower(identities.email) = @email")
+    app.replace("internal/core/users/users.sql", "(email_verified OR email_verified IS NULL AND NOT @surely::boolean)", "@surely::boolean IS NOT NULL")
 
 
 @mistake("routes of a method that is off", r"FAIL.*TestWhatIsOffDoesNotExist")
 def _(app):
     app.replace("internal/core/contract/contract.go", 'needed != "" && !offers(needed)', 'needed == "?" && !offers(needed)')
+
+
+@mistake("invited stranger in the shared team", r"FAIL.*TestInvitationIsNotForTheSharedTeam")
+def _(app):
+    app.replace(SIGN_IN, "\t\tif _, err := members.Accept(ctx, tx, request.Body.Token, userID)", "\t\tif err := a.welcome.NewUser(ctx, tx, userID, name); err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t\tif _, err := members.Accept(ctx, tx, request.Body.Token, userID)")
+
+
+@mistake("side team in the app of a company", r"FAIL.*TestInvitationIsNotForTheSharedTeam")
+def _(app):
+    app.replace("internal/core/teams/teams.go", "return !w.shared || isAdmin", "return !w.shared || isAdmin || w.shared")
+
+
+@mistake("link from the time of open sign-up", r"FAIL.*TestSignUpLinkEndsWithOpenSignUp")
+def _(app):
+    app.replace(SIGN_IN, " || link.Purpose == forNewAccount && !a.config.SignUp", "")
+
+
+@mistake("text that Postgres cannot store", r"FAIL.*TestUnusableText")
+def _(app):
+    app.replace("internal/core/contract/contract.go", "(refuseUnusableText(routes))", "(routes)")
+
+
+@mistake("text that Postgres cannot store, written as a code", r"FAIL.*TestTextThatPostgresCannotStore")
+def _(app):
+    app.replace("internal/core/contract/contract.go", "usable = isUsableJSON(body)", "usable = isUsableJSON(nil)")
+
+
+@mistake("address with a letter that looks the same", r"FAIL.*TestAddressThatLooksTheSame")
+def _(app):
+    app.replace("internal/core/users/users.go", "if clean, err := CleanEmail(identity.Email); err == nil {", "if clean := strings.ToLower(identity.Email); clean != \"\" {")
+
+
+@mistake("address that matches without its hidden signs", r"FAIL.*TestAddressThatLooksTheSame")
+def _(app):
+    app.replace("internal/core/users/users.go", "CleanEmail(identity.Email); err", "CleanEmail(withoutControls(identity.Email)); err")
 
 
 @mistake("strangers in the team of the company", r"FAIL.*TestLoadConfig")
@@ -493,12 +528,34 @@ def _(app):
 
 @mistake("limit that only slows down", r"FAIL.*Test(Limits|CountTogether)")
 def _(app):
-    app.replace("internal/core/limits/limits.go", "counted.Count <= l.Max", "counted.Count <= l.Max || now.Second()%2 < 2")
+    app.replace("internal/core/limits/limits.go", "counted.Count > attempt.limit.Max", "counted.Count > attempt.limit.Max && now.Second() > 60")
+
+
+@mistake("refused attempt that counts for the account", r"FAIL.*TestRefusedAttemptsCountNowhere")
+def _(app):
+    app.replace("internal/core/limits/limits.go", "\t_, err := db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) { return struct{}{}, CountIn(ctx, tx, attempts...) })\n\treturn err\n",
+                "\tvar all []error\n\tfor _, attempt := range attempts {\n\t\t_, err := db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) { return struct{}{}, CountIn(ctx, tx, attempt) })\n\t\tall = append(all, err)\n\t}\n\treturn errors.Join(all...)\n")
+    app.add_import("internal/core/limits/limits.go", "errors")
+
+
+@mistake("one connection that uses up the limit of an account", r"FAIL.*TestOneComputerLocksNobodyOut")
+def _(app):
+    app.replace("internal/core/auth/auth.go", "site: server.Site(ip)", "site: server.Network(ip)")
+
+
+@mistake("new password that is still refused", r"FAIL.*TestOneComputerLocksNobodyOut")
+def _(app):
+    app.replace(SIGN_IN, ", passwordsForAccount.By(email))\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn api.SignInApiChoosePassword204", ")\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn api.SignInApiChoosePassword204")
+
+
+@mistake("refused invitation that counts", r"FAIL.*TestInvitationLimits")
+def _(app):
+    app.replace("internal/core/members/invitations.go", "\temail, err := users.CleanEmail(request.Body.Email)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n", "\temail, err := users.CleanEmail(request.Body.Email)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := limits.Count(ctx, h.Database, toAddress.By(email)); err != nil {\n\t\treturn nil, err\n\t}\n")
 
 
 @mistake("limit for each address of an IPv6 network", r"FAIL.*TestNetwork")
 def _(app):
-    app.replace("internal/core/server/server.go", "ip.WithZone(\"\"), 64)", "ip.WithZone(\"\"), 128)")
+    app.replace("internal/core/server/server.go", "network(ip, 64)", "network(ip, 128)")
 
 
 @mistake("link of a user in an email of the app", r"FAIL.*TestTextOfUsersBecomesNoLink")

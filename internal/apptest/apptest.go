@@ -65,7 +65,7 @@ func NewWith(t *testing.T, who auth.Config, welcome teams.Welcome) App {
 		t.Fatal(err)
 	}
 	signIn := auth.New(settings, who, welcome, database, queue)
-	handler, err := app.NewHandler(settings, database, signIn, queue)
+	handler, err := app.NewHandler(settings, database, signIn, welcome, queue)
 	if err != nil {
 		t.Fatal(err)
 	}

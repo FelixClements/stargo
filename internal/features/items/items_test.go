@@ -116,9 +116,12 @@ func TestInvalidItems(t *testing.T) {
 		"part of a cent": `{"name":"a","note":"","quantity":1,"unitPriceCents":1.5,"discountPercent":0}`,
 		"unknown field":  `{"name":"a","note":"","quantity":1,"unitPriceCents":1,"discountPercent":0,"teamId":"x"}`,
 		"not valid JSON": `{"name":`,
+		"unusable text":  `{"name":"a\u0000","note":"","quantity":1,"unitPriceCents":1,"discountPercent":0}`,
 	} {
 		if got := app.Member.Send("POST", "items", body, nil); got != http.StatusBadRequest {
 			t.Errorf("%s: got status %d, want 400", name, got)
 		}
 	}
+	app.Member.Want(http.StatusBadRequest, "GET", "items?search=%00", "", nil)
+	app.Member.Want(http.StatusBadRequest, "GET", "items?search=%FF", "", nil)
 }

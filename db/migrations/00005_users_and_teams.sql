@@ -35,7 +35,7 @@ CREATE TABLE users (
     updated_at timestamptz NOT NULL
 );
 
-CREATE INDEX users_email ON users (lower(email));
+CREATE INDEX users_email ON users (email);
 
 CREATE TABLE teams (
     id         uuid PRIMARY KEY,

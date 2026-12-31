@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -9,9 +10,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"example.com/myapp/internal/apptest"
+	"example.com/myapp/internal/core/auth"
+	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/members"
+	"example.com/myapp/internal/core/problem"
 	"example.com/myapp/internal/core/teams"
+	"example.com/myapp/internal/core/users"
 	"example.com/myapp/internal/gen/api"
 )
 
@@ -51,7 +59,7 @@ func TestInvitation(t *testing.T) {
 	app.Stranger.Want(http.StatusNotFound, "GET", "members", "", nil)
 	change(t, app, "UPDATE identities SET email_verified = false WHERE subject = 'stranger'")
 	app.Stranger.Want(http.StatusForbidden, "POST", "/api/v1/invitation/accept", accept(token), nil)
-	change(t, app, "UPDATE identities SET email_verified = true, email = 'Stranger@example.com' WHERE subject = 'stranger'")
+	change(t, app, "UPDATE identities SET email_verified = NULL WHERE subject = 'stranger'")
 	var joined api.JoinedTeam
 	app.Stranger.Want(http.StatusOK, "POST", "/api/v1/invitation/accept", accept(token), &joined)
 	if joined.TeamId != app.Owner.Team || people(t, app.Stranger)["stranger"] != "manager" {
@@ -60,6 +68,122 @@ func TestInvitation(t *testing.T) {
 	app.Stranger.Want(http.StatusNotFound, "POST", "/api/v1/invitation/accept", accept(token), nil)
 	app.Owner.Want(http.StatusConflict, "POST", "invitations", invite("STRANGER@example.com", "member"), nil)
 	app.Owner.Want(http.StatusBadRequest, "POST", "invitations", invite("stranger", "member"), nil)
+}
+
+// The app of one company: strangers must not see the team that all colleagues share.
+func TestInvitationIsNotForTheSharedTeam(t *testing.T) {
+	t.Setenv("NEW_USERS", "shared-team")
+	app := apptest.NewWith(t, apptest.Everything, teams.LoadConfig(config.NewEnv()))
+	app.StartJobs()
+	link, err := auth.CreateAdministrator(t.Context(), app.Database, "http://localhost", "boss@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, _ := strings.Cut(link, "#")
+	boss := app.Visitor.Enter(useNew, body("token", token, "name", "Boss", "password", password)).InOwnTeam(app)
+	enter := func(email string) (apptest.Person, api.Me) {
+		person := app.Visitor.Enter("/api/v1/invitation/new-account", body("token", app.Mail.Wait(email, 1).Token(), "name", "New", "password", password))
+		var me api.Me
+		person.Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
+		return person, me
+	}
+
+	// Somebody who is invited to the shared team is in it, as every colleague. They make no other team.
+	boss.Want(http.StatusNoContent, "POST", "invitations", invite("colleague@example.com", "manager"), nil)
+	colleague, me := enter("colleague@example.com")
+	if len(me.Teams) != 1 || me.Teams[0].Id != boss.Team || me.MayMakeTeam {
+		t.Errorf("got %+v, want only the shared team", me)
+	}
+	colleague.Want(http.StatusForbidden, "POST", "/api/v1/teams", `{"name":"Side team"}`, nil)
+
+	// An administrator makes another team, and invites a stranger to it.
+	var side api.NewTeam
+	boss.Want(http.StatusCreated, "POST", "/api/v1/teams", `{"name":"Side team"}`, &side)
+	boss.Want(http.StatusNoContent, "POST", "/api/v1/teams/"+side.Id.String()+"/invitations", invite("outsider@example.com", "owner"), nil)
+	outsider, me := enter("outsider@example.com")
+	if len(me.Teams) != 1 || me.Teams[0].Id != side.Id || me.MayMakeTeam {
+		t.Errorf("got %+v, want only the team of the invitation", me)
+	}
+	outsider.Want(http.StatusNotFound, "GET", "/api/v1/teams/"+boss.Team.String()+"/members", "", nil)
+}
+
+func TestInvitationLimits(t *testing.T) {
+	app := apptest.New(t)
+	stranger := app.Stranger.InOwnTeam(app)
+	send := func(person apptest.Person, email string) int {
+		return person.Send("POST", "invitations", invite(email, "member"), nil)
+	}
+	// Refused invitations do not count, not even for the person who sends them.
+	for range 12 {
+		if got := send(app.Member, "victim@example.com"); got != http.StatusForbidden {
+			t.Fatalf("got status %d, want 403", got)
+		}
+		if got := send(app.Owner, "colleague@example.com"); got != http.StatusConflict {
+			t.Fatalf("got status %d, want 409", got)
+		}
+	}
+	if count := change(t, app, "SELECT * FROM attempts"); count != 0 {
+		t.Errorf("got %d counts of refused invitations, want none", count)
+	}
+	for i := range 60 {
+		want := http.StatusNoContent
+		if i >= 5 {
+			want = http.StatusTooManyRequests
+		}
+		if got := send(stranger, "victim@example.com"); got != want {
+			t.Fatalf("invitation %d: got status %d, want %d", i+1, got, want)
+		}
+	}
+	// The team, with more people who invite.
+	for i := range 11 {
+		person, want := app.Owner, http.StatusNoContent
+		if i >= 5 {
+			person = app.Manager
+		}
+		if i == 10 {
+			change(t, app, "UPDATE team_members SET role = 'manager' WHERE user_id = $1 AND team_id = $2", app.Member.UserID, app.Owner.Team)
+			person, want = app.Member, http.StatusTooManyRequests
+		}
+		if got := send(person, "victim@example.com"); got != want {
+			t.Fatalf("invitation %d of the team: got status %d, want %d", i+1, got, want)
+		}
+	}
+	// All teams together do not send endless email to one address.
+	change(t, app, "DELETE FROM attempts WHERE count = 10")
+	change(t, app, "UPDATE attempts SET count = 50 WHERE count = 15")
+	if got := send(app.Member, "victim@example.com"); got != http.StatusTooManyRequests {
+		t.Errorf("got status %d for the 51st invitation for an address, want 429", got)
+	}
+}
+
+// The first letter of this address is the sign for degrees Kelvin. Postgres makes a normal k of it.
+func TestAddressThatLooksTheSame(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	var people []uuid.UUID
+	for name, email := range map[string]string{"kelvin": "\u212aim@example.com", "hidden": "k\x00im@example.com"} {
+		person, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (users.Actor, error) {
+			return users.SaveSignIn(t.Context(), tx, users.Identity{
+				Issuer: "test", Subject: name, Email: email, EmailVerified: new(true), Name: "K\x00im", IsAdmin: false,
+			}, teams.Welcome{})
+		})
+		if err != nil || person.Name != "Kim" {
+			t.Fatalf("%s: got %+v and error %v", name, person, err)
+		}
+		change(t, app, "INSERT INTO team_members VALUES ($1, $2, 'member', now())", app.Owner.Team, person.UserID)
+		people = append(people, person.UserID)
+	}
+	app.Stranger.InOwnTeam(app).Want(http.StatusNoContent, "POST", "invitations", invite("kim@example.com", "owner"), nil)
+	token := app.Mail.Wait("kim@example.com", 1).Token()
+	for _, id := range people {
+		_, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (uuid.UUID, error) { return members.Accept(t.Context(), tx, token, id) })
+		var refused problem.Error
+		if !errors.As(err, &refused) || refused.Code != "other_address" {
+			t.Errorf("got error %v, want that the invitation is for another address", err)
+		}
+	}
+	// The real Kim is not in the team yet, so the owner can invite them.
+	app.Owner.Want(http.StatusNoContent, "POST", "invitations", invite("kim@example.com", "member"), nil)
 }
 
 func TestInvitationsThatStopWorking(t *testing.T) {

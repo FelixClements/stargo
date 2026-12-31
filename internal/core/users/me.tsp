@@ -8,6 +8,9 @@ model Me {
   name: string;
   isAdmin: boolean;
 
+  /** Whether this user may make another team. */
+  mayMakeTeam: boolean;
+
   /** Sorted by name. */
   teams: MyTeam[];
 }

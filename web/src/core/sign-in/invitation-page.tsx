@@ -1,11 +1,11 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { api, forgetInvitation, invitationToken, signIn, signOut, unwrap } from "@/core/client";
+import { ApiError, api, forgetInvitation, invitationToken, signIn, signOut, unwrap } from "@/core/client";
 import { ErrorMessage } from "@/core/error-message";
 import { signInQuery } from "@/core/queries";
 import { roleNames } from "@/core/team/roles";
-import { PasswordForm } from "./link-page";
+import { OpenLinkAgain, PasswordForm } from "./link-page";
 import { Panel } from "./public-layout";
 
 /** Where the link of an invitation goes, also after signing in for it. */
@@ -15,6 +15,7 @@ export function InvitationPage() {
   const invitation = useQuery({
     queryKey: ["invitation", token],
     queryFn: () => unwrap(api.POST("/api/v1/invitation", { body: { token } })),
+    enabled: token !== "",
   });
   const accept = useMutation({
     mutationFn: () => unwrap(api.POST("/api/v1/invitation/accept", { body: { token } })),
@@ -25,6 +26,17 @@ export function InvitationPage() {
   });
   const leave = useMutation({ mutationFn: signOut, onSuccess: () => invitation.refetch() });
 
+  // Withdrawn, used or too old: then there is no reason to keep the secret.
+  const isGone = [invitation.error, accept.error].some((error) => error instanceof ApiError && error.problem.code === "invitation_gone");
+  useEffect(() => {
+    if (isGone) {
+      forgetInvitation();
+    }
+  }, [isGone]);
+
+  if (!token) {
+    return <OpenLinkAgain />;
+  }
   if (!invitation.data || !options.data) {
     const error = invitation.error ?? options.error;
     return error ? (

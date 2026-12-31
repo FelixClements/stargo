@@ -194,7 +194,10 @@ type Me struct {
 	Email   string             `json:"email"`
 	Id      openapi_types.UUID `json:"id"`
 	IsAdmin bool               `json:"isAdmin"`
-	Name    string             `json:"name"`
+
+	// MayMakeTeam Whether this user may make another team.
+	MayMakeTeam bool   `json:"mayMakeTeam"`
+	Name        string `json:"name"`
 
 	// Teams Sorted by name.
 	Teams []MyTeam `json:"teams"`

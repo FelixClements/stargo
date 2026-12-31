@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -50,6 +51,7 @@ func (a *Auth) Offers(what string) bool {
 // visitor is what signing in needs to know about a request.
 type visitor struct {
 	network string // for the limits
+	site    string // for the limits about one account
 	session string // of this browser, which a new sign-in replaces
 }
 
@@ -65,7 +67,8 @@ func (a *Auth) visitor(r *http.Request) visitor {
 	if cookie, err := r.Cookie(a.cookieName("session")); err == nil {
 		session = cookie.Value
 	}
-	return visitor{network: server.Network(server.ClientIP(r, a.app.TrustedProxies)), session: session}
+	ip := server.ClientIP(r, a.app.TrustedProxies)
+	return visitor{network: server.Network(ip), site: server.Site(ip), session: session}
 }
 
 // Identify finds the signed-in user of a request. It is the only place that
@@ -137,7 +140,7 @@ func (a *Auth) cookie(name, value string, lifetime time.Duration) *http.Cookie {
 func safePath(next string) string {
 	parsed, err := url.Parse(next)
 	if err != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(next, "/") ||
-		strings.HasPrefix(next, "//") || strings.ContainsAny(next, "\\\r\n\t") || strings.HasPrefix(next, "/auth/") {
+		strings.Contains(parsed.Path, "//") || strings.ContainsAny(next, "\\\r\n\t") || strings.HasPrefix(path.Clean(parsed.Path)+"/", "/auth/") {
 		return "/"
 	}
 	return next

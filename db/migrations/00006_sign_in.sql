@@ -7,14 +7,16 @@ CREATE TABLE identities (
     issuer         text NOT NULL,
     subject        text NOT NULL,
     user_id        uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    email          text NOT NULL,
-    -- False only when the provider says that nobody checked the address.
-    email_verified boolean NOT NULL,
+    -- In the form that the app uses, to compare it. Empty when the address cannot have that form.
+    email          text CHECK (email = lower(email)),
+    -- Whether the provider checked the address. Empty when it does not tell.
+    email_verified boolean,
     -- The provider says that this person is an administrator. Every sign-in updates it.
     is_admin       boolean NOT NULL,
     PRIMARY KEY (issuer, subject)
 );
 CREATE INDEX identities_user_id ON identities (user_id);
+CREATE INDEX identities_email ON identities (email);
 
 -- An account with an email address and a password. Its address is always checked.
 CREATE TABLE passwords (

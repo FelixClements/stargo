@@ -205,7 +205,7 @@ func LoadConfig(env *config.Env) Welcome {
 }
 
 // NewUser gives a new user a team of their own, or puts them in the shared one. The first
-// person in the shared team is its owner.
+// person in the shared team is its owner. It is not for somebody who comes in with an invitation.
 func (w Welcome) NewUser(ctx context.Context, tx db.Tx, userID uuid.UUID, name string) error {
 	if !w.shared {
 		_, err := Create(ctx, tx, name, userID)
@@ -231,11 +231,6 @@ func (w Welcome) NewUser(ctx context.Context, tx db.Tx, userID uuid.UUID, name s
 	return Add(ctx, tx, teamID, userID, role)
 }
 
-// InvitedUser is for a new user who comes in with an invitation. They already have a team, so
-// they get no other one of their own.
-func (w Welcome) InvitedUser(ctx context.Context, tx db.Tx, userID uuid.UUID, name string) error {
-	if !w.shared {
-		return nil
-	}
-	return w.NewUser(ctx, tx, userID, name)
-}
+// MayCreate tells who may make another team. Its owner can invite strangers. In the app of one
+// company, only an administrator decides that.
+func (w Welcome) MayCreate(isAdmin bool) bool { return !w.shared || isAdmin }

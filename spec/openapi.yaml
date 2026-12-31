@@ -899,6 +899,7 @@ components:
         - email
         - name
         - isAdmin
+        - mayMakeTeam
         - teams
       properties:
         id:
@@ -910,6 +911,9 @@ components:
           type: string
         isAdmin:
           type: boolean
+        mayMakeTeam:
+          type: boolean
+          description: Whether this user may make another team.
         teams:
           type: array
           items:

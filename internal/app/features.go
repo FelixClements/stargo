@@ -5,6 +5,7 @@ import (
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/jobs"
 	"example.com/myapp/internal/core/members"
+	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/users"
 	"example.com/myapp/internal/features/items"
 )
@@ -19,11 +20,11 @@ type features struct {
 }
 
 // Only core gets the database. A feature gets its team from teams.Current.
-func newFeatures(database *db.Database, queue *jobs.Queue, signIn *auth.Auth) features {
+func newFeatures(database *db.Database, queue *jobs.Queue, signIn *auth.Auth, welcome teams.Welcome) features {
 	return features{
 		Auth:  signIn,
-		Api:   members.Api{Database: database, Queue: queue},
-		MeApi: users.MeApi{Database: database},
+		Api:   members.Api{Welcome: welcome, Database: database, Queue: queue},
+		MeApi: users.MeApi{Welcome: welcome, Database: database},
 		Items: items.Items{Queue: queue},
 	}
 }

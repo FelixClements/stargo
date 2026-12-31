@@ -19,7 +19,7 @@ func TestCleanEmail(t *testing.T) {
 }
 
 func TestCleanName(t *testing.T) {
-	for typed, want := range map[string]string{" Anna \n Smith ": "Anna Smith", " \t": "", "": ""} {
+	for typed, want := range map[string]string{" Anna \n Smith ": "Anna Smith", " \t": "", "": "", "Anna\x00": "", "Anna\x1b[31m": "", "Anna\u202eymmA": "", "Zoë 👩\u200d🌾": "Zoë 👩\u200d🌾"} {
 		if got, err := CleanName(typed); got != want || (err == nil) != (want != "") {
 			t.Errorf("CleanName(%q) = %q and error %v, want %q", typed, got, err, want)
 		}

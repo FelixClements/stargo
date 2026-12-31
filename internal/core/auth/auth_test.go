@@ -3,7 +3,9 @@ package auth
 import (
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -120,8 +122,44 @@ func TestIDTokenChecks(t *testing.T) {
 			if identity.IsAdmin != test.wantAdmin {
 				t.Errorf("got admin %v, want %v", identity.IsAdmin, test.wantAdmin)
 			}
+			if identity.EmailVerified != nil {
+				t.Errorf("got %v about the address, want nothing", *identity.EmailVerified)
+			}
 			if p.verifier != "v" {
 				t.Errorf("the PKCE verifier was not sent")
+			}
+		})
+	}
+}
+
+func TestWhetherTheAddressWasChecked(t *testing.T) {
+	yes, no := new(true), new(false)
+	for name, test := range map[string]struct {
+		idToken, userInfo map[string]any
+		want              *bool
+	}{
+		"not said":                         {nil, nil, nil},
+		"yes":                              {map[string]any{"email_verified": true}, nil, yes},
+		"yes as text":                      {map[string]any{"email_verified": "true"}, nil, yes},
+		"no":                               {map[string]any{"email_verified": false}, nil, no},
+		"no as text":                       {map[string]any{"email_verified": "False"}, nil, no},
+		"a number":                         {map[string]any{"email_verified": 1}, nil, no},
+		"empty":                            {map[string]any{"email_verified": nil}, nil, no},
+		"only user info says yes":          {nil, map[string]any{"email_verified": true}, yes},
+		"only user info says no":           {nil, map[string]any{"email_verified": false}, no},
+		"user info is about another one":   {nil, map[string]any{"email": "b@example.com", "email_verified": true}, no},
+		"the ID token wins from user info": {map[string]any{"email_verified": false}, map[string]any{"email_verified": true}, no},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProvider(t)
+			maps.Copy(p.idToken, test.idToken)
+			maps.Copy(p.userInfo, test.userInfo)
+			identity, err := p.auth(nil).sso.finish(t.Context(), attempt{State: "s", Nonce: "n", Verifier: "v", Next: "/"}, "code")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := identity.EmailVerified; (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
+				t.Errorf("got %v, want %v", got, test.want)
 			}
 		})
 	}
@@ -151,6 +189,17 @@ func TestCallbackNeedsTheBrowserThatStarted(t *testing.T) {
 	}
 	if got := visit(a, "GET", "/auth/callback?code=c&state=other", started.Cookies()).StatusCode; got != http.StatusBadRequest {
 		t.Errorf("with another state: got status %d, want 400", got)
+	}
+	for _, incomplete := range []attempt{{State: "s", Nonce: "", Verifier: "v", Next: "/"}, {State: "s", Nonce: "n", Verifier: "", Next: "/"}} {
+		encoded, err := json.Marshal(incomplete)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("GET", "/auth/callback?code=c&state=s", nil)
+		r.AddCookie(a.cookie("signin", base64.RawURLEncoding.EncodeToString(encoded), time.Minute))
+		if _, err := a.readAttempt(r); err == nil {
+			t.Errorf("accepted the cookie %+v", incomplete)
+		}
 	}
 }
 
@@ -235,7 +284,7 @@ func TestFirstSignInTwiceAtTheSameMoment(t *testing.T) {
 		both.Go(func() {
 			user, err := db.InCore(t.Context(), database, func(tx db.Tx) (users.Actor, error) {
 				return users.SaveSignIn(t.Context(), tx, users.Identity{
-					Issuer: "i", Subject: "s", Email: "a@example.com", EmailVerified: true, Name: "A", IsAdmin: false,
+					Issuer: "i", Subject: "s", Email: "a@example.com", EmailVerified: new(true), Name: "A", IsAdmin: false,
 				}, teams.Welcome{})
 			})
 			if err != nil {
@@ -276,7 +325,8 @@ func TestExpiredSession(t *testing.T) {
 func TestSafePath(t *testing.T) {
 	for next, want := range map[string]string{
 		"/items?a=b": "/items?a=b", "": "/", "items": "/", "https://evil.example": "/", "//evil.example": "/",
-		"/\\evil.example": "/", "/\t/evil.example": "/", "javascript:alert(1)": "/", "/auth/login": "/",
+		"/\\evil.example": "/", "/\t/evil.example": "/", "javascript:alert(1)": "/", "/auth/login": "/", "/x/../auth/login": "/", "/%61uth/login": "/", "/auth": "/",
+		"/.//evil.example": "/", "/x/..//evil.example": "/", "/authors": "/authors",
 	} {
 		if got := safePath(next); got != want {
 			t.Errorf("safePath(%q) = %q, want %q", next, got, want)

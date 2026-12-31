@@ -8,6 +8,8 @@ const invite = (page: Page, email: string, role: string) =>
     await page.getByRole("button", { name: "Send invitation" }).click();
   });
 
+const everythingStored = (page: Page) => page.evaluate(() => JSON.stringify([sessionStorage, localStorage, window.location.href]));
+
 test("an owner invites people, changes their role and removes them", async ({ browser }) => {
   const now = Date.now();
   const ada = await openAs(browser, "Ada Admin");
@@ -76,6 +78,9 @@ test("somebody with an account signs in to join, and then has two teams", async 
   await expect(ada.getByText("uma.user@example.com")).toHaveCount(0);
   await uma.goto(withdrawn);
   await expect(uma.getByText("This invitation does not work any more.")).toBeVisible();
+  // Nothing of the secret stays behind.
+  expect(await uma.evaluate(() => window.location.href)).toBe("http://localhost:4100/invitation");
+  expect(await everythingStored(uma)).not.toContain(withdrawn.split("#")[1]);
   await expectToFit(uma);
 
   const link = await invite(ada, "uma.user@example.com", "Member");
@@ -86,6 +91,9 @@ test("somebody with an account signs in to join, and then has two teams", async 
 
   await uma.getByRole("link", { name: "Go to the app" }).click();
   await uma.getByRole("button", { name: "Sign out" }).click();
+  await uma.goto(withdrawn);
+  await expect(uma.getByText("This invitation does not work any more.")).toBeVisible();
+  // Another link in the same tab.
   await uma.goto(link);
   await uma.getByRole("button", { name: "Sign in to join" }).click();
   await uma.getByLabel("Email address").fill("uma.user@example.com");
@@ -93,6 +101,7 @@ test("somebody with an account signs in to join, and then has two teams", async 
   await uma.getByRole("button", { name: "Sign in", exact: true }).click();
   await uma.getByRole("button", { name: "Join the team" }).click();
   await expect(uma.getByText("Team: Ada Admin. Your role: member.")).toBeVisible();
+  expect(await everythingStored(uma)).not.toContain(link.split("#")[1]);
 
   await uma.getByLabel("Team").selectOption("Uma User");
   await expect(uma.getByText("Team: Uma User. Your role: owner.")).toBeVisible();

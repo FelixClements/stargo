@@ -18,6 +18,7 @@ import (
 
 // Api answers the operations of teams.tsp.
 type Api struct {
+	Welcome  teams.Welcome
 	Database *db.Database
 	Queue    *jobs.Queue
 }
@@ -44,15 +45,20 @@ func change(ctx context.Context, database *db.Database, fn func(tx db.Tx, team u
 var newTeams = limits.Limit{Name: "new team", Max: 20, Per: 24 * time.Hour}
 
 func (h Api) TeamsApiCreate(ctx context.Context, request api.TeamsApiCreateRequestObject) (api.TeamsApiCreateResponseObject, error) {
-	user := users.Current(ctx).UserID
+	user := users.Current(ctx)
+	if !h.Welcome.MayCreate(user.IsAdmin()) {
+		return nil, teams.ErrNotAllowed
+	}
 	name, err := users.CleanName(request.Body.Name)
 	if err != nil {
 		return nil, err
 	}
-	if err := newTeams.Count(ctx, h.Database, user.String()); err != nil {
-		return nil, err
-	}
-	id, err := db.InCore(ctx, h.Database, func(tx db.Tx) (uuid.UUID, error) { return teams.Create(ctx, tx, name, user) })
+	id, err := db.InCore(ctx, h.Database, func(tx db.Tx) (uuid.UUID, error) {
+		if err := limits.CountIn(ctx, tx, newTeams.By(user.UserID.String())); err != nil {
+			return uuid.Nil, err
+		}
+		return teams.Create(ctx, tx, name, user.UserID)
+	})
 	return api.TeamsApiCreate201JSONResponse{Id: id}, err
 }
 

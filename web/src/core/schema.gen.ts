@@ -443,6 +443,8 @@ export interface components {
             email: string;
             name: string;
             isAdmin: boolean;
+            /** @description Whether this user may make another team. */
+            mayMakeTeam: boolean;
             /** @description Sorted by name. */
             teams: components["schemas"]["MyTeam"][];
         };

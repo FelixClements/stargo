@@ -8,7 +8,7 @@ What happens when somebody saves an item:
 
 1. The page calls `PUT /api/v1/teams/{teamId}/items/{id}` through the client in `web/src/core/client.ts`. Its types come from the contract, so a wrong address or field does not compile.
 2. `internal/core/server` gives the request an ID, sets the security headers and refuses requests from other websites.
-3. `internal/core/contract` holds the request to the contract, in this order: signed in (401), member of the team (404), high enough role (403), valid request (400). It leaves the member for the handler.
+3. `internal/core/contract` holds the request to the contract, in this order: signed in (401), member of the team (404), high enough role (403), valid request (400). Text that Postgres cannot store is also a 400, for every operation. It leaves the member for the handler.
 4. The handler in `internal/features/items/handlers.go` asks `teams.Current(ctx)` who this is, and starts a transaction for that team with `db.InTx`.
 5. In that transaction, the handler uses the functions in `store.go` for data and those in `rules.go` for decisions. If one of them returns an error, nothing is saved.
 6. `internal/core/contract` turns an error into an answer that the page can show. `db.ErrNotFound` becomes 404, `teams.ErrNotAllowed` 403, and a `db.VersionConflictError` 409. Other errors become 500, and only the log says why.
@@ -25,7 +25,7 @@ A feature uses another feature only through its exported functions, with the sam
 
 Every record of a feature belongs to a team. Somebody who works alone is a team of one.
 
-People join a team with an invitation, and everybody can make another team. `internal/core/members` and the page `/t/<team>/team` do this, for every app.
+People join a team with an invitation, and everybody can make another team. With `NEW_USERS=shared-team`, only administrators can. `internal/core/members` and the page `/t/<team>/team` do this, for every app.
 
 | Role | In code | May |
 |---|---|---|

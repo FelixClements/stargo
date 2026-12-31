@@ -11,11 +11,14 @@ import (
 
 	"github.com/google/uuid"
 
+	wholeapp "example.com/myapp/internal/app"
 	"example.com/myapp/internal/apptest"
 	"example.com/myapp/internal/core/auth"
+	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/testdb"
+	"example.com/myapp/internal/core/users"
 	"example.com/myapp/internal/gen/api"
 )
 
@@ -191,7 +194,7 @@ func TestResetEndsASignInAtTheSameMoment(t *testing.T) {
 	register(app, "nora@example.com")
 	old := password
 	for i := range 5 {
-		app.Visitor.Want(http.StatusNoContent, "POST", forgotten, body("email", "nora@example.com"), nil)
+		app.Visitor.From(fmt.Sprintf("192.0.2.%d", i+1)).Want(http.StatusNoContent, "POST", forgotten, body("email", "nora@example.com"), nil)
 		token := app.Mail.Wait("nora@example.com", i+2).Token()
 		next := fmt.Sprintf("long password number %d", i)
 		together(6, func(n int) int {
@@ -227,7 +230,7 @@ func TestLimits(t *testing.T) {
 			t.Errorf("%s: got status %d for the 11th password, want 429", email, got)
 		}
 	}
-	if got := try("2001:db8:1:2::1", "nora@example.com", password); got != http.StatusNoContent {
+	if got := try("2001:db8:2:1::1", "nora@example.com", password); got != http.StatusNoContent {
 		t.Errorf("got status %d from another network, want 204: others can lock somebody out", got)
 	}
 	// The right password starts the count for this network again.
@@ -246,9 +249,9 @@ func TestLimits(t *testing.T) {
 	}
 	change(t, app, "DELETE FROM attempts")
 	nora := app.Visitor.From("192.0.2.201")
-	for i := range 6 {
+	for i := range 4 {
 		want := http.StatusNoContent
-		if i == 5 {
+		if i == 3 {
 			want = http.StatusTooManyRequests
 		}
 		nora.Want(want, "POST", forgotten, body("email", "nora@example.com"), nil)
@@ -257,6 +260,42 @@ func TestLimits(t *testing.T) {
 	// Old counts do not matter any more.
 	change(t, app, "UPDATE attempts SET resets_at = now()")
 	nora.Want(http.StatusNoContent, "POST", forgotten, body("email", "nora@example.com"), nil)
+}
+
+// One computer goes on after it is refused, with every address of its connection. The owner of the
+// account, somewhere else, must not notice it.
+func TestOneComputerLocksNobodyOut(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	register(app, "nora@example.com")
+	for name, address := range map[string]func(i int) string{
+		"one address":               func(int) string { return "192.0.2.66" },
+		"many networks of one site": func(i int) string { return fmt.Sprintf("2001:db8:1:%x::1", i) },
+	} {
+		wrong := together(150, func(i int) int {
+			return app.Visitor.From(address(i)).Send("POST", signIn, body("email", "nora@example.com", "password", "wrong"), nil)
+		})
+		if wrong[http.StatusForbidden] != 10 || wrong[http.StatusTooManyRequests] != 140 {
+			t.Errorf("%s: got answers %v, want 10 attempts", name, wrong)
+		}
+		asked := together(30, func(i int) int {
+			return app.Visitor.From(address(i)).Send("POST", forgotten, body("email", "nora@example.com"), nil)
+		})
+		if asked[http.StatusNoContent] != 3 {
+			t.Errorf("%s: got answers %v, want 3 emails", name, asked)
+		}
+	}
+	owner := app.Visitor.From("192.0.2.1")
+	owner.Enter(signIn, body("email", "nora@example.com", "password", password))
+	owner.Want(http.StatusNoContent, "POST", forgotten, body("email", "nora@example.com"), nil)
+
+	// Many networks together can stop a password. Choosing a new one makes it work again.
+	change(t, app, "UPDATE attempts SET count = 100 WHERE count < 100")
+	other := app.Visitor.From("192.0.2.2")
+	other.Want(http.StatusTooManyRequests, "POST", signIn, body("email", "nora@example.com", "password", password), nil)
+	token := app.Mail.Wait("nora@example.com", 8).Token()
+	other.Enter(useReset, body("token", token, "password", "another long password"))
+	other.Enter(signIn, body("email", "nora@example.com", "password", "another long password"))
 }
 
 // Nobody can find out who has an account: not from the answer, and not from how long it takes.
@@ -314,6 +353,58 @@ func TestSameAddressIsNotTheSamePerson(t *testing.T) {
 	nora := register(app, "nora@example.com")
 	if later := testdb.NewUser(t, app.Database, "nora", true); later.UserID == nora.UserID {
 		t.Error("an account of single sign-on took over the one with a password")
+	}
+}
+
+// A link from the time when everybody could make an account.
+func TestSignUpLinkEndsWithOpenSignUp(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	app.Visitor.Want(http.StatusNoContent, "POST", newAccount, body("email", "nora@example.com"), nil)
+	token := app.Mail.Wait("nora@example.com", 1).Token()
+	t.Setenv("NEW_USERS", "shared-team")
+	later := app.Visitor.With(restarted(t, app, auth.Config{Email: true, Mail: true, EmailSession: time.Hour}, teams.LoadConfig(config.NewEnv())))
+	later.Want(http.StatusNotFound, "POST", openLink, body("token", token), nil)
+	later.Want(http.StatusNotFound, "POST", useNew, body("token", token, "name", "Eve", "password", password), nil)
+	app.Visitor.Want(http.StatusOK, "POST", openLink, body("token", token), nil)
+}
+
+// restarted is the same app with other settings.
+func restarted(t *testing.T, app apptest.App, who auth.Config, welcome teams.Welcome) http.Handler {
+	t.Helper()
+	settings := config.Config{PublicURL: "http://localhost"}
+	handler, err := wholeapp.NewHandler(settings, app.Database, auth.New(settings, who, welcome, app.Database, app.Queue), welcome, app.Queue)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler
+}
+
+// An address makes somebody administrator only when it is certain that it is theirs.
+func TestAddressForMoreRights(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	register(app, "nora@example.com")
+	find := func(typed string) error {
+		_, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (users.Person, error) { return users.FindForRights(t.Context(), tx, typed) })
+		return err
+	}
+	for _, typed := range []string{"Nora@example.com", "stranger@example.com", app.Stranger.UserID.String()} {
+		if err := find(typed); err != nil {
+			t.Errorf("%s: %v", typed, err)
+		}
+	}
+	for _, unsure := range []string{"NULL", "false"} {
+		change(t, app, "UPDATE identities SET email_verified = "+unsure+" WHERE subject = 'stranger'")
+		if err := find("stranger@example.com"); err == nil || !strings.Contains(err.Error(), app.Stranger.UserID.String()) {
+			t.Errorf("%s: got error %v, want one with the ID", unsure, err)
+		}
+		if err := find(app.Stranger.UserID.String()); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := find("nobody@example.com"); err == nil {
+		t.Error("found somebody who does not exist")
 	}
 }
 

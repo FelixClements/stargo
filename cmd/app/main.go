@@ -67,11 +67,11 @@ func run(ctx context.Context, args []string) error {
 	case command == "admin" && len(args) == 3 && args[1] == "create":
 		return createAdministrator(ctx, args[2])
 	case command == "admin" && len(args) == 3 && args[1] == "grant":
-		return changeUser(ctx, args[2], func(tx db.Tx, user users.Person) (string, error) {
+		return changeUser(ctx, args[2], users.FindForRights, func(tx db.Tx, user users.Person) (string, error) {
 			return fmt.Sprintf("%s (%s) is administrator now.", user.Name, user.UserID), users.MakeAdministrator(ctx, tx, user.UserID)
 		})
 	case command == "admin" && len(args) == 3 && args[1] == "revoke-sessions":
-		return changeUser(ctx, args[2], func(tx db.Tx, user users.Person) (string, error) {
+		return changeUser(ctx, args[2], users.Find, func(tx db.Tx, user users.Person) (string, error) {
 			count, err := auth.DeleteUserSessions(ctx, tx, user.UserID)
 			return fmt.Sprintf("Ended %d sessions of %s.", count, user.UserID), err
 		})
@@ -104,7 +104,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, welcome, database, queue), queue)
+	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, welcome, database, queue), welcome, queue)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func health(ctx context.Context) error {
 }
 
 // changeUser does one thing with one user, and prints the result.
-func changeUser(ctx context.Context, idOrEmail string, do func(tx db.Tx, user users.Person) (string, error)) error {
+func changeUser(ctx context.Context, idOrEmail string, find func(context.Context, db.Tx, string) (users.Person, error), do func(tx db.Tx, user users.Person) (string, error)) error {
 	env := config.NewEnv()
 	databaseURL := db.LoadConfig(env)
 	if err := env.Err(); err != nil {
@@ -182,7 +182,7 @@ func changeUser(ctx context.Context, idOrEmail string, do func(tx db.Tx, user us
 	}
 	defer database.Close()
 	result, err := db.InCore(ctx, database, func(tx db.Tx) (string, error) {
-		user, err := users.Find(ctx, tx, idOrEmail)
+		user, err := find(ctx, tx, idOrEmail)
 		if err != nil {
 			return "", fmt.Errorf("find user: %w", err)
 		}

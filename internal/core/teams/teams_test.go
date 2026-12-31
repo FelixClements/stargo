@@ -33,7 +33,7 @@ func TestNewUsers(t *testing.T) {
 		var got []string
 		for _, name := range []string{"Anna", "Ben", "Anna"} {
 			found, err := db.InCore(t.Context(), database, func(tx db.Tx) ([]teams.Membership, error) {
-				user, err := users.SaveSignIn(t.Context(), tx, users.Identity{Issuer: "test", Subject: name, Email: "", EmailVerified: false, Name: name, IsAdmin: false}, welcome)
+				user, err := users.SaveSignIn(t.Context(), tx, users.Identity{Issuer: "test", Subject: name, Email: "", EmailVerified: nil, Name: name, IsAdmin: false}, welcome)
 				if err != nil {
 					return nil, err
 				}
