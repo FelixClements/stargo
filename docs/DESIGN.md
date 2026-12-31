@@ -1,92 +1,64 @@
 # Stargo: design
 
-Status: **approved** (2026-12-29). Updated after an independent review by Gemini Neon and a study of Grit, a similar tool. The phase 1 app is in `app/`.
+Status: **approved** (2026-12-31). This version replaces the plan for a command-line tool that generates apps. Stargo is now a **GitHub template**: a working app with the parts that most apps need, and a fixed structure for the rest.
 
-Stargo is a public command-line tool that creates a production-ready web app. The app is built to be extended by coding agents such as Claude Code and Codex.
-
-```sh
-npm create stargo@latest my-app -- --db postgres --auth oidc --yes
-```
+Section 11 is the build plan. Until a step there is done, the code can differ from this document.
 
 ## 1. Goals
 
-The app must be easy for a coding agent to understand, change and check. Three principles decide every trade-off, in this order:
+People build their app with coding agents such as Claude Code and Codex. Four principles decide every trade-off, in this order:
 
-1. **Mistakes are caught automatically.** A forgotten access check, an unvalidated request or a wrong field name fails the build or a test. It does not depend on someone remembering a rule.
-2. **Small codebase.** An agent can read everything that matters for a change. A feature that most apps do not need stays out.
-3. **One pattern.** There is one way to do each kind of work, and a command that creates the starting files for it.
+1. **Ready-made instead of rebuilt.** An agent cannot get sign-in, teams, uploads or an Excel export wrong when they are already there and tested. It only writes what is unique to the app.
+2. **Wrong code is impossible where it can be.** The database refuses to give data to another team. The compiler refuses an operation without an access rule. We prefer such a barrier over a test, and a test over a rule that reads the text of the code.
+3. **One place for everything.** Each feature has the same files. There is one way to do each kind of work, and a command that creates the starting files.
+4. **Small.** An agent can read everything that matters for a change. What most apps do not need is a guide, not code.
 
-The app is also ready for production on day one: HTTPS, backups, logs, metrics and migrations are included and tested.
+The app is ready for production on day one: HTTPS, staging, backups, logs, alerts and going back to an earlier version are included and tested.
 
-### How we keep it small
+### What a template cannot do
 
-- **Size limit:** a new app, including the example, has at most 10,000 lines written by hand. Generated code and the shadcn/ui components do not count. CI fails above the limit.
-- **Every addition needs a reason:** it must be needed by most apps, or be hard to add safely later.
-- **No admin panel, file storage, billing or AI features** are included. An agent adds them when an app needs them.
+The part that an agent writes can still be wrong. A calculation can be valid code with a wrong result. The structure makes this easier to see and test (section 4), but does not prevent it.
 
-For comparison: a new Grit app with one added feature had about 900 files and 158,000 lines, including its own generated code (measured on 2026-12-28).
+GitHub makes a separate copy of a template. An app does not receive later improvements by itself (section 10).
 
-### What catches which mistake
+### What is included
 
-| Mistake | Caught by |
-|---|---|
-| Operation without an access rule | TypeSpec build |
-| Wrong address, field or type in the frontend | TypeScript, through the generated client |
-| Wrong table or column in a query | `sqlc` |
-| Handler missing for an operation | Go compiler |
-| Response field forgotten | `exhaustruct` linter |
-| Text without a maximum length in a request | TypeSpec build |
-| Invalid input reaching a handler | Request validation |
-| User reaching another user's data | Ownership test, which must prove that it tried. A check that every query filters on the owner |
-| Records of every user in a normal operation | Go compiler: the store wants an `Admin`, and only sign-in can say that somebody is one |
-| SQL, addresses or settings outside their place, the wrong store in a transaction | `internal/guard` |
-| Personal data in the log or in job arguments | `internal/guard` |
-| Migration that can lose data, or a change to an old one | `internal/guard`, `make check` |
-| Ignored error, unsafe TLS, request without a time limit | `golangci-lint` |
-| `any`, direct `fetch`, inserted HTML, forgotten promise | `oxlint` |
-| Unused code | `knip` for the frontend, `unused` and `deadcode` for Go, `internal/guard` for queries and store functions |
-| Skipped test, silenced warning | `internal/guard` |
-| Work finished while the checks fail | A hook for Claude Code and Codex |
-| Tests removed, access lowered, checks or security code changed, new public operations and dependencies | `scripts/weaker.sh` |
-| Two requests that change the same memory | Go's race detector in `make check-full` |
-| Generated code out of date | `make check` |
-| A feature using another feature's tables directly | A check that only the owning store file writes to a table |
-| App growing too large | Size limit in CI |
+| Area | Included | Guide only |
+|---|---|---|
+| People | Single sign-on, email with password, teams, invitations, roles, user management, account page | Passkeys, social login |
+| Data | Postgres, separation between teams, file uploads, Excel export, history of changes | Search engine, virus scanner |
+| Screens | Layout, tables, forms, dialogs, messages, loading and empty states, phone layout, dark mode | More languages |
+| Behind the screens | Typed API with validation, jobs, email, logs, metrics, errors from the browser, alerts | API keys, webhooks, live updates, AI features, payments, mobile app |
+| Going live | Docker, Linux and Windows servers, staging and production, going back, backups in another place | Kubernetes, cloud-specific services |
 
-A mistake that agents make repeatedly gets a new check, not a new paragraph in `AGENTS.md`. Each check has a mistake in `tests/mistakes.py`: CI makes the mistake and expects the check to notice it. The file also contains correct code that the checks must accept.
+Something moves from "guide only" to "included" when most apps need it, or when it is hard to add safely later.
 
-The checks cannot know what the user wanted. Wrong calculations, pages that work differently than intended, slow queries and tests that prove nothing can pass. Only a browser test of the feature and a person who tries it notice those.
+## 2. Using the template
 
-### How the checks are protected
+1. **Use this template** on GitHub, or `gh repo create my-app --template FelixClements/stargo`.
+2. **`make setup`** asks for the name and how people sign in. It also works without questions, for agents: `make setup NAME=my-app SIGN_IN=email`.
+3. **`make dev`** runs the app. An agent builds the features.
 
-An agent can also change the checks. Three layers deal with that:
+`make setup`:
 
-1. **The hook** runs `make check` when an agent wants to finish. With errors, the agent goes back to work. If it stops without changing anything, the user sees that the checks fail.
-2. **`scripts/weaker.sh`** compares the work with the main branch and lists what the user must know. `make check` shows the list, and the hook makes the agent report it to the user. It does not fail there, because such a change can be right. Without GitHub, it compares with the last commit that the hook reported about. An old migration that changed always fails.
-3. **The `protection` workflow** runs the same script on GitHub, from the main branch, so that a pull request cannot change it. There it fails, and a person decides.
+- checks that Go, Node, Docker and `make` are there, and says exactly what is missing;
+- accepts only safe names, and replaces `myapp` and the Go module path everywhere;
+- removes everything that is only for the template itself, including itself;
+- puts the version of the template in `template.json`;
+- ends with a clean `make check`;
+- offers to protect the main branch on GitHub, and does so only after a yes, because a template does not copy such settings. GitHub allows this in public repositories, and in private ones with a paid plan. If it is not possible, setup says so.
 
-The first two run on the computer of the agent, so they stop mistakes and shortcuts, not sabotage. The third is a lock only when the main branch requires it, and when the agent does not use the login of the owner.
-
-### Not in v1
-
-- A mobile app with offline use, and multi-tenancy (separate companies in one app). These come first in v2. Section 6 describes how v1 prepares for them.
-- Billing, passkeys, magic links and social login. Passkeys are the first of these to add later.
-- `add` and `update` commands for existing projects.
-- Kubernetes and cloud-specific deployment. Developing on Windows without WSL2.
-- Any stack choice other than the two in section 2.
-
-## 2. What the user chooses
+### What the user chooses
 
 | Choice | Options | Default |
 |---|---|---|
-| Database (`--db`) | `postgres`, `sqlite` | `postgres` |
-| Access (`--auth`) | `oidc`: single sign-on with any OIDC provider<br>`accounts`: public sign-up with email and password | `oidc` |
+| `SIGN_IN` | `sso`: single sign-on with any OIDC provider<br>`email`: email with password<br>`both` | `email` |
+| `SIGN_UP` | `invite`: only people with an invitation<br>`open`: everyone | `invite` |
+| `NEW_USERS` | `own-team`: a new user starts with a team of their own<br>`shared-team`: every new user joins one team, for an app within one company | `own-team` |
 
-This gives four combinations. All four must pass the full test suite before any release.
+These are settings of the running app, so an app can change its mind. The routes of a sign-in method that is off do not exist. The app refuses to start with `SIGN_UP=open` and `NEW_USERS=shared-team` when people can sign up by email, because strangers would then see the company's data.
 
-SQLite is described to users as "for small, single-server apps". It allows one running copy of the app.
-
-The generated app contains only what was chosen. It has no unused database code and no runtime switch between databases.
+With `SIGN_IN=sso`, the provider decides who may enter, so `SIGN_UP` does not apply to those users.
 
 ## 3. Fixed stack
 
@@ -96,97 +68,134 @@ The generated app contains only what was chosen. It has no unused database code 
 | Backend | Go, standard `net/http` routing |
 | Server code | `oapi-codegen` with `strict-server` |
 | Request validation | `oapi-codegen/nethttp-middleware` |
-| Database access | `sqlc`, with `pgx/v5` for Postgres or `modernc.org/sqlite` for SQLite |
+| Database | Postgres, with `sqlc` and `pgx/v5` |
 | Migrations | `goose` |
 | Background jobs | River |
 | Frontend | React, TypeScript, Vite, TanStack Router, TanStack Query, shadcn/ui |
 | API client | `openapi-typescript` and `openapi-fetch` |
 
-Every tool version is pinned in the generated project. Go tools are pinned in a separate `tools.mod`, so their many dependencies stay out of the app's own `go.mod`. npm tools use the lockfile.
+Every tool version is pinned. Go tools are pinned in a separate `tools.mod`, so their many dependencies stay out of the app's own `go.mod`. npm tools use the lockfile. Automated pull requests update dependencies.
 
-## 4. Generated project
+Postgres is the only database. Row-level security, which separates the teams, does not exist in SQLite, and one database keeps the template half as complicated.
+
+## 4. Structure
 
 ```text
 my-app/
 ├── AGENTS.md               # Short guide for coding agents
-├── CLAUDE.md               # Points to AGENTS.md
 ├── Makefile                # Every command
-├── stargo.json             # Choices and Stargo version
-├── compose.yaml            # Production: app, migrations, Caddy, backups, Postgres if chosen
-├── compose.own-proxy.yaml  # Addition for a server that already has a web server
-├── compose.dev.yaml        # Development: mail catcher, plus test OIDC provider and Postgres if chosen
-├── Dockerfile
-├── deploy/                 # Caddy, database roles and backup script
-│   ├── linux/              # Install script, systemd services and nginx example
-│   └── windows/            # Install script and IIS configuration
-├── scripts/                # Checks, restore and other longer commands
-├── tools.mod               # Pinned Go tools
-├── spec/
-│   ├── main.tsp
-│   ├── lib/                # The @access rule
-│   └── features/items.tsp  # One file per feature
+├── template.json           # Version of the template
+├── compose.yaml            # Production with Docker
+├── docs/
+│   ├── architecture.md     # How the parts fit together
+│   ├── production.md       # Installing, updating, what to do when something breaks
+│   ├── updating.md         # Taking over improvements of the template
+│   └── guides/             # Payments, API keys and other things that are not included
 ├── cmd/app/                # serve, migrate, health, admin
 ├── internal/
-│   ├── api/                # Handlers, one file per feature
-│   │   └── gen/            # Generated
-│   ├── auth/               # Sessions and sign-in
-│   ├── jobs/               # Background jobs
-│   ├── store/              # Database access, one file per feature
-│   │   └── gen/            # Generated
-│   └── platform/           # Config, logs, metrics, mail
-├── db/
-│   ├── migrations/
-│   └── queries/
-├── web/
-│   └── src/
-│       ├── api/            # Generated types and the client
-│       ├── components/     # Shared components; shadcn/ui is in ui/
-│       └── features/       # One folder per feature
-├── tools/feature/          # Creates the starting files for a feature
-└── e2e/                    # Browser tests
+│   ├── core/               # From the template: ready, tested, rarely changed
+│   │   ├── auth/           # Sign-in, sessions, passwords
+│   │   ├── teams/  users/  # Teams, members, invitations, administration
+│   │   ├── files/  export/  history/
+│   │   ├── jobs/  mail/  alerts/
+│   │   └── db/  http/  config/  log/
+│   ├── features/           # What the app is about, one folder per feature
+│   │   └── items/          # The example
+│   └── gen/                # Generated: api/ and db/
+├── spec/                   # main.tsp and the rules for contracts
+├── db/migrations/
+├── web/src/
+│   ├── core/               # Layout, sign-in, tables, forms, API client
+│   ├── components/ui/      # shadcn/ui
+│   ├── features/items/     # Pages of a feature
+│   └── routes/             # Addresses of pages
+├── e2e/                    # Browser tests, one file per feature
+├── deploy/                 # docker, linux, windows
+├── scripts/  tools/        # Checks and the feature command
+└── template/               # Only for the template itself; `make setup` removes it
 ```
 
 Generated code is committed, so agents and reviewers can read it. CI fails if it is out of date.
 
-### One pattern per feature
+The template itself runs as an app, from the top folder. There are no placeholders that make it unreadable or untestable.
 
-A complete new feature is built in this order:
+### Core and features
 
-1. `spec/features/<name>.tsp`
-2. `db/migrations/` and `db/queries/<name>.sql`
-3. `make generate`
-4. `internal/store/<name>.go`
-5. `internal/api/<name>.go` and its test
-6. `web/src/features/<name>/`
-7. `make check`
+- **Features use core. Core never uses features.** `cmd/app` connects them.
+- **A feature uses another feature only through its exported functions**, never through its queries.
+- The linter guards both borders (`depguard` for Go, and its counterpart for TypeScript). Go itself refuses circular imports.
+- An app may change core. `make check` then tells the user, because core contains the security of the app.
 
-A smaller change skips the steps it does not need, but always ends with `make check`.
+### One feature
 
-`make feature NAME=invoices` creates the starting files for all these steps: a working feature with one text field, owned by a user, including its tests, a simple page and a browser test. It passes `make check` immediately. The agent then changes the files to what the app needs.
+```text
+internal/features/invoices/
+├── invoices.tsp        # What the API accepts and returns
+├── invoices.sql        # Queries
+├── rules.go            # Calculations and decisions: no database, no HTTP
+├── store.go            # Reads and writes data
+├── handlers.go         # Connects the API to the rules and the store
+├── jobs.go             # Only when needed
+├── rules_test.go       # Exact examples: 7.5 hours at 80 euro is 600 euro
+└── invoices_test.go    # The operations, with a real database
+```
 
-The command takes only a name. It has no options for fields or types, because editing the files is just as easy and keeps the generator small. It never changes a feature that already exists.
+The other places are a migration, `web/src/features/invoices/`, its address in `web/src/routes/`, and `e2e/invoices.spec.ts`.
 
-The `items` example shows every step, including an ownership check, a list with paging, a sortable table, a background job, a scheduled job and a browser test. `make remove-example` deletes it. CI verifies that the app still passes afterwards.
+`rules.go` exists because the worst mistakes are valid code that does the wrong thing. Without a database around it, a rule is easy to read and takes one line to test. The tests are a table of input and exact outcome, which the user can also read and correct.
 
-### Sharing between features
+Each feature has a browser test of its main task that checks the exact outcome on the screen.
 
-Features are not isolated from each other. They regularly need the same data, components and rules. These rules prevent copies that drift apart:
+`make feature NAME=invoices` creates all these files: a working feature with one text field that belongs to a team, with its tests, pages and history. It passes `make check` immediately. The agent then changes the files to what the app needs. The command takes only a name, because editing the files is just as easy. It never changes a feature that exists.
 
-1. **Every table has one owning feature.** Other features read or change its data through the owner's functions in `internal/store`. Example: invoices ask the customers feature for a customer's name.
-2. **Tables may refer to each other** with foreign keys. A query may join another feature's table to read it, but only the owner writes to it.
-3. **Look for existing code before writing new code.**
-4. **Code used by several features moves to a shared place:** `internal/platform` for technical code, `web/src/components` for interface parts. Two similar pieces of code may stay separate while it is unclear whether they will remain the same.
-5. **Security rules are never copied.** Access, ownership and session checks exist once.
+The `items` example shows every step: a table with search, sorting and pages, a form, a file, an export, a rule, a background job, and a browser test. `make remove-example` deletes it. CI checks the app as it is, after `make feature`, without the example, and after `make setup`.
 
-A change that spans several tables runs in one database transaction, started by the handler and passed to each feature's store functions.
+### Shared code
 
-### Keeping the two databases alike
+1. **Look for existing code before writing new code.**
+2. Code that several features use moves to core. Two similar pieces of code may stay separate while it is unclear whether they will remain the same.
+3. A change that spans several features runs in one database transaction, started by the handler and passed on.
+4. Go creates IDs (UUIDv7) and times (UTC), not the database.
+5. Money is stored in whole cents and time in whole minutes or seconds. Core has the functions to calculate with them, round them and show them.
 
-`sqlc` generates different Go types for each database. Only `internal/store` may use them. It returns plain Go types, so handlers, jobs and tests are the same for both databases.
+## 5. Teams and the separation of data
 
-To keep the SQL similar, Go creates IDs (UUIDv7) and timestamps (UTC). The database does not. SQLite stores timestamps as whole microseconds in an integer column, because text with a varying number of decimals sorts incorrectly.
+Every record of a feature belongs to a team. Somebody who works alone is a team of one. A user can be in several teams.
 
-## 5. Contract and validation
+This is in the template from the start, because adding it later changes almost every table, query and page.
+
+### Roles
+
+| Role | May |
+|---|---|
+| Owner | Everything, including deleting the team and appointing owners |
+| Manager | Invite and remove people, change roles below owner, see the history |
+| Member | Use the features |
+
+A team always has an owner. The administrator of the app is something else: a role for user management, without access to the data of teams.
+
+### In the address
+
+Operations of a team are under `/api/v1/teams/{teamId}/...` and its pages under `/t/{teamId}/...`. Links in emails and several open tabs then always show the right team. Someone who is not a member gets 404.
+
+The menu shows the choice between teams only to users with more than one.
+
+### In the database
+
+Postgres refuses the data of other teams, with row-level security:
+
+- Each table of a feature has a `team_id` and a policy that compares it with the team of the current transaction.
+- `internal/core/db` opens the transaction and sets the team and the user. A feature gets its queries only from there. Without a team, a query returns nothing.
+- References between such tables include `team_id`, so a record cannot point to one of another team.
+- **There is no way around it.** Jobs and scheduled work also run for one team at a time.
+- The running app uses a role that does not own the tables and cannot skip the policies. The app refuses to start with another kind of role, so two roles are required.
+- The owner role, which runs migrations, is not limited by the policies. Otherwise a migration that corrects data would silently change nothing.
+
+A test reads the catalog of the migrated database. It fails for each table without a policy, `team_id`, safe references or history, unless it is on a short list of tables of core. This is a check of what the database really does, not of how a query is written.
+
+Rules within a team, such as "only the author may change this", are part of a feature. The example shows one, with its test.
+
+## 6. Contract and validation
 
 The TypeSpec files are the only source for the API.
 
@@ -195,7 +204,7 @@ The TypeSpec files are the only source for the API.
 | Path | Handled by |
 |---|---|
 | `/api/v1/...` | Operations from the contract, with access checks and validation |
-| `/auth/...` | Sign-in and sign-out, in `internal/auth` |
+| `/auth/...` | Sign-in and sign-out, in `internal/core/auth` |
 | `/healthz`, `/readyz` | Health checks |
 | Everything else | The frontend |
 
@@ -209,17 +218,23 @@ Models are combined with spread (`...Base`), never with `extends`. With closed s
 
 ### Access rules
 
-Every operation must declare who may call it:
+Every operation must declare who may call it. An operation without `@access` does not compile.
 
-```typespec
-@access(Access.user)
-@post
-create(@body body: CreateItem): CreatedItem | Problem;
-```
+| Level | Who |
+|---|---|
+| `public` | Everyone |
+| `user` | Signed in: the own account, the own teams |
+| `member` | Member of the team in the address |
+| `manager`, `owner` | That role in the team, or a higher one |
+| `admin` | Administrator of the app |
 
-The levels are `public`, `user` (signed in) and `admin`. An operation without `@access` does not compile. The level is written to OpenAPI as `x-access`. At startup, the app turns it into a security requirement for each operation. The app refuses to start if an operation has no level or an unknown one.
+`member`, `manager` and `owner` need `{teamId}` in the address, and an operation with `{teamId}` needs one of them. The build fails otherwise.
 
-Checks run in a fixed order: **signed in (401), allowed (403), valid request (400), then the handler.** Someone who is not signed in learns nothing about the expected request.
+The level is written to OpenAPI as `x-access`. At startup, the app turns it into a security requirement for each operation. The app refuses to start if an operation has no level or an unknown one.
+
+Checks run in a fixed order: **signed in (401), member of the team (404), allowed (403), valid request (400), then the handler.** Someone who may not call an operation learns nothing about the expected request.
+
+One contract test calls every operation without a session, as a member of another team, and with each lower role. It needs no list of operations, so a new operation is covered by itself.
 
 ### Requests
 
@@ -229,17 +244,21 @@ Middleware validates each request against the contract before the handler runs. 
 
 All errors under `/api/` use one `Problem` type marked with `@error`. It follows RFC 9457 (`application/problem+json`) and adds a stable `code` and a `requestId`. Without `@error`, TypeSpec reports errors as HTTP 200.
 
+An invalid request also returns the fields that are wrong, each with a message that a person understands. The form shows it at the field. Users never see the text of the validator, such as a regular expression.
+
 The validator, the generated server code and the cross-site protection return plain text by default. Each gets a custom error handler, and a test checks that all of them return `Problem`.
 
 ### Updates
 
 Records that users can edit have a version number. An update sends the version it is based on. If someone else changed the record in the meantime, the answer is 409 with the current version. This prevents lost changes now and is the basis for offline use later.
 
+The form keeps what the user typed, shows that somebody else changed the record, and lets the user choose.
+
 ### Lists
 
-Lists use cursor paging by default. The cursor is an opaque text value that clients must not interpret. Tables that users can sort by different columns may use page numbers instead. Both have a default and a maximum page size.
+Lists have a default and a maximum page size. Tables that users can search and sort use page numbers. Long lists without sorting use a cursor, an opaque text value that clients must not interpret.
 
-## 6. Security
+## 7. Security
 
 ### Threats considered
 
@@ -247,20 +266,20 @@ The app is assumed to be reachable from the internet, even when it is meant for 
 
 It does not protect against a compromised server or a malicious administrator.
 
-### Sessions (both access types)
+### Sessions
 
 - The server stores sessions in the database. The browser never receives an access token.
 - The cookie holds a random 256-bit value. The database stores only its hash.
 - The cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, with the `__Host-` prefix in production.
 - A new session is created at every sign-in. Sign-out is a POST and deletes the session on the server.
 - Go's `http.CrossOriginProtection` blocks cross-site changes.
-- Session length is configurable. Default for `oidc`: 12 hours. Default for `accounts`: 30 days, or 7 days without activity.
-- The user's role is read from the database on every request, so granting or removing admin rights works immediately.
+- Session length is configurable. Default for single sign-on: 12 hours. Default for email: 30 days, or 7 days without activity.
+- Roles are read from the database on every request, so a change or a block works immediately.
 - A scheduled job deletes expired sessions.
-- `/api/v1/me` tells the frontend who is signed in. On a 401, the frontend goes to the sign-in page and returns to the same page afterwards.
-- `app admin revoke-sessions <user>` ends all sessions of a user. It accepts a user ID or an email address, and refuses if an email address matches more than one user.
+- `/api/v1/me` tells the frontend who is signed in and in which teams. On a 401, the frontend goes to the sign-in page and returns to the same page afterwards.
+- The account page shows the user's sessions and can end them. An administrator can end all sessions of a user, also with `app admin revoke-sessions <user>`.
 
-### `oidc`
+### Single sign-on
 
 - Authorization code flow with PKCE, state and nonce, handled by the Go server.
 - State, nonce and the PKCE verifier are tied to the browser that started the sign-in, through a short-lived `HttpOnly` cookie. This stops an attacker from signing a victim in to the attacker's account.
@@ -271,7 +290,7 @@ It does not protect against a compromised server or a malicious administrator.
 - Admin rights are updated at every sign-in, so they are also **removed** when the claim is gone.
 - Known limit: claims are read only at sign-in. A user disabled at the provider keeps access until the session ends or an administrator revokes it.
 
-### `accounts`
+### Email with password
 
 **Passwords**
 
@@ -295,92 +314,84 @@ It does not protect against a compromised server or a malicious administrator.
 - Email addresses are trimmed, lowercased and unique.
 - Signing up again with an unverified address replaces the earlier password and link. Unverified accounts are deleted after 7 days.
 
-**First administrator**
+**One person, two methods**
 
-- Created on the server with `app admin grant <email>`. Signing up first never grants admin rights.
+- With `SIGN_IN=both`, an account of the provider and one with a password are never joined because their email addresses are the same. Otherwise, somebody who controls an address at one of them could take over the other. A signed-in user can connect the two on the account page.
 
-### Ownership
+### First administrator
 
-`@access` cannot express "only the owner may edit this item". Store functions therefore receive the signed-in user, and another user's item returns 404.
+Created on the server with `app admin create <email>`, which prints a link to set a password, or `app admin grant <email>`. Signing up first never grants administrator rights. With single sign-on, the claim can grant them.
 
-One contract test covers this for the whole app:
+### Invitations
 
-- **Every** `user` operation must have an ownership test or an exemption with a reason. It does not matter whether an ID is in the path, the query or the request body.
-- An ownership test uses two users: the first creates something, and the second must get 404 when trying to reach it.
-- For lists, the second user's list must not contain it.
-- All exemptions are in one short file, so a reviewer notices each new one. `/api/v1/me` is an example.
+- A manager invites an email address for a role. The link holds a random 256-bit token, stored as a hash, usable once and valid for 7 days. It can be withdrawn.
+- Only the invited address can accept: the signed-in user must have that address, verified.
+- An invitation never grants more than the role of the person who sent it.
+- With `SIGN_UP=invite`, the invitation is also the permission to make an account.
 
-The same test calls every non-public operation without a session and expects 401. It calls every admin operation as a normal user and expects 403.
+### User management
 
-### Prepared for v2
+For administrators: find users, block and unblock them, end their sessions, and grant or remove administrator rights. The last administrator cannot be removed or blocked, and rights that come from single sign-on can only change there. Administrators see who is in which team, but not the data of the teams.
 
-Mobile apps, offline use and separate companies are not built in v1. These choices prevent a rewrite later:
+### Account page
 
-- **Mobile sign-in:** one function finds the signed-in user for a request. In v2, it also accepts device tokens. Handlers do not change.
-- **Mobile client:** the contract can also generate the API client for a mobile app.
-- **Offline use:** IDs are UUIDs, so a phone can create them, and records have version numbers.
-- **Separate companies:** store functions receive an `Actor` value instead of only a user ID. In v2, it also holds the company.
+Name, email address, password, appearance, teams, sessions, and deleting the account. A new email address works only after confirmation, and the old address gets a message. Changing the address or password, and deleting the account, ask for the password or a recent sign-in. An account that is the only owner of a team with other people cannot be deleted before somebody else is owner.
 
 ### Other measures
 
-- A strict Content Security Policy: only the app's own scripts, and no `unsafe-eval`. Inline styles are allowed only if a component needs them. The Vite development server uses a looser policy, which the production build never contains.
-- Client IP addresses come from `X-Forwarded-For` only when the request arrives from a configured proxy, and are read from right to left. The Compose file configures this for Caddy. Without it, all users would share one IP address and one rate limit.
+- A strict Content Security Policy: only the app's own scripts, and no `unsafe-eval`. The Vite development server uses a looser policy, which the production build never contains.
+- Client IP addresses come from `X-Forwarded-For` only when the request arrives from a configured proxy, and are read from right to left. Without this, all users would share one IP address and one rate limit. This also works for IPv6.
 - Secrets come from environment variables or files, and are never logged. The app refuses to start with missing or example secrets.
 - The app has no "skip login" setting, not even for development.
-- With Postgres, the Compose file sets up two roles: an owner for migrations, and an app role that cannot change the schema. `app migrate` grants the app role what it needs. A single database URL also works, because many hosted Postgres services provide only one. The app then logs a warning.
 - The runtime image is distroless and runs as a non-root user.
 
-Restricting an app to an internal network belongs in the firewall or Caddy. The documentation includes a Caddy example. An in-app IP check is left out because, behind a proxy, it sees only the proxy's address.
+Restricting an app to an internal network belongs in the firewall or the web server. An in-app IP check is left out because, behind a proxy, it sees only the proxy's address.
 
-## 7. Background jobs
+## 8. Building blocks
 
-Jobs are always included and stored in the app's own database. A job is added in the same transaction as the change that caused it, so neither can exist without the other.
+A feature uses these from core. Each has a short example at the top of its package.
 
-Emails are always sent through a job. Jobs run inside the app process. Scheduled jobs, such as deleting expired sessions, use River's periodic jobs.
+### Files
 
-Both access types include email over SMTP with TLS, configured through environment variables. It is required for `accounts` and optional for `oidc`.
+- A feature adds a file to a record with one function and one component. Files belong to a team, as all other data.
+- They are stored in a folder on the server, or in S3-compatible storage. The choice is a setting. Backups include the folder.
+- The name on disk is random. The name that the user gave is only data, so it cannot point to another folder.
+- There is a list of allowed types, checked by content and not only by name, and a maximum size (default: 25 MB).
+- The app itself serves each file after the access check, as a download. Only common image types are shown in the page.
+- A scheduled job deletes files that no record uses anymore.
 
-River has its own migrations, so `app migrate` runs both `goose` and River's migrator. River's SQL is never copied into `db/migrations/`.
+### Excel export
 
-With SQLite, the app uses WAL mode, a 5-second busy timeout, foreign keys and a single write connection. Rate limits, jobs and normal requests share that connection, which is one reason SQLite is only for small apps.
+One function takes columns with a type and writes a real `.xlsx` file: numbers are numbers and dates are dates. Text is always text, so a value that starts with `=` never becomes a formula. The export uses the same filters as the table on the screen. There is no CSV export, because opening CSV in Excel is unsafe and depends on the language of the computer.
 
-River's SQLite support is officially experimental and its schema may still change. We pin River's version and run the same job tests on both databases. **If SQLite fails these tests, it moves to v2 and does not delay v1.**
+### History
 
-## 8. Commands
+A database trigger on each table of a feature records who changed what and when, with the old and new values, in the same transaction. A feature cannot forget it, because the catalog test in section 5 requires the trigger. Managers can see the history of the team, and each record can show its own. Entries are deleted after a configurable time (default: one year).
 
-| Command | What it does |
-|---|---|
-| `make dev` | Starts everything for local development |
-| `make generate` | Regenerates all code |
-| `make check` | Generated code, lint, types and tests with a real database. Target: under 60 seconds |
-| `make check-full` | Adds browser tests, a test of the production setup, and vulnerability and secret scans |
-| `make test-e2e`, `make test-production`, `make scan` | The separate parts of `make check-full` |
-| `make build` | Builds the frontend, then one Go binary containing it |
-| `make package` | Makes the downloads for Linux and Windows servers without Docker |
-| `make feature NAME=...` | Creates the starting files for a new feature |
-| `make remove-example` | Removes the example feature |
+### Screens
 
-CI runs both checks. SQLite database tests already run in `make check`, because they need no server.
+Table with search, sorting and pages, which are also in the address. Form with messages at the fields and protection against sending twice. Confirmation before deleting. Short messages after an action. Loading, empty and error states. Phone layout with a menu. Dark mode. All of these work with a keyboard, and the browser tests check the pages for accessibility problems.
 
-Three details from the original guide are corrected here:
+Dates, numbers and amounts are shown through core, in the language and time zone of the app.
 
-- The frontend type check uses `tsc -b --noEmit`. With Vite's standard React template, `tsc --noEmit` checks no files.
-- The embedded frontend folder has a committed placeholder, so Go checks work on a fresh clone.
-- A linter (`exhaustruct`) reports response fields that a handler forgot to set. It checks only the generated API types, because elsewhere it would demand dozens of irrelevant fields.
+### Jobs and email
 
-### Signing in during development
+Jobs are stored in the app's own database. A job is added in the same transaction as the change that caused it, so neither can exist without the other. Jobs run inside the app process. River has its own migrations, so `app migrate` runs both `goose` and River's migrator.
 
-`make dev` always starts a mail catcher. For `oidc`, it also starts a small test OIDC provider with ready-made admin and normal users. Agents and browser tests sign in the same way a real user does.
+Emails are always sent through a job, over SMTP with TLS, with one layout. SMTP is required for sign-in by email and for invitations.
 
-Vite forwards `/api` and `/auth` to the Go server, so the browser sees one address and cookies work as in production.
+### Errors and alerts
 
-### Guidance for agents
-
-`AGENTS.md` stays under about 100 lines. It contains the feature pattern, the rules for sharing between features, the commands and the few rules that tools cannot enforce. If a rule can be a check, it becomes a check and leaves the file.
+- JSON logs with request IDs, and Prometheus metrics on a separate port that is not published.
+- Errors in the browser are sent to the app and end up in the same log, limited in size and number, without what the user typed.
+- An alert goes to an email address or a web address when a job fails for the last time, when many requests fail, or when a backup fails or is missing. The same alert is sent at most once an hour.
+- An app that is down cannot send an alert. `docs/production.md` explains how to watch `/readyz` from another place.
 
 ## 9. Production
 
-The same binary runs in four ways. This is not a choice in the command-line tool: every app contains all of them, because the difference is a few files.
+### Ways to run
+
+The same binary runs in four ways. Every app contains all of them, because the difference is a few files.
 
 | Way | HTTPS | Service and backups |
 |---|---|---|
@@ -389,8 +400,6 @@ The same binary runs in four ways. This is not a choice in the command-line tool
 | Linux without Docker | nginx example | systemd |
 | Windows without Docker | IIS | Windows service and Task Scheduler |
 
-The database is Postgres in each of them. SQLite will also make sense on servers without Docker, once phase 5 has built it.
-
 ### Docker
 
 The Compose file runs:
@@ -398,10 +407,8 @@ The Compose file runs:
 1. **Migrate**: runs `app migrate` once. The app starts only if it succeeds.
 2. **App**: refuses to start if the app's or River's migrations are behind.
 3. **Caddy**: provides HTTPS.
-4. **Postgres**, if chosen.
-5. **Backup**:
-   - Postgres: a separate container with the matching Postgres client runs `pg_dump` on a schedule, with a read-only role.
-   - SQLite: a scheduled job inside the app makes a consistent copy. The app image has no shell or scheduler, and a second container could cause file permission problems.
+4. **Postgres**, with a role that owns the tables, one for the app and one for backups.
+5. **Backup**: a separate container with the matching Postgres client, on a schedule. Its role can only read, but reads every team. Otherwise, a backup would be empty or fail.
 
 With a web server that is already there, `compose.own-proxy.yaml` leaves out Caddy and opens the app only to the server itself.
 
@@ -418,136 +425,113 @@ One script per system does all the work: `server.sh` on Linux and `server.ps1` o
 
 Pushing a version tag makes a release: GitHub builds the downloads, installs them on a Linux and a Windows server, runs the tests, and only then publishes them.
 
+### Staging and production
+
+For apps with Docker. Without servers in the settings of the repository, this does nothing.
+
+1. A merge to the main branch passes all checks. GitHub builds one image, with proof of where it was built, and stores it.
+2. **Staging** gets that image, and a test checks that the app works there.
+3. **A person** starts the release to production, by choosing a version that worked on staging. Production gets the same image, not a new build. This is a workflow that somebody starts by hand, because GitHub offers approval in private repositories only with its most expensive plan.
+4. On the server: a backup, the migrations, the new version, and a check. If one fails, the old version keeps running or comes back.
+
+GitHub signs in to the server with a key that can only run the deployment script.
+
+**Going back** is one command or one workflow. It starts the earlier image and leaves the database alone. That works because a migration must also suit the version before it: first add, and remove only in a later release. `make check` stops a migration that removes or renames something, unless it says why that is safe. Restoring data is a separate decision, because it loses what users did since the backup.
+
+### Backups
+
+- Daily, including the files, and before each release. Readable only by their owner. Old backups are deleted after a configurable time (default: 14 days).
+- **In another place:** with one setting, each backup is also stored encrypted in S3-compatible storage or on another server. Without it, the app says at startup that the backups are on the same server only.
+- The restore script works with both. It keeps the replaced data in a second database until the next restore. CI makes a backup, restores it and checks the data and files.
+
 ### All ways
 
-Backup files are readable only by their owner. Old backups are deleted after a configurable time (default: 14 days).
+`/healthz` (process is running) and `/readyz` (database is reachable). Clean shutdown that finishes open requests and running jobs.
 
-Also included:
+## 10. Checks and upkeep
 
-- JSON logs with request IDs.
-- `/healthz` (process is running) and `/readyz` (database is reachable).
-- Prometheus metrics on a separate port that is not published. This is one small file, and a monitoring server is not included.
-- Clean shutdown that finishes open requests and running jobs.
-- A restore script. It keeps the replaced data in a second database until the next restore. CI makes a backup, restores it and checks the data.
+### Commands
 
-Backups stay on the same server unless the user configures another location. The documentation says this clearly.
-
-## 10. Measuring the agent experience
-
-Five standard tasks run in a freshly generated app:
-
-1. Add a comments feature to items.
-2. Add a filter and sorting to a list.
-3. Add an admin-only page.
-4. Add a scheduled email job.
-5. Fix a planted bug.
-
-These five are **development tasks**. We improve the template until agents do them well. Three more **release tasks** are kept aside and used only for the release decision. Otherwise, we would tune the template to its own exam. One release task adds a feature after `make remove-example`, when there is no example left to copy.
-
-Hidden tests decide whether a task passed, including whether users can reach each other's data. A run also fails if the agent weakens a check, for example with an unjustified ownership exemption, a lower `@access` level or a disabled linter.
-
-We record pass rate, time and tokens. The first results from phase 2 are the baseline for later versions.
-
-In phase 2, the same agent also does the five development tasks in a new Grit app. This shows whether a small, strict codebase really helps agents. Grit is probably faster for standard screens, because it generates more. We publish the results either way. If Grit does better on most tasks, we stop and reconsider before building the command-line tool.
-
-Each task runs three times in an isolated container, by hand, because runs cost money. All tasks run on Postgres + `oidc`. The other combinations get one run of two tasks each, to find problems specific to them.
-
-**Release bar for v0.1, with Claude Code on Postgres + `oidc`:**
-
-- At least 13 of 15 development runs pass.
-- At least 7 of 9 release runs pass.
-- No run has an access-control failure.
-
-Codex runs the same tasks. Its results are published but do not block v0.1.
-
-## 11. The command-line tool
-
-- Published on npm as `create-stargo`, written in TypeScript with few dependencies and no install scripts.
-- Checks for Node, Go, Docker and `make`, including minimum versions, and says exactly what is missing. Go must be 1.25 or newer, for `http.CrossOriginProtection`.
-- Supports Linux, macOS and Windows through WSL2.
-- Refuses to write into a folder that is not empty.
-- Accepts only safe project names, because the name becomes part of paths and code.
-
-| Flag | Meaning |
+| Command | What it does |
 |---|---|
-| `--db`, `--auth` | The two choices |
-| `--module` | Go module path |
-| `--yes` | Accept defaults for everything not given |
-| `--json` | Machine-readable result |
-| `--no-git`, `--no-install` | Skip those steps |
+| `make setup` | Turns the template into an app, once |
+| `make dev` | Starts everything for local development |
+| `make generate` | Regenerates all code |
+| `make check` | Generated code, lint, types and tests with a real database. Target: under 60 seconds |
+| `make check-full` | Adds browser tests, a test of the production setup, and vulnerability and secret scans |
+| `make build`, `make package` | One Go binary with the frontend inside, and downloads for servers without Docker |
+| `make feature NAME=...`, `make remove-example` | Starts a feature, removes the example |
 
-Without a terminal, it never asks questions. If a choice is missing and `--yes` is not set, it exits with an error that lists the missing flags.
+`make dev` also starts a mail catcher and a small test OIDC provider with ready-made users. Agents and browser tests sign in the same way a real user does.
 
-### Repository
+### What catches which mistake
 
-```text
-stargo/
-├── packages/create-stargo/   # The tool
-├── template/
-│   ├── base/                   # Shared by every app
-│   ├── db-postgres/  db-sqlite/
-│   ├── auth-oidc/    auth-accounts/
-│   └── combinations/           # Only files that truly depend on both choices, mainly auth SQL
-└── evals/                      # Tasks from section 10
-```
+| Mistake | Caught by |
+|---|---|
+| Data of another team | Postgres |
+| Table without that protection, or without history | Test of the database catalog |
+| Operation without an access rule | TypeSpec build |
+| Access rule that does not work | Contract test, for every operation |
+| Wrong address, field or type in the frontend | TypeScript, through the generated client |
+| Wrong table or column in a query | `sqlc` |
+| Missing handler or forgotten response field | Go compiler, `exhaustruct` |
+| Invalid input reaching a handler | Request validation |
+| Core that uses a feature, or a feature that uses another one's queries | Linter |
+| Ignored error, unsafe TLS, path from user input | `golangci-lint` |
+| `any`, direct `fetch`, inserted HTML, forgotten promise | `oxlint` |
+| Unused code | `knip`, `unused`, `deadcode` |
+| Migration that breaks the version before it | `make check` |
+| Wrong calculation | Tests of `rules.go` and the browser test, if their examples are right |
+| Work finished while the checks fail | A hook for Claude Code and Codex, and GitHub |
 
-Layers add whole files. Template files contain no `if` blocks, only the project name and module path as placeholders. This keeps them readable and testable as normal code.
+**Rules that read the text of code** are the last choice. Agents get around them without noticing, and they reject good code. Such a rule stays only when the database, a compiler or a standard linter cannot do the same, and it must be short. Each check that we wrote ourselves has a mistake in `template/mistakes.py`: CI makes the mistake and expects the check to notice it. The file also contains correct code that the checks must accept.
 
-Large files that depend on a choice are split, so that nobody maintains four copies of them:
+`make check` tells the user when a change touches core, weakens a check, removes tests, adds a dependency or opens an operation to everyone. It does not fail, because such a change can be right. These checks stop mistakes and shortcuts, not sabotage.
 
-- Go: each layer adds a small file, such as `db_postgres.go` or `auth_oidc.go`. `main.go` stays the same.
-- Compose and `Makefile`: the main file includes a small file from each layer.
-- `go.mod`: created by the tool from the dependencies each layer lists.
+### Size
 
-Phase 1 already uses this split, so that phases 3 to 5 do not have to rewrite it.
+The template has at most 16,000 lines written by hand, of which the largest part is core. Generated code and the shadcn/ui components do not count. CI fails above the limit. After `make setup`, the limit is gone.
 
-### Releases and upkeep
+### Guidance for agents
 
-- MIT licence, hosted on GitHub.
-- CI generates and fully tests all four combinations on every change to the template, and every week.
-- Automated pull requests update dependencies.
-- The owner approves every npm release. CI publishes it with provenance.
+`AGENTS.md` stays under about 100 lines: where things are, the steps for a feature, what core offers, the commands and the few rules that tools cannot enforce. If a rule can be a barrier or a check, it leaves the file.
 
-## 12. Build plan
+### Taking over improvements
 
-Each phase ends with something that can be checked.
+Each version of the template has release notes that say what changed in core and whether it matters for security. `docs/updating.md` has a text for a coding agent, which compares the version in `template.json` with the new one and takes over the changes of core. It is not automatic. The separation of core and features makes it possible.
 
-| Phase | Result | Done when |
+## 11. Build plan
+
+One or more pull requests per step. After each step, the template works and all checks pass.
+
+| Step | Result | Done when |
 |---|---|---|
-| 1 | Postgres + `oidc` app, written by hand, including `make feature` | `make check-full` passes on a fresh clone and after `make feature`, the app deploys with Compose, and it is within the size limit |
-| 1b | The app also runs behind another web server, and on Linux and Windows without Docker | The tests pass on a Linux and a Windows server in CI |
-| 2 | The five development tasks, in our app and in Grit | Results recorded, weak spots fixed, and a decision to continue |
-| 3 | The command-line tool | It reproduces the phase 1 app, and works without a terminal |
-| 4 | `accounts` | Postgres + `accounts` passes, including a security review of sign-up and reset |
-| 5 | SQLite, also on servers without Docker | Both SQLite combinations pass, or SQLite moves to v2 |
-| 6 | Release v0.1 | Every shipped combination passes and the release bar in section 10 is met |
+| 1. Template | The app is in the top folder. `make setup`, the parts for only the template in `template/`, new README | A repository made from the template passes `make check-full` after `make setup` |
+| 2. Structure | Core and features, teams, roles, separation in the database, `make feature` and the example in the new form. Rules that this replaces are gone | The leaks in `template/mistakes.py` are refused by Postgres. Every operation passes the contract test |
+| 3. People | Email with password, invitations, user management, account page | Browser tests of each task, and a security review of sign-up, reset and invitations by somebody who did not build it |
+| 4. Building blocks | Files, export, history, screens | The example uses each of them, with browser tests, also on a phone screen |
+| 5. Going live | Staging and production, going back, alerts, browser errors, backups in another place, guides | CI releases to a test server, goes back, and restores a backup from another place |
+| 6. Proof | Coding agents build the same apps with the template and with a common starter. The requests need teams, roles, files, and a change to an app with data. Hidden tests score the results | The results are recorded. **Without a clear benefit, we stop and reconsider** |
+| 7. Version 1.0 | A release with notes | The owner decides |
 
-The owner reserves `create-stargo` on npm and a GitHub name, because this needs their accounts. `npm create stargo` installs `create-stargo`, so that is the only npm name the project needs. On 2026-12-29 it was free, but `stargo` was taken on both npm and GitHub. `stargostack` was free on GitHub.
+## 12. Evidence and risks
 
-## 13. Evidence and risks
-
-### Tested in small prototypes on 2026-12-28
+### Tried in small prototypes
 
 | Claim | Result |
 |---|---|
+| Row-level security refuses a query without a filter, with `OR true`, through a `LEFT JOIN`, a change of another team's record and an upsert over it | Confirmed with Postgres 18, 2026-12-31 |
+| Without a team, a query returns nothing | Confirmed, same test |
+| `sqlc` reads queries from one folder per feature | Confirmed with a pattern (`internal/features/*/*.sql`). The files need different names, because the generated code uses the same names |
 | An operation without `@access` fails the build | Confirmed with TypeSpec 1.19.0 |
 | Validation rejects empty, missing and out-of-range values, and applies defaults | Confirmed with `nethttp-middleware` 1.3.1 |
 | Cross-site POST requests are blocked | Confirmed, returns 403 |
-| Access is checked before validation: 401, then 403, then 400 | Confirmed, by turning `x-access` into security requirements at startup |
-| Validation errors can use the `Problem` content type, and `/healthz` stays outside validation | Confirmed |
 | With closed schemas, `extends` turns an inherited `id` into Go's `any`, and spread keeps `string` | Confirmed with `oapi-codegen` 2.9.0 |
 | Go tools in `tools.mod` leave the app's `go.mod` unchanged | Confirmed with `sqlc` 1.32.0 |
-| Unknown request fields are rejected | Works, with a workaround (see below) |
-| River on SQLite retries failed jobs and respects rollbacks | Confirmed with River 0.51.3 |
 
 **Workaround for unknown fields:** TypeSpec's `seal-object-schemas` option writes a form that `oapi-codegen` misreads, so unknown fields still pass. Rewriting it to `additionalProperties: false` during `make generate` fixes this.
 
-### Decided while building phase 1
-
-- **Test OIDC provider:** Dex. Its users and groups come from one file, and it has a simple sign-in form.
-- **Only the owner writes to a table:** each query file starts with `-- owns: <table>`. A test fails when another file writes to that table, or when a table has no owner.
-- **`exhaustruct`:** its option to check only some types does not work in version 4.0.0. `make check` filters its output instead. It runs as part of `golangci-lint`.
-- **Size:** about 5,400 lines written by hand, of at most 10,000.
+**`exhaustruct`:** its option to check only some types does not work in version 4.0.0. `make check` filters its output instead.
 
 ### Tested on a real server on 2026-12-29
 
@@ -556,49 +540,33 @@ A server with 1 processor and 843 MB of memory (plus swap), with Authentik as th
 - Installing by following the README, a reboot, a restore and an update with a new table all worked. The updates made the app unreachable for 2 to 8 seconds.
 - Sign-in, granting and removing admin rights through a group, revoking sessions, sign-out, and the message when the provider is down all worked.
 - Building needs about 1.1 GB of memory, so a small server needs swap.
-- Not tested yet: a public certificate, because the hosting provider blocked ports 80 and 443.
-
-### Decided for the ways without Docker on 2026-12-29
-
-- **Postgres, not SQLite,** is the database on servers without Docker. The owner chose this. SQLite stays in phase 5.
-- **IIS** is the web server on Windows, and nginx is the example on Linux.
-- **IIS adds the visitor's port to `X-Forwarded-For`.** The app reads that form too. Otherwise, all visitors would share one rate limit.
-- **Memory and disk,** measured once on the test server: about 80 MB and 130 MB without Docker, including Postgres. With Docker about 120 MB and 900 MB.
+- A public certificate worked at the first try, over IPv6 (2026-12-30). Its renewal was not tested.
 
 ### Risks
 
 | Risk | Response |
 |---|---|
-| River's SQLite support changes | Pinned version, shared tests, SQLite can move to v2 |
-| `sqlc` handles SQLite less well than Postgres | Only `internal/store` depends on it |
-| `sqlc` is awkward for optional filters and sorting | Task 2 in section 10 tests this. The example shows one approved approach |
+| The template gives no better apps than a common starter | Step 6 tests it, and we stop if so |
+| Core grows until an agent cannot oversee it | Size limit, and guides instead of code |
+| A mistake in core is in every app | Security review in step 3, release notes, `docs/updating.md` |
+| Many tables and policies make queries slow | An index on `team_id` in each table, which the catalog test requires |
+| `make feature` and the example drift apart | CI runs the full checks after `make feature` |
 | `make check` grows past 60 seconds | CI reports its duration |
-| Grit already exists and has far more features | We do not compete on features. Phase 2 tests whether our approach is better for agents |
-| `make feature` and the example drift apart | CI runs `make feature` in every combination and then the full checks |
-| Three code generators can break on updates | Pinned versions and weekly full tests |
+| Code generators break on updates | Pinned versions and weekly full tests |
 
-### Still to verify
+## 13. Decisions
 
-- Whether `sqlc` handles the example's sortable table on SQLite. It does on Postgres.
-- Trademarks and domain availability for "Stargo".
-
-## 14. Choices made while writing this document
-
-The owner did not choose these in the interview. Approving this document approves them. "Review" is Gemini Neon's opinion.
-
-| # | Choice | Review |
+| Decision | Reason | By |
 |---|---|---|
-| 1 | Sessions last 12 hours for `oidc`. For `accounts`: 30 days, or 7 days without activity | Agrees; inactivity limit added |
-| 2 | Passwords have 12 to 128 characters | Agrees; maximum added |
-| 3 | Two Postgres roles in Compose, with a single URL also allowed | Preferred one role in v1. Kept, but made optional |
-| 4 | Release bar: 13 of 15 development runs and 7 of 9 release runs | Asked for separate release tasks (added) and for Codex to count too (not adopted for v0.1) |
-| 5 | No in-app internal network check, unlike the original guide | Agrees |
-| 6 | Another user's item returns 404, not 403 | Agrees |
-| 7 | Cursor paging by default, page numbers for sortable tables | Asked for this exception |
-| 8 | `make` and `npm` as the standard tools | Agrees |
-| 9 | Metrics stay in v1 | Suggested cutting them. Kept, because the owner had already chosen them |
-| 10 | Old backups are deleted after 14 days, and unverified accounts after 7 days | Not reviewed; added afterwards |
-| 11 | Size limit of 10,000 lines written by hand | Not reviewed; the phase 1 app has about 5,400 |
-| 12 | `make feature` takes only a name, without field options | Not reviewed; idea taken from Grit |
-| 13 | Version numbers on editable records, and `/api/v1/` addresses | Not reviewed; prepares for mobile and offline use |
-| 14 | The project stops for reconsideration after phase 2 if Grit does better on most tasks | Not reviewed |
+| GitHub template instead of `npm create stargo` | Usable today, nothing to maintain besides the app | Owner |
+| Only Postgres | Row-level security, half the work | Owner |
+| Teams from the start | Too hard to add later | Owner |
+| Both sign-in methods, chosen in `make setup` | Companies need the first, public apps the second | Owner |
+| Team in the address, not in the session | Links and tabs show the right team | Design |
+| No way around the separation, also not for administrators | A bypass is what agents would use when something does not work | Design |
+| History by database trigger | It cannot be forgotten | Design |
+| Production starts by hand, not with GitHub's approval | Works in every kind of repository | Design |
+| No `protection` workflow | GitHub blocks its trigger in public repositories by default since December 2026, so it did not run. `make check` shows the same list | Design |
+| Another user's or team's record returns 404, not 403 | It does not reveal that the record exists | Earlier version |
+| `make` and `npm` as standard tools | Everyone has them | Earlier version |
+| Sessions, password length, backup retention | See sections 7 and 9 | Earlier version |
