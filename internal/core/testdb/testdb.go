@@ -81,7 +81,7 @@ func NewUser(t *testing.T, database *db.Database, name string, isAdmin bool) use
 	t.Helper()
 	user, err := db.InCore(t.Context(), database, func(tx db.Tx) (users.Actor, error) {
 		return users.SaveSignIn(t.Context(), tx, users.Identity{
-			Issuer: "test", Subject: name, Email: name + "@example.com", Name: name, IsAdmin: isAdmin,
+			Issuer: "test", Subject: name, Email: name + "@example.com", EmailVerified: new(true), Name: name, IsAdmin: isAdmin,
 		}, teams.Welcome{})
 	})
 	if err != nil {

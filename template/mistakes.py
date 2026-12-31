@@ -5,6 +5,7 @@ which must pass. A check that nobody tests can stop working without anyone notic
 
     template/mistakes.py            all mistakes
     template/mistakes.py owner log  only those with these words in the name
+    template/mistakes.py 2/5        the second of five parts, which GitHub runs next to each other
 
 A new check needs a mistake here."""
 import os
@@ -35,7 +36,11 @@ JOB = "internal/features/items/jobs.go"
 CONTRACT = "internal/features/items/items.tsp"
 CLEANUP = "internal/core/auth/cleanup.go"
 WEB = "web/src/features/items/queries.ts"
-MIGRATION = "db/migrations/00005_x.sql"
+MIGRATION = "db/migrations/00008_x.sql"
+SIGN_IN = "internal/core/auth/email.go"
+SIGN_IN_QUERIES = "internal/core/auth/email.sql"
+MEMBERS = "internal/core/members/members.go"
+USERS_AND_TEAMS = "db/migrations/00005_users_and_teams.sql"
 CREATE = "\tmember, body := teams.Current(ctx), request.Body\n"
 COMMIT = "git add -A && git -c user.name=test -c user.email=test@example.com commit -qm work"
 
@@ -220,7 +225,7 @@ def reach(name, edit, wanted):
 def without_policies(app):
     """PROBE must be able to find a leak."""
     or_true(app)
-    app.replace("db/migrations/00004_items.sql", "SELECT separate_teams('items');", "ALTER TABLE items ENABLE ROW LEVEL SECURITY;\nCREATE POLICY team ON items USING (true);")
+    app.replace("db/migrations/00007_items.sql", "SELECT separate_teams('items');", "ALTER TABLE items ENABLE ROW LEVEL SECURITY;\nCREATE POLICY team ON items USING (true);")
 
 
 # --- Data of other teams that Postgres or a check refuses
@@ -331,6 +336,18 @@ def _(app):
     app.add_import(STORE, "example.com/myapp/internal/core/users")
 
 
+@mistake("feature gives somebody a role", r"only core decides who is in a team")
+def _(app):
+    app.append(STORE, "\nvar _ = teams.SetRole\n")
+    app.add_import(STORE, "example.com/myapp/internal/core/teams")
+
+
+@mistake("feature makes an administrator", r"only signing in decides who somebody is")
+def _(app):
+    app.append(STORE, "\nvar _ = users.MakeAdministrator\n")
+    app.add_import(STORE, "example.com/myapp/internal/core/users")
+
+
 @mistake("made-up team", r"FAIL.*TestItem")
 def _(app):
     app.replace(HANDLERS, "\tmember := teams.Current(ctx)\n\tfound, err", "\tmember := teams.Member{UserID: teams.Current(ctx).UserID, Role: teams.RoleOwner}\n\tfound, err")
@@ -348,7 +365,7 @@ def _(app):
 
 @mistake("job outside a team", r"a job of a feature works for a team")
 def _(app):
-    app.append(JOB, '\ntype cleanUp struct{}\n\nfunc (cleanUp) Kind() string { return "clean_up" }\n\nfunc init() {\n\tjobs.RegisterCore(river.PeriodicInterval(time.Hour), cleanUp{}, nil)\n}\n')
+    app.append(JOB, '\ntype cleanUp struct{}\n\nfunc (cleanUp) Kind() string { return "clean_up" }\n\nfunc init() {\n\tjobs.Schedule(river.PeriodicInterval(time.Hour), cleanUp{})\n}\n')
     app.add_import(JOB, "github.com/riverqueue/river")
     app.add_import(JOB, "time")
 
@@ -414,6 +431,192 @@ def _(app):
 def _(app):
     app.append(STORE, "\nvar admin = users.Actor{IsAdmin: true}\n")
     app.add_import(STORE, "example.com/myapp/internal/core/users")
+
+
+# --- Signing in, and the people in a team
+
+@mistake("team that sees password hashes", r"passwords: team_reads: this policy lets a feature see or change what belongs to core")
+def _(app):
+    app.migration("CREATE POLICY team_reads ON passwords FOR SELECT USING (user_id = app_user());", "DROP POLICY team_reads ON passwords;")
+
+
+@mistake("answer that is faster without an account", r"FAIL.*TestAnswersDoNotTellWhoHasAnAccount")
+def _(app):
+    app.replace(SIGN_IN, "account.Hash = noAccount", "return nil, errWrongPassword")
+
+
+@mistake("sign-in that survives a new password", r"FAIL.*TestResetEndsASignInAtTheSameMoment")
+def _(app):
+    app.replace(SIGN_IN_QUERIES, "user_id = @user_id AND hash = @hash FOR SHARE", "user_id = @user_id AND @hash::text <> '' FOR SHARE")
+
+
+@mistake("sign-in that does not hold off a new password", r"FAIL.*TestNewPasswordWaitsForASignIn")
+def _(app):
+    app.replace(SIGN_IN_QUERIES, " FOR SHARE;", ";")
+
+
+@mistake("new password that keeps the old sessions", r"FAIL.*TestForgottenPassword")
+def _(app):
+    app.replace(SIGN_IN, "if _, err := DeleteUserSessions(ctx, tx, userID); err != nil {\n\t\t\treturn uuid.Nil, err\n\t\t}\n", "")
+
+
+@mistake("link that works again", r"FAIL.*TestNewAccount|FAIL.*TestLinkWorksOnce|FAIL.*TestForgottenPassword")
+def _(app):
+    app.replace(SIGN_IN_QUERIES, "DELETE FROM email_links WHERE token_hash = @token_hash AND expires_at > @now RETURNING purpose;", "SELECT purpose FROM email_links WHERE token_hash = @token_hash AND expires_at > @now;")
+    app.replace(SIGN_IN, "q.DeleteEmailLinks(ctx, link.Email)", "q.DeleteExpiredEmailLinks(ctx, db.Now())")
+
+
+@mistake("link that never gets too old", r"FAIL.*TestOldLinksAndSessionsStopWorking")
+def _(app):
+    app.write(SIGN_IN_QUERIES, app.read(SIGN_IN_QUERIES).replace("token_hash = @token_hash AND expires_at > @now", "token_hash = @token_hash AND @now::timestamptz IS NOT NULL"))
+
+
+@mistake("two accounts joined by their address", r"FAIL.*TestSameAddressIsNotTheSamePerson")
+def _(app):
+    app.replace("internal/core/users/users.go", "if userID, err = Create(ctx, tx, identity.Email, identity.Name); err != nil {", "if person, err := Find(ctx, tx, identity.Email); err == nil {\n\t\t\tuserID = person.UserID\n\t\t} else if userID, err = Create(ctx, tx, identity.Email, identity.Name); err != nil {")
+
+
+@mistake("address that nobody checked", r"FAIL.*TestInvit")
+def _(app):
+    app.replace("internal/core/users/users.sql", "(email_verified OR email_verified IS NULL AND NOT @surely::boolean)", "@surely::boolean IS NOT NULL")
+
+
+@mistake("routes of a method that is off", r"FAIL.*TestWhatIsOffDoesNotExist")
+def _(app):
+    app.replace("internal/core/contract/contract.go", 'needed != "" && !offers(needed)', 'needed == "?" && !offers(needed)')
+
+
+@mistake("invited stranger in the shared team", r"FAIL.*TestInvitationIsNotForTheSharedTeam")
+def _(app):
+    app.replace(SIGN_IN, "\t\tif _, err := members.Accept(ctx, tx, request.Body.Token, userID)", "\t\tif err := a.welcome.NewUser(ctx, tx, userID, name); err != nil {\n\t\t\treturn nil, err\n\t\t}\n\t\tif _, err := members.Accept(ctx, tx, request.Body.Token, userID)")
+
+
+@mistake("side team in the app of a company", r"FAIL.*TestInvitationIsNotForTheSharedTeam")
+def _(app):
+    app.replace("internal/core/teams/teams.go", "return !w.shared || isAdmin", "return !w.shared || isAdmin || w.shared")
+
+
+@mistake("link from the time of open sign-up", r"FAIL.*TestSignUpLinkEndsWithOpenSignUp")
+def _(app):
+    app.replace(SIGN_IN, " || link.Purpose == forNewAccount && !a.config.SignUp", "")
+
+
+@mistake("text that Postgres cannot store", r"FAIL.*TestUnusableText")
+def _(app):
+    app.replace("internal/core/contract/contract.go", "(refuseUnusableText(routes))", "(routes)")
+
+
+@mistake("text that Postgres cannot store, written as a code", r"FAIL.*TestTextThatPostgresCannotStore")
+def _(app):
+    app.replace("internal/core/contract/contract.go", "usable = isUsableJSON(body)", "usable = isUsableJSON(nil)")
+
+
+@mistake("address with a letter that looks the same", r"FAIL.*TestAddressThatLooksTheSame")
+def _(app):
+    app.replace("internal/core/users/users.go", "if clean, err := CleanEmail(identity.Email); err == nil {", "if clean := strings.ToLower(identity.Email); clean != \"\" {")
+
+
+@mistake("address that matches without its hidden signs", r"FAIL.*TestAddressThatLooksTheSame")
+def _(app):
+    app.replace("internal/core/users/users.go", "CleanEmail(identity.Email); err", "CleanEmail(withoutControls(identity.Email)); err")
+
+
+@mistake("strangers in the team of the company", r"FAIL.*TestLoadConfig")
+def _(app):
+    app.replace("internal/core/auth/config.go", "settings.Email && settings.SignUp && welcome.Shared()", "settings.SSO && settings.SignUp && welcome.Shared()")
+
+
+@mistake("limit that only slows down", r"FAIL.*Test(Limits|CountTogether)")
+def _(app):
+    app.replace("internal/core/limits/limits.go", "counted.Count > attempt.limit.Max", "counted.Count > attempt.limit.Max && now.Second() > 60")
+
+
+@mistake("refused attempt that counts for the account", r"FAIL.*TestRefusedAttemptsCountNowhere")
+def _(app):
+    app.replace("internal/core/limits/limits.go", "\t_, err := db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) { return struct{}{}, CountIn(ctx, tx, attempts...) })\n\treturn err\n",
+                "\tvar all []error\n\tfor _, attempt := range attempts {\n\t\t_, err := db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) { return struct{}{}, CountIn(ctx, tx, attempt) })\n\t\tall = append(all, err)\n\t}\n\treturn errors.Join(all...)\n")
+    app.add_import("internal/core/limits/limits.go", "errors")
+
+
+@mistake("one connection that uses up the limit of an account", r"FAIL.*TestOneComputerLocksNobodyOut")
+def _(app):
+    app.replace("internal/core/auth/auth.go", "site: server.Site(ip)", "site: server.Network(ip)")
+
+
+@mistake("new password that is still refused", r"FAIL.*TestOneComputerLocksNobodyOut")
+def _(app):
+    app.replace(SIGN_IN, ", passwordsForAccount.By(email))\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn api.SignInApiChoosePassword204", ")\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn api.SignInApiChoosePassword204")
+
+
+@mistake("sign-in that uses up the limit of an office", r"FAIL.*TestSigningInDoesNotCount")
+def _(app):
+    app.replace(SIGN_IN, "limits.TakeBack(ctx, tx, ofNetwork, ofAccount)", "limits.TakeBack(ctx, tx, ofAccount)")
+
+
+@mistake("sign-in that gives more guesses", r"FAIL.*TestSigningInDoesNotCount")
+def _(app):
+    app.replace(SIGN_IN, "limits.TakeBack(ctx, tx, ofNetwork, ofAccount)", "limits.Forget(ctx, tx, ofNetwork, ofAccount)")
+
+
+@mistake("cleanup that waits for somebody", r"FAIL.*TestCleanupWaitsForNobody")
+def _(app):
+    app.replace("internal/core/limits/limits.sql", " FOR UPDATE SKIP LOCKED", "")
+
+
+@mistake("checked address that is another one", r"FAIL.*TestWhetherTheAddressWasChecked")
+def _(app):
+    app.replace("internal/core/auth/oidc.go", ' && isSameAddress(source["email"], email)', "")
+
+
+@mistake("refused invitation that counts", r"FAIL.*TestInvitationLimits")
+def _(app):
+    app.replace("internal/core/members/invitations.go", "\temail, err := users.CleanEmail(request.Body.Email)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n", "\temail, err := users.CleanEmail(request.Body.Email)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := limits.Count(ctx, h.Database, toAddress.By(email)); err != nil {\n\t\treturn nil, err\n\t}\n")
+
+
+@mistake("limit for each address of an IPv6 network", r"FAIL.*TestNetwork")
+def _(app):
+    app.replace("internal/core/server/server.go", "network(ip, 64)", "network(ip, 128)")
+
+
+@mistake("link of a user in an email of the app", r"FAIL.*TestTextOfUsersBecomesNoLink")
+def _(app):
+    app.replace("internal/core/mail/mail.go", "\"-'’&()%+,!?€$\"", "\"-'’&()%+,!?€$./:\"")
+
+
+@mistake("sign-in page that sends people to another website", r"FAIL.*client.test.ts")
+def _(app):
+    app.replace("web/src/core/client.ts", "|| url?.origin !== window.location.origin ||", "|| url === undefined ||")
+    app.replace("web/src/core/client.ts", "return url.pathname + url.search;", "return next;")
+
+
+@mistake("manager who makes owners", r"FAIL.*TestWhoMayGiveARole")
+def _(app):
+    app.replace("internal/core/members/rules.go", "own.AtLeast(teams.RoleManager) && own.AtLeast(role)", "own.AtLeast(teams.RoleManager) && role != \"\"")
+
+
+@mistake("role from before the wait", r"FAIL.*TestRightsOfTheMomentCount")
+def _(app):
+    app.replace(MEMBERS, "own, err := teams.RoleOf(ctx, tx, member.Team.ID(), member.UserID)\n\t\tif err != nil {\n\t\t\treturn none{}, err\n\t\t}\n\t\treturn none{}, fn(tx, member.Team.ID(), own)", "return none{}, fn(tx, member.Team.ID(), member.Role)")
+
+
+@mistake("changes in a team that do not take turns", r"FAIL.*TestChangesInATeamTakeTurns")
+def _(app):
+    app.pattern(MEMBERS, r"\t\tif err := teams.Lock.*?\n\t\t}\n", "")
+
+
+@mistake("team that loses its last owner", r"FAIL.*TestTeamKeepsAnOwner")
+def _(app):
+    app.replace(USERS_AND_TEAMS, "AFTER UPDATE OR DELETE ON team_members", "AFTER DELETE ON team_members")
+
+
+@mistake("two owners who leave at the same moment", r"FAIL.*TestTeamKeepsAnOwner")
+def _(app):
+    app.replace(USERS_AND_TEAMS, "WHERE id = OLD.team_id FOR NO KEY UPDATE;", "WHERE id = OLD.team_id;")
+
+
+@mistake("job of somebody who left the team", r"FAIL.*TestJobOfSomebodyWhoLeft")
+def _(app):
+    app.replace("internal/core/jobs/jobs.go", "if of.UserID != uuid.Nil {", "if of.UserID == of.TeamID {")
 
 
 # --- Around the contract and the store
@@ -587,7 +790,7 @@ def _(app):
 
 @mistake("old migration changed", r"old migration changed")
 def _(app):
-    app.replace("db/migrations/00004_items.sql", "note             text NOT NULL,", "note             text NOT NULL,\n    colour           text NOT NULL DEFAULT '',")
+    app.replace("db/migrations/00007_items.sql", "note             text NOT NULL,", "note             text NOT NULL,\n    colour           text NOT NULL DEFAULT '',")
 
 
 @mistake("migration drops a column", r"DROP COLUMN can lose data")
@@ -875,11 +1078,13 @@ def compare_branch():
 
 
 def main():
-    words = sys.argv[1:]
+    part = re.fullmatch(r"(\d+)/(\d+)", sys.argv[1]) if len(sys.argv) == 2 else None
+    number, parts = map(int, part.groups()) if part else (1, 1)
+    words = [] if part else sys.argv[1:]
     try:
         # Also starts the database and fills the caches.
-        for number in range(WORKERS):
-            COPIES.put(prepare(f"copy {number}"))
+        for copy in range(WORKERS):
+            COPIES.put(prepare(f"copy {copy}"))
         with a_copy() as app:
             clean = app.run("make check")
         if clean.returncode or "must know" in clean.stdout:
@@ -889,7 +1094,7 @@ def main():
         jobs += [lambda h=h: reach(*h, wanted=False) for h in HARMLESS if not words or any(word in h[0] for word in words)]
         jobs += [] if words else [lambda: reach("PROBE without policies", without_policies, wanted=True), finish_hook, compare_branch]
         with ThreadPoolExecutor(WORKERS) as pool:
-            results = list(pool.map(lambda job: job(), jobs))
+            results = list(pool.map(lambda job: job(), jobs[number - 1::parts]))
     finally:
         shutil.rmtree(WORK, ignore_errors=True)
     print("\n".join(results))

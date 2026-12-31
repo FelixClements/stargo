@@ -34,6 +34,10 @@ export function $access(context, operation, level) {
   setExtension(context.program, operation, "x-access", name);
 }
 
+export function $needs(context, operation, what) {
+  setExtension(context.program, operation, "x-needs", what.value?.name ?? what.name);
+}
+
 export function $onValidate(program) {
   const [services] = getAllHttpServices(program);
   for (const service of services) {
@@ -43,7 +47,7 @@ export function $onValidate(program) {
       const level = program.stateMap(accessKey).get(operation);
       if (!level) {
         $lib.reportDiagnostic(program, { code: "missing-access", target: operation });
-      } else if (["member", "manager", "owner"].includes(level) !== path.startsWith("/api/v1/teams/{teamId}/")) {
+      } else if (["member", "manager", "owner"].includes(level) !== `${path}/`.startsWith("/api/v1/teams/{teamId}/")) {
         $lib.reportDiagnostic(program, { code: "team-access", target: operation });
       }
     }
@@ -76,4 +80,4 @@ function baseOf(scalar) {
   return scalar.baseScalar ? baseOf(scalar.baseScalar) : scalar;
 }
 
-setTypeSpecNamespace("App", $access);
+setTypeSpecNamespace("App", $access, $needs);

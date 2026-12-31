@@ -1,9 +1,9 @@
-import { type FormEvent, type ComponentProps, useId } from "react";
+import { useId } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorMessage } from "@/core/error-message";
+import { Field, onSubmit } from "@/core/field";
 import { moneyInput, moneyPattern, parseMoney } from "@/core/money";
 import { type Item, useSaveItem } from "./queries";
 
@@ -12,17 +12,14 @@ export function ItemForm({ item, onDone }: { item?: Item; onDone?: () => void })
   const id = useId();
   const save = useSaveItem(item);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const data = new FormData(form);
+  const submit = onSubmit((read, form) => {
     save.mutate(
       {
-        name: String(data.get("name")),
-        note: String(data.get("note")),
-        quantity: Number(data.get("quantity")),
-        unitPriceCents: parseMoney(String(data.get("price"))),
-        discountPercent: Number(data.get("discount")),
+        name: read("name"),
+        note: read("note"),
+        quantity: Number(read("quantity")),
+        unitPriceCents: parseMoney(read("price")),
+        discountPercent: Number(read("discount")),
       },
       {
         onSuccess: () => {
@@ -31,7 +28,7 @@ export function ItemForm({ item, onDone }: { item?: Item; onDone?: () => void })
         },
       },
     );
-  }
+  });
 
   return (
     <form onSubmit={submit} className="space-y-4">
@@ -65,15 +62,5 @@ export function ItemForm({ item, onDone }: { item?: Item; onDone?: () => void })
         )}
       </div>
     </form>
-  );
-}
-
-function Field({ label, ...input }: { label: string } & ComponentProps<typeof Input>) {
-  const id = useId();
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
-      <Input id={id} {...input} />
-    </div>
   );
 }

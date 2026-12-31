@@ -12,12 +12,84 @@ import (
 	"github.com/google/uuid"
 )
 
-const findUsersByEmail = `-- name: FindUsersByEmail :many
-SELECT id, issuer, subject, email, name, is_admin, created_at, updated_at FROM users WHERE lower(email) = lower($1) ORDER BY created_at LIMIT 10
+const addAdministrator = `-- name: AddAdministrator :exec
+INSERT INTO administrators (user_id, created_at) VALUES ($1, $2) ON CONFLICT DO NOTHING
 `
 
-func (q *Queries) FindUsersByEmail(ctx context.Context, email string) ([]User, error) {
-	rows, err := q.db.Query(ctx, findUsersByEmail, email)
+type AddAdministratorParams struct {
+	UserID uuid.UUID
+	Now    time.Time
+}
+
+func (q *Queries) AddAdministrator(ctx context.Context, arg AddAdministratorParams) error {
+	_, err := q.db.Exec(ctx, addAdministrator, arg.UserID, arg.Now)
+	return err
+}
+
+const createIdentity = `-- name: CreateIdentity :exec
+INSERT INTO identities (issuer, subject, user_id, email, email_verified, is_admin)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type CreateIdentityParams struct {
+	Issuer        string
+	Subject       string
+	UserID        uuid.UUID
+	Email         *string
+	EmailVerified *bool
+	IsAdmin       bool
+}
+
+func (q *Queries) CreateIdentity(ctx context.Context, arg CreateIdentityParams) error {
+	_, err := q.db.Exec(ctx, createIdentity,
+		arg.Issuer,
+		arg.Subject,
+		arg.UserID,
+		arg.Email,
+		arg.EmailVerified,
+		arg.IsAdmin,
+	)
+	return err
+}
+
+const createUser = `-- name: CreateUser :exec
+
+INSERT INTO users (id, email, name, created_at, updated_at) VALUES ($1, $2, $3, $4, $4)
+`
+
+type CreateUserParams struct {
+	ID    uuid.UUID
+	Email string
+	Name  string
+	Now   time.Time
+}
+
+// owns: users, identities, administrators
+func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
+	_, err := q.db.Exec(ctx, createUser,
+		arg.ID,
+		arg.Email,
+		arg.Name,
+		arg.Now,
+	)
+	return err
+}
+
+const findUsersByEmail = `-- name: FindUsersByEmail :many
+SELECT id, email, name, created_at, updated_at FROM users WHERE users.email = $1
+    OR id IN (SELECT user_id FROM passwords WHERE passwords.email = $2)
+    OR id IN (SELECT user_id FROM identities WHERE identities.email = $2)
+ORDER BY created_at LIMIT 10
+`
+
+type FindUsersByEmailParams struct {
+	Typed string
+	Email string
+}
+
+// For the commands on the server. The address of a contact is found only when it is exactly the same.
+func (q *Queries) FindUsersByEmail(ctx context.Context, arg FindUsersByEmailParams) ([]User, error) {
+	rows, err := q.db.Query(ctx, findUsersByEmail, arg.Typed, arg.Email)
 	if err != nil {
 		return nil, err
 	}
@@ -27,11 +99,8 @@ func (q *Queries) FindUsersByEmail(ctx context.Context, email string) ([]User, e
 		var i User
 		if err := rows.Scan(
 			&i.ID,
-			&i.Issuer,
-			&i.Subject,
 			&i.Email,
 			&i.Name,
-			&i.IsAdmin,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -46,7 +115,7 @@ func (q *Queries) FindUsersByEmail(ctx context.Context, email string) ([]User, e
 }
 
 const getUser = `-- name: GetUser :one
-SELECT id, issuer, subject, email, name, is_admin, created_at, updated_at FROM users WHERE id = $1
+SELECT id, email, name, created_at, updated_at FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
@@ -54,57 +123,114 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 	var i User
 	err := row.Scan(
 		&i.ID,
-		&i.Issuer,
-		&i.Subject,
 		&i.Email,
 		&i.Name,
-		&i.IsAdmin,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
 	return i, err
 }
 
-const upsertUser = `-- name: UpsertUser :one
-
-INSERT INTO users (id, issuer, subject, email, name, is_admin, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-ON CONFLICT (issuer, subject) DO UPDATE
-SET email = excluded.email, name = excluded.name, is_admin = excluded.is_admin, updated_at = excluded.updated_at
-RETURNING id, issuer, subject, email, name, is_admin, created_at, updated_at
+const isAdministrator = `-- name: IsAdministrator :one
+SELECT (EXISTS (SELECT FROM administrators WHERE administrators.user_id = $1)
+    OR EXISTS (SELECT FROM identities WHERE identities.user_id = $1 AND is_admin))::boolean
 `
 
-type UpsertUserParams struct {
-	ID      uuid.UUID
-	Issuer  string
-	Subject string
-	Email   string
-	Name    string
-	IsAdmin bool
-	Now     time.Time
+func (q *Queries) IsAdministrator(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isAdministrator, userID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
-// owns: users
-func (q *Queries) UpsertUser(ctx context.Context, arg UpsertUserParams) (User, error) {
-	row := q.db.QueryRow(ctx, upsertUser,
-		arg.ID,
+const lockText = `-- name: LockText :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1, 0))
+`
+
+func (q *Queries) LockText(ctx context.Context, text string) error {
+	_, err := q.db.Exec(ctx, lockText, text)
+	return err
+}
+
+const updateIdentity = `-- name: UpdateIdentity :one
+UPDATE identities SET email = $1, email_verified = $2, is_admin = $3
+WHERE issuer = $4 AND subject = $5
+RETURNING user_id
+`
+
+type UpdateIdentityParams struct {
+	Email         *string
+	EmailVerified *bool
+	IsAdmin       bool
+	Issuer        string
+	Subject       string
+}
+
+func (q *Queries) UpdateIdentity(ctx context.Context, arg UpdateIdentityParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, updateIdentity,
+		arg.Email,
+		arg.EmailVerified,
+		arg.IsAdmin,
 		arg.Issuer,
 		arg.Subject,
+	)
+	var user_id uuid.UUID
+	err := row.Scan(&user_id)
+	return user_id, err
+}
+
+const updateUserFromIdentity = `-- name: UpdateUserFromIdentity :exec
+UPDATE users SET email = $1, name = $2, updated_at = $3
+WHERE id = $4 AND NOT EXISTS (SELECT FROM passwords WHERE user_id = users.id)
+`
+
+type UpdateUserFromIdentityParams struct {
+	Email string
+	Name  string
+	Now   time.Time
+	ID    uuid.UUID
+}
+
+// The provider decides about the name and address, unless the user also has a password here.
+func (q *Queries) UpdateUserFromIdentity(ctx context.Context, arg UpdateUserFromIdentityParams) error {
+	_, err := q.db.Exec(ctx, updateUserFromIdentity,
 		arg.Email,
 		arg.Name,
-		arg.IsAdmin,
 		arg.Now,
+		arg.ID,
 	)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.Issuer,
-		&i.Subject,
-		&i.Email,
-		&i.Name,
-		&i.IsAdmin,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+	return err
+}
+
+const usersWithAddress = `-- name: UsersWithAddress :many
+SELECT user_id FROM passwords WHERE passwords.email = $1
+UNION SELECT user_id FROM identities
+WHERE identities.email = $1 AND (email_verified OR email_verified IS NULL AND NOT $2::boolean)
+`
+
+type UsersWithAddressParams struct {
+	Email  string
+	Surely bool
+}
+
+// The users to whom an address belongs. A provider that says nothing about the address is enough for
+// an invitation, because its secret was also sent to that address. For more rights it is not.
+func (q *Queries) UsersWithAddress(ctx context.Context, arg UsersWithAddressParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, usersWithAddress, arg.Email, arg.Surely)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var user_id uuid.UUID
+		if err := rows.Scan(&user_id); err != nil {
+			return nil, err
+		}
+		items = append(items, user_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

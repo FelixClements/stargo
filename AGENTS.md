@@ -39,14 +39,17 @@ For a smaller change, edit the same files in the same order. `items` is the comp
 | Who asks, in which team, with which role | `teams.Current(ctx)`, and `role.AtLeast(teams.RoleManager)` |
 | A transaction | `db.InTx(ctx, member.Team, func(tx db.Tx) ...)`. One for changes that belong together |
 | A new ID, the time | `db.NewID()`, `db.Now()` |
-| Nothing found, not allowed, changed by somebody else | Return `db.ErrNotFound`, `teams.ErrNotAllowed` or `db.VersionConflictError`. A new kind of error goes in `writeError` in `internal/core/contract` |
+| Nothing found, not allowed, changed by somebody else | Return `db.ErrNotFound`, `teams.ErrNotAllowed` or `db.VersionConflictError` |
+| Another problem that the user can solve | Return `problem.New(status, code, text)`, or `problem.Invalid(text)`. The page shows the text |
 | A person in the team | `users.Get(ctx, tx, id)` |
 | Work in the background, also at fixed times | `jobs.Register`, `Queue.Enqueue` and `jobs.EveryTeam`: see the top of `internal/core/jobs/jobs.go` |
-| Email | `job.Mail.Send`, only in a job |
+| Email | `job.Mail.Send`, only in a job. Text that a user typed goes through `mail.Text`, and the link in `Message.Link` starts with `job.PublicURL` |
 | Money | Whole cents: `money.Percent`, and `web/src/core/money.ts` |
 | Lists | `...TableQuery` for a table that people sort, `...CursorQuery` with `db.DecodeCursor` for a long list |
 | The team and errors in a page | `useTeam()`, `<ErrorMessage>` |
-| Tests of operations | `apptest.New(t)`: an app with an owner, manager, member, colleague and stranger |
+| A form | `<Field>` and `onSubmit` in `web/src/core/field.tsx` |
+| A page without signing in | `staticData: { public: true }` in its route |
+| Tests of operations | `apptest.New(t)`: an app with an owner, manager, member, colleague and stranger. `app.StartJobs()` also runs the jobs, and `app.Mail` has the emails |
 
 ## Rules
 
@@ -67,4 +70,4 @@ These you must follow yourself:
 
 ## Trying the app
 
-`make dev` runs everything at http://localhost:5173. Sign in as `admin@example.com` or `user@example.com`, password `password`. Sent emails appear at http://localhost:8025.
+`make dev` runs everything at http://localhost:5173. The first time, it prints a link to make the account of `admin@example.com`. With single sign-on, sign in as `admin@example.com` or `user@example.com`, password `password`. Sent emails appear at http://localhost:8025. In a browser test, `signInAs(page, "Uma User")` makes a real account.

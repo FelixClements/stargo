@@ -14,14 +14,14 @@ import (
 
 const createSession = `-- name: CreateSession :exec
 
-INSERT INTO sessions (token_hash, user_id, created_at, expires_at)
-VALUES ($1, $2, $3, $4)
+INSERT INTO sessions (token_hash, user_id, created_at, seen_at, expires_at)
+VALUES ($1, $2, $3, $3, $4)
 `
 
 type CreateSessionParams struct {
 	TokenHash []byte
 	UserID    uuid.UUID
-	CreatedAt time.Time
+	Now       time.Time
 	ExpiresAt time.Time
 }
 
@@ -30,18 +30,26 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 	_, err := q.db.Exec(ctx, createSession,
 		arg.TokenHash,
 		arg.UserID,
-		arg.CreatedAt,
+		arg.Now,
 		arg.ExpiresAt,
 	)
 	return err
 }
 
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
-DELETE FROM sessions WHERE expires_at <= $1
+DELETE FROM sessions WHERE token_hash IN (
+    SELECT old.token_hash FROM sessions AS old WHERE old.expires_at <= $1 OR old.seen_at <= $2 FOR UPDATE SKIP LOCKED
+)
 `
 
-func (q *Queries) DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteExpiredSessions, now)
+type DeleteExpiredSessionsParams struct {
+	Now       time.Time
+	UsedAfter time.Time
+}
+
+// Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
+func (q *Queries) DeleteExpiredSessions(ctx context.Context, arg DeleteExpiredSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredSessions, arg.Now, arg.UsedAfter)
 	if err != nil {
 		return 0, err
 	}
@@ -69,29 +77,39 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID uuid.UUID) (int
 	return result.RowsAffected(), nil
 }
 
-const getSessionUser = `-- name: GetSessionUser :one
-SELECT users.id, users.issuer, users.subject, users.email, users.name, users.is_admin, users.created_at, users.updated_at FROM sessions
-JOIN users ON users.id = sessions.user_id
-WHERE sessions.token_hash = $1 AND sessions.expires_at > $2
+const getSession = `-- name: GetSession :one
+SELECT user_id, seen_at FROM sessions
+WHERE token_hash = $1 AND expires_at > $2 AND seen_at > $3
 `
 
-type GetSessionUserParams struct {
+type GetSessionParams struct {
 	TokenHash []byte
 	Now       time.Time
+	UsedAfter time.Time
 }
 
-func (q *Queries) GetSessionUser(ctx context.Context, arg GetSessionUserParams) (User, error) {
-	row := q.db.QueryRow(ctx, getSessionUser, arg.TokenHash, arg.Now)
-	var i User
-	err := row.Scan(
-		&i.ID,
-		&i.Issuer,
-		&i.Subject,
-		&i.Email,
-		&i.Name,
-		&i.IsAdmin,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
+type GetSessionRow struct {
+	UserID uuid.UUID
+	SeenAt time.Time
+}
+
+func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (GetSessionRow, error) {
+	row := q.db.QueryRow(ctx, getSession, arg.TokenHash, arg.Now, arg.UsedAfter)
+	var i GetSessionRow
+	err := row.Scan(&i.UserID, &i.SeenAt)
 	return i, err
+}
+
+const seeSession = `-- name: SeeSession :exec
+UPDATE sessions SET seen_at = $1 WHERE token_hash = $2
+`
+
+type SeeSessionParams struct {
+	Now       time.Time
+	TokenHash []byte
+}
+
+func (q *Queries) SeeSession(ctx context.Context, arg SeeSessionParams) error {
+	_, err := q.db.Exec(ctx, seeSession, arg.Now, arg.TokenHash)
+	return err
 }

@@ -9,7 +9,10 @@ import (
 )
 
 // MeApi answers the operations of me.tsp.
-type MeApi struct{ Database *db.Database }
+type MeApi struct {
+	Welcome  teams.Welcome
+	Database *db.Database
+}
 
 func (h MeApi) MeApiGet(ctx context.Context, _ api.MeApiGetRequestObject) (api.MeApiGetResponseObject, error) {
 	actor := Current(ctx)
@@ -21,7 +24,8 @@ func (h MeApi) MeApiGet(ctx context.Context, _ api.MeApiGetRequestObject) (api.M
 	}
 	response := api.MeApiGet200JSONResponse{
 		Id: actor.UserID, Email: actor.Email, Name: actor.Name, IsAdmin: actor.IsAdmin(),
-		Teams: make([]api.MyTeam, len(memberships)),
+		MayMakeTeam: h.Welcome.MayCreate(actor.IsAdmin()),
+		Teams:       make([]api.MyTeam, len(memberships)),
 	}
 	for i, team := range memberships {
 		response.Teams[i] = api.MyTeam{Id: team.ID, Name: team.Name, Role: api.Role(team.Role)}

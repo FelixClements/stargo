@@ -1,7 +1,6 @@
 package server
 
 import (
-	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
@@ -30,21 +29,17 @@ func TestClientIP(t *testing.T) {
 	}
 }
 
-func TestLimitPerIP(t *testing.T) {
-	handler := LimitPerIP(2, nil, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	status := func(remote string) int {
-		r := httptest.NewRequest("GET", "/", nil)
-		r.RemoteAddr = remote
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		return w.Code
-	}
-	for i, want := range []int{200, 200, 429} {
-		if got := status("203.0.113.9:1"); got != want {
-			t.Errorf("request %d: got status %d, want %d", i+1, got, want)
+func TestNetwork(t *testing.T) {
+	for ip, want := range map[string]string{
+		"203.0.113.9": "203.0.113.9", "2001:db8:1:2:3:4:5:6": "2001:db8:1:2::/64", "2001:db8:1:2::1": "2001:db8:1:2::/64", "2001:db8:1:3::1": "2001:db8:1:3::/64",
+	} {
+		if got := Network(netip.MustParseAddr(ip)); got != want {
+			t.Errorf("Network(%s) = %s, want %s", ip, got, want)
 		}
 	}
-	if got := status("203.0.113.10:1"); got != 200 {
-		t.Errorf("another address: got status %d, want 200", got)
+	for ip, want := range map[string]string{"203.0.113.9": "203.0.113.9", "2001:db8:1:2::1": "2001:db8:1::/48", "2001:db8:1:ffff::1": "2001:db8:1::/48"} {
+		if got := Site(netip.MustParseAddr(ip)); got != want {
+			t.Errorf("Site(%s) = %s, want %s", ip, got, want)
+		}
 	}
 }

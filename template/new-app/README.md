@@ -18,7 +18,9 @@ make protect          # on GitHub, changes need a pull request that passes the c
 
 Claude Code and Codex also run `make check` when they want to finish. This works only after you trust the project folder, and in Codex after you approve the hook with `/hooks`.
 
-Sign in as `admin@example.com` or `user@example.com`, password `password`. These users exist only in the test sign-in service.
+The first time, `make dev` prints a link with which you make the account of the administrator. Emails that the app sends go nowhere: read them at http://localhost:8025.
+
+When you chose single sign-on, sign in as `admin@example.com` or `user@example.com`, password `password`. These users exist only in the test sign-in service.
 
 ## Put it in production
 

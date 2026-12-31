@@ -1,7 +1,7 @@
 import { keepPreviousData, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type Schemas, unwrap } from "@/core/client";
 import type { paths } from "@/core/schema.gen";
-import { useTeam } from "@/core/team";
+import { useTeam } from "@/core/team/team";
 
 export type Item = Schemas["Item"];
 export type ItemFields = Schemas["ItemFields"];

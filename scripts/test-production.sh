@@ -9,7 +9,7 @@ BACKUP_DIR=$(mktemp -d)
 export BACKUP_DIR COMPOSE_PROJECT_NAME=myapp-production-test COMPOSE_DISABLE_ENV_FILE=1
 export DOMAIN=localhost HTTP_PORT=8480 HTTPS_PORT=8443 PUBLIC_URL=https://localhost:8443
 export DB_OWNER_PASSWORD=owner-test DB_APP_PASSWORD=app-test DB_BACKUP_PASSWORD=backup-test
-export OIDC_ISSUER=https://sign-in.invalid OIDC_CLIENT_ID=test OIDC_CLIENT_SECRET=test
+export SMTP_HOST=mail.invalid SMTP_FROM=app@example.com
 # Always the whole of compose.yaml: the last part of this test leaves Caddy out.
 trap 'COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "rm -f /b/*.dump"; rmdir "$BACKUP_DIR"' EXIT
 
@@ -37,6 +37,7 @@ check "a record of each of two teams" owner "$(cat scripts/test-server.sql)"
 docker compose run --rm migrate >/dev/null 2>&1 # lets the app use the new table
 check "app role sees one team at a time" sees_one_team
 check "app role cannot change the schema" refuses app_role 'CREATE TABLE x (y int)'
+check "the first administrator gets a link" bash -c "docker compose exec -T app /app admin create first@example.com | grep -q '$PUBLIC_URL/link#'"
 check "app role cannot fake migrations" refuses app_role 'DELETE FROM goose_db_version'
 
 docker compose restart backup >/dev/null 2>&1

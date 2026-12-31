@@ -14,12 +14,13 @@ import (
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/jobs"
 	"example.com/myapp/internal/core/server"
+	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/web"
 )
 
 // NewHandler puts all routes together.
-func NewHandler(config config.Config, database *db.Database, signIn *auth.Auth, queue *jobs.Queue) (http.Handler, error) {
-	apiHandler, err := contract.NewHandler(newFeatures(database, queue), database, signIn.Identify)
+func NewHandler(config config.Config, database *db.Database, signIn *auth.Auth, welcome teams.Welcome, queue *jobs.Queue) (http.Handler, error) {
+	apiHandler, err := contract.NewHandler(newFeatures(database, queue, signIn, welcome), database, signIn)
 	if err != nil {
 		return nil, err
 	}

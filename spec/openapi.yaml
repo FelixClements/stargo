@@ -5,6 +5,83 @@ info:
   version: 0.0.0
 tags: []
 paths:
+  /api/v1/invitation:
+    post:
+      operationId: InvitationApi_open
+      description: Tells what an invitation is for, without using it up.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OpenInvitation'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkToken'
+      x-access: public
+  /api/v1/invitation/accept:
+    post:
+      operationId: InvitationApi_accept
+      description: Only somebody with the invited address, which was checked, can accept.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinedTeam'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkToken'
+      x-access: user
+  /api/v1/invitation/new-account:
+    post:
+      operationId: InvitationApi_createAccount
+      description: Makes an account for the invited address, and accepts.
+      parameters: []
+      responses:
+        '204':
+          description: The answer starts a session.
+          headers:
+            Set-Cookie:
+              required: true
+              schema:
+                type: string
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewAccount'
+      x-needs: email
+      x-access: public
   /api/v1/me:
     get:
       operationId: MeApi_get
@@ -24,6 +101,297 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
       x-access: user
+  /api/v1/sign-in:
+    get:
+      operationId: SignInApi_options
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignInOptions'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: public
+  /api/v1/sign-in/forgotten-password:
+    post:
+      operationId: SignInApi_forgotPassword
+      description: Sends a link to choose another password.
+      parameters: []
+      responses:
+        '204':
+          description: The same answer for every address, so nobody can find out who has an account.
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailAddress'
+      x-needs: email
+      x-access: public
+  /api/v1/sign-in/link:
+    post:
+      operationId: SignInApi_openLink
+      description: Tells what a link is for. It does not use the link up, because mail scanners open links too.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmailLink'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkToken'
+      x-needs: email
+      x-access: public
+  /api/v1/sign-in/link/new-account:
+    post:
+      operationId: SignInApi_createAccount
+      parameters: []
+      responses:
+        '204':
+          description: The answer starts a session.
+          headers:
+            Set-Cookie:
+              required: true
+              schema:
+                type: string
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewAccount'
+      x-needs: email
+      x-access: public
+  /api/v1/sign-in/link/new-password:
+    post:
+      operationId: SignInApi_choosePassword
+      description: Ends all other sessions of the account.
+      parameters: []
+      responses:
+        '204':
+          description: The answer starts a session.
+          headers:
+            Set-Cookie:
+              required: true
+              schema:
+                type: string
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChoice'
+      x-needs: email
+      x-access: public
+  /api/v1/sign-in/new-account:
+    post:
+      operationId: SignInApi_signUp
+      description: Sends a link to make an account.
+      parameters: []
+      responses:
+        '204':
+          description: The same answer for every address, so nobody can find out who has an account.
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailAddress'
+      x-needs: signUp
+      x-access: public
+  /api/v1/sign-in/password:
+    post:
+      operationId: SignInApi_withPassword
+      parameters: []
+      responses:
+        '204':
+          description: The answer starts a session.
+          headers:
+            Set-Cookie:
+              required: true
+              schema:
+                type: string
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordSignIn'
+      x-needs: email
+      x-access: public
+  /api/v1/teams:
+    post:
+      operationId: TeamsApi_create
+      description: Makes another team. Who does so is its owner.
+      parameters: []
+      responses:
+        '201':
+          description: The request has succeeded and a new resource has been created as a result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewTeam'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamName'
+      x-access: user
+  /api/v1/teams/{teamId}:
+    put:
+      operationId: TeamsApi_rename
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamName'
+      x-access: owner
+    delete:
+      operationId: TeamsApi_delete
+      description: Deletes the team and all its data.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: owner
+  /api/v1/teams/{teamId}/invitations:
+    get:
+      operationId: InvitationsApi_list
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitations'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: manager
+    post:
+      operationId: InvitationsApi_create
+      description: Sends an email with a link. For an address that already has an invitation, only the new one works.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewInvitation'
+      x-needs: mail
+      x-access: manager
+  /api/v1/teams/{teamId}/invitations/{id}:
+    delete:
+      operationId: InvitationsApi_delete
+      description: Withdraws an invitation.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: manager
   /api/v1/teams/{teamId}/items:
     get:
       operationId: Items_list
@@ -166,6 +534,74 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
       x-access: member
+  /api/v1/teams/{teamId}/members:
+    get:
+      operationId: MembersApi_list
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamMembers'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: member
+  /api/v1/teams/{teamId}/members/{id}:
+    put:
+      operationId: MembersApi_changeRole
+      description: Nobody can give more than they have, or change somebody who has more.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleChange'
+      x-access: manager
+    delete:
+      operationId: MembersApi_remove
+      description: Everybody can leave. Removing somebody else needs a manager.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: member
 components:
   parameters:
     InTeam:
@@ -234,6 +670,64 @@ components:
           default: 50
       additionalProperties: false
       description: Query parameters for a list with cursor paging, the default for lists.
+    EmailAddress:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
+          maxLength: 254
+      additionalProperties: false
+    EmailLink:
+      type: object
+      required:
+        - email
+        - newAccount
+      properties:
+        email:
+          type: string
+        newAccount:
+          type: boolean
+          description: A new account needs a name and a password, and a reset only a password.
+      additionalProperties: false
+    Invitation:
+      type: object
+      required:
+        - id
+        - email
+        - role
+        - invitedBy
+        - expiresAt
+        - mayChange
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        invitedBy:
+          type: string
+        expiresAt:
+          type: string
+          format: date-time
+        mayChange:
+          type: boolean
+          description: Whether the person who asks may withdraw it, or send it again.
+      additionalProperties: false
+    Invitations:
+      type: object
+      required:
+        - invitations
+      properties:
+        invitations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+          description: Sorted by email address.
+      additionalProperties: false
     Item:
       type: object
       required:
@@ -380,6 +874,24 @@ components:
           minimum: 1
           description: The version this change is based on.
       additionalProperties: false
+    JoinedTeam:
+      type: object
+      required:
+        - teamId
+      properties:
+        teamId:
+          type: string
+          format: uuid
+      additionalProperties: false
+    LinkToken:
+      type: object
+      required:
+        - token
+      properties:
+        token:
+          type: string
+          maxLength: 100
+      additionalProperties: false
     Me:
       type: object
       required:
@@ -387,6 +899,7 @@ components:
         - email
         - name
         - isAdmin
+        - mayMakeTeam
         - teams
       properties:
         id:
@@ -398,6 +911,9 @@ components:
           type: string
         isAdmin:
           type: boolean
+        mayMakeTeam:
+          type: boolean
+          description: Whether this user may make another team.
         teams:
           type: array
           items:
@@ -418,6 +934,105 @@ components:
           type: string
         role:
           $ref: '#/components/schemas/Role'
+      additionalProperties: false
+    Needs:
+      type: string
+      enum:
+        - email
+        - signUp
+        - mail
+      description: What an app can have switched off. See SIGN_IN, SIGN_UP and SMTP_HOST in .env.example.
+    NewAccount:
+      type: object
+      required:
+        - token
+        - password
+        - name
+      properties:
+        token:
+          type: string
+          maxLength: 100
+        password:
+          $ref: '#/components/schemas/NewPassword'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+      additionalProperties: false
+    NewInvitation:
+      type: object
+      required:
+        - email
+        - role
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        role:
+          $ref: '#/components/schemas/Role'
+      additionalProperties: false
+    NewPassword:
+      type: string
+      minLength: 12
+      maxLength: 128
+      description: Long passwords are strong. Rules about capitals and signs only make them hard to remember.
+    NewTeam:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          type: string
+          format: uuid
+      additionalProperties: false
+    OpenInvitation:
+      type: object
+      required:
+        - team
+        - invitedBy
+        - role
+        - email
+        - hasAccount
+      properties:
+        team:
+          type: string
+        invitedBy:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        email:
+          type: string
+        hasAccount:
+          type: boolean
+          description: Whether this address already has an account with a password.
+        signedInAs:
+          type: string
+          description: The address of the person who is signed in, if there is one.
+      additionalProperties: false
+    PasswordChoice:
+      type: object
+      required:
+        - token
+        - password
+      properties:
+        token:
+          type: string
+          maxLength: 100
+        password:
+          $ref: '#/components/schemas/NewPassword'
+      additionalProperties: false
+    PasswordSignIn:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          maxLength: 254
+        password:
+          type: string
+          maxLength: 128
       additionalProperties: false
     Problem:
       type: object
@@ -455,3 +1070,74 @@ components:
         - manager
         - member
       description: What somebody may do in a team.
+    RoleChange:
+      type: object
+      required:
+        - role
+      properties:
+        role:
+          $ref: '#/components/schemas/Role'
+      additionalProperties: false
+    SignInOptions:
+      type: object
+      required:
+        - sso
+        - email
+        - signUp
+        - mail
+      properties:
+        sso:
+          type: boolean
+        email:
+          type: boolean
+        signUp:
+          type: boolean
+          description: Everybody may make an account with an email address.
+        mail:
+          type: boolean
+          description: The app can send email, so invitations work.
+      additionalProperties: false
+      description: Which ways to sign in this app has.
+    TeamMember:
+      type: object
+      required:
+        - userId
+        - name
+        - email
+        - role
+        - mayChange
+      properties:
+        userId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        mayChange:
+          type: boolean
+          description: Whether the person who asks may change the role and remove this person.
+      additionalProperties: false
+    TeamMembers:
+      type: object
+      required:
+        - members
+      properties:
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeamMember'
+          description: Sorted by name.
+      additionalProperties: false
+    TeamName:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+      additionalProperties: false

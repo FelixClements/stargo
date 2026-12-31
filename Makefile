@@ -26,7 +26,10 @@ help: ## Show this list
 
 dev: services web/node_modules ## Run the app for development at http://localhost:5173
 	@set -a; . dev/dev.env; set +a; go run ./cmd/app migrate
-	@echo "Open http://localhost:5173 (admin@example.com or user@example.com, password: password). Emails: http://localhost:8025"
+	@echo "The app: http://localhost:5173. Its emails: http://localhost:8025"
+	@set -a; . dev/dev.env; set +a; \
+	[[ $$SIGN_IN == email ]] || echo "Single sign-on: admin@example.com or user@example.com, password: password"; \
+	! first=$$(go run ./cmd/app admin create admin@example.com 2>/dev/null) || echo "$$first" # fails when there already is one
 	@trap 'kill 0' EXIT; (set -a; . dev/dev.env; set +a; go run ./cmd/app serve) & npm --prefix web run dev & wait -n
 
 services: ## Start the database, test sign-in and mail catcher

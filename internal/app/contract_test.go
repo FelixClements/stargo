@@ -25,7 +25,7 @@ type operation struct {
 
 func operations(t *testing.T) []operation {
 	t.Helper()
-	document, err := contract.Load()
+	document, err := contract.Load(func(string) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ const reached = http.StatusTeapot
 func onlyAccess(t *testing.T, app apptest.App) http.Handler {
 	t.Helper()
 	// The embedded interface is nil, so each handler panics.
-	checks, err := contract.NewHandler(struct{ api.StrictServerInterface }{}, app.Database, app.SignIn.Identify)
+	checks, err := contract.NewHandler(struct{ api.StrictServerInterface }{}, app.Database, app.SignIn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,6 +123,18 @@ func TestRequestRules(t *testing.T) {
 			app.Owner.Want(http.StatusRequestEntityTooLarge, op.method, op.address(app.Owner.Team), body, nil)
 		}
 	}
+}
+
+// Postgres cannot store the character with number 0. The answer is that the text is wrong, but only
+// to somebody who may use the operation.
+func TestUnusableText(t *testing.T) {
+	app := apptest.New(t)
+	app.Owner.Want(http.StatusBadRequest, "GET", "/api/v1/me?unknown=%00", "", nil)
+	const body = `{"name":"a\u0000b"}`
+	app.Owner.Want(http.StatusBadRequest, "POST", "/api/v1/teams", body, nil)
+	app.Owner.Want(http.StatusBadRequest, "PUT", "/api/v1/teams/"+app.Owner.Team.String(), body, nil)
+	app.Member.Want(http.StatusForbidden, "PUT", "/api/v1/teams/"+app.Owner.Team.String(), body, nil)
+	app.Visitor.Want(http.StatusUnauthorized, "POST", "/api/v1/teams", body, nil)
 }
 
 func TestMe(t *testing.T) {

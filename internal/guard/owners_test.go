@@ -42,8 +42,8 @@ func TestOnlyOwnersChangeTables(t *testing.T) {
 		}
 	}
 	for file, content := range queries {
-		// The UPDATE in ON CONFLICT DO UPDATE SET is not followed by a table.
-		content = regexp.MustCompile(`(?i)DO\s+UPDATE\s+SET`).ReplaceAllString(content, "")
+		// The UPDATE in ON CONFLICT DO UPDATE SET and in FOR UPDATE SKIP LOCKED is not followed by a table.
+		content = regexp.MustCompile(`(?i)DO\s+UPDATE\s+SET|FOR\s+UPDATE\s+SKIP\s+LOCKED`).ReplaceAllString(content, "")
 		for _, match := range changes.FindAllStringSubmatch(content, -1) {
 			if owner[match[1]] != file {
 				t.Errorf("%s changes table %s, which belongs to %s: call a function of that feature", file, match[1], owner[match[1]])

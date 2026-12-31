@@ -48,6 +48,9 @@ func (d *Database) Team(team, user uuid.UUID) Team {
 	return Team{database: d, id: team, user: user, busy: &atomic.Bool{}}
 }
 
+// ID returns the team itself.
+func (t Team) ID() uuid.UUID { return t.id }
+
 // Tx is a transaction. Only the generated code of sqlc and the job queue use its methods.
 type Tx struct {
 	raw        pgx.Tx

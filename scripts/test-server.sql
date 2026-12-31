@@ -1,6 +1,6 @@
 -- Two teams with a record each, for the tests of an installation. The owner of the tables runs
 -- this. A backup must have the records of both, and the app may see only one team at a time.
-INSERT INTO users VALUES ('00000000-0000-0000-0000-000000000001', 'i', 's', 'e@example.com', 'n', false, now(), now());
+INSERT INTO users VALUES ('00000000-0000-0000-0000-000000000001', 'e@example.com', 'n', now(), now());
 INSERT INTO teams VALUES ('00000000-0000-0000-0000-00000000000a', 'A', false, now()), ('00000000-0000-0000-0000-00000000000b', 'B', false, now());
 CREATE TABLE test_records (
     team_id uuid NOT NULL DEFAULT app_team() REFERENCES teams (id) ON DELETE CASCADE,

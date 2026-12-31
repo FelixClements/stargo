@@ -9,6 +9,10 @@ db 'CREATE DATABASE e2e'
 
 set -a
 . dev/dev.env
+# Every way to sign in, whatever this app chose. New people make an account by themselves.
+SIGN_IN=both
+SIGN_UP=open
+NEW_USERS=own-team
 ADDR=127.0.0.1:4100
 PUBLIC_URL=http://localhost:4100
 DATABASE_URL='postgres://app_dev:dev@localhost:5434/e2e?sslmode=disable'

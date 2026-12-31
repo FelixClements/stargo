@@ -10,12 +10,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/internal/queries"
+	"example.com/myapp/internal/core/problem"
 )
 
 // Role is what somebody may do in a team. A higher role may do everything of a lower one.
@@ -69,13 +71,14 @@ func Current(ctx context.Context) Member {
 
 // Find returns the role of a user in a team, or ErrNotFound for everybody else.
 func Find(ctx context.Context, database *db.Database, teamID, userID uuid.UUID) (Member, error) {
-	role, err := db.InCore(ctx, database, func(tx db.Tx) (string, error) {
-		return queries.New(tx).GetRole(ctx, queries.GetRoleParams{TeamID: teamID, UserID: userID})
-	})
-	if err != nil {
-		return Member{}, db.Found(err, "get role")
-	}
-	return Member{Team: database.Team(teamID, userID), UserID: userID, Role: Role(role)}, nil
+	role, err := db.InCore(ctx, database, func(tx db.Tx) (Role, error) { return RoleOf(ctx, tx, teamID, userID) })
+	return Member{Team: database.Team(teamID, userID), UserID: userID, Role: role}, err
+}
+
+// RoleOf returns the role of a user in a team, or ErrNotFound.
+func RoleOf(ctx context.Context, tx db.Tx, teamID, userID uuid.UUID) (Role, error) {
+	role, err := queries.New(tx).GetRole(ctx, queries.GetRoleParams{TeamID: teamID, UserID: userID})
+	return Role(role), db.Found(err, "get role")
 }
 
 // Membership is a team with the role of one user in it.
@@ -125,15 +128,84 @@ func Add(ctx context.Context, tx db.Tx, teamID, userID uuid.UUID, role Role) err
 	return nil
 }
 
+// Lock lets changes to the people in a team take turns, so that each one sees the result of the
+// one before it.
+func Lock(ctx context.Context, tx db.Tx, teamID uuid.UUID) error {
+	_, err := queries.New(tx).LockTeam(ctx, teamID)
+	return db.Found(err, "lock team")
+}
+
+func SetRole(ctx context.Context, tx db.Tx, teamID, userID uuid.UUID, role Role) error {
+	return keepsAnOwner(queries.New(tx).SetRole(ctx, queries.SetRoleParams{TeamID: teamID, UserID: userID, Role: string(role)}))
+}
+
+// Remove also removes the invitations that this person sent.
+func Remove(ctx context.Context, tx db.Tx, teamID, userID uuid.UUID) error {
+	return keepsAnOwner(queries.New(tx).RemoveMember(ctx, queries.RemoveMemberParams{TeamID: teamID, UserID: userID}))
+}
+
+// A trigger in the database refuses to leave a team without an owner.
+func keepsAnOwner(err error) error {
+	if db.Violates(err, "team_has_an_owner") {
+		return problem.New(http.StatusConflict, "last_owner", "A team needs an owner. Make somebody else owner first.")
+	}
+	if err != nil {
+		return fmt.Errorf("change team member: %w", err)
+	}
+	return nil
+}
+
+func Rename(ctx context.Context, tx db.Tx, teamID uuid.UUID, name string) error {
+	if err := queries.New(tx).RenameTeam(ctx, queries.RenameTeamParams{ID: teamID, Name: name}); err != nil {
+		return fmt.Errorf("rename team: %w", err)
+	}
+	return nil
+}
+
+// Delete removes a team with all its data.
+func Delete(ctx context.Context, tx db.Tx, teamID uuid.UUID) error {
+	count, err := queries.New(tx).DeleteTeam(ctx, teamID)
+	if err != nil {
+		return fmt.Errorf("delete team: %w", err)
+	}
+	if count == 0 {
+		return problem.New(http.StatusConflict, "shared_team", "Every new user joins this team, so it cannot be deleted.")
+	}
+	return nil
+}
+
+// Colleague is a person in a team, for the list of members.
+type Colleague struct {
+	UserID      uuid.UUID
+	Name, Email string
+	Role        Role
+}
+
+// Members returns the people in a team, sorted by name.
+func Members(ctx context.Context, tx db.Tx, teamID uuid.UUID) ([]Colleague, error) {
+	rows, err := queries.New(tx).ListMembers(ctx, teamID)
+	if err != nil {
+		return nil, fmt.Errorf("list members: %w", err)
+	}
+	members := make([]Colleague, len(rows))
+	for i, row := range rows {
+		members[i] = Colleague{UserID: row.ID, Name: row.Name, Email: row.Email, Role: Role(row.Role)}
+	}
+	return members, nil
+}
+
 // Welcome decides in which team a new user starts.
 type Welcome struct{ shared bool }
+
+// Shared is true when every new user joins the same team.
+func (w Welcome) Shared() bool { return w.shared }
 
 func LoadConfig(env *config.Env) Welcome {
 	return Welcome{shared: env.OneOf("NEW_USERS", "own-team", "shared-team") == "shared-team"}
 }
 
 // NewUser gives a new user a team of their own, or puts them in the shared one. The first
-// person in the shared team is its owner.
+// person in the shared team is its owner. It is not for somebody who comes in with an invitation.
 func (w Welcome) NewUser(ctx context.Context, tx db.Tx, userID uuid.UUID, name string) error {
 	if !w.shared {
 		_, err := Create(ctx, tx, name, userID)
@@ -158,3 +230,7 @@ func (w Welcome) NewUser(ctx context.Context, tx db.Tx, userID uuid.UUID, name s
 	}
 	return Add(ctx, tx, teamID, userID, role)
 }
+
+// MayCreate tells who may make another team. Its owner can invite strangers. In the app of one
+// company, only an administrator decides that.
+func (w Welcome) MayCreate(isAdmin bool) bool { return !w.shared || isAdmin }

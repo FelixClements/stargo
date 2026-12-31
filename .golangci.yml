@@ -28,6 +28,7 @@ linters:
           deny:
             - { pkg: example.com/myapp/internal/app, desc: a feature knows only core and other features }
             - { pkg: example.com/myapp/internal/core/auth, desc: only core signs people in }
+            - { pkg: example.com/myapp/internal/core/members, desc: only core decides who is in a team }
         database:
           files: ["!**/internal/core/db/*", "!**/internal/core/jobs/*", "!**/internal/core/testdb/*"]
           deny:
@@ -40,9 +41,9 @@ linters:
         - { pattern: '^db\.Tx\.', pkg: 'internal/core/db$', msg: "write the query in the .sql file of the feature" }
         - { pattern: '^queries\.DBTX\.', pkg: '/internal/queries$', msg: "write the query in the .sql file of the feature" }
         - { pattern: '^db\.(Database(\..+)?|InCore|Open|Migrate)$', pkg: 'internal/core/db$', msg: "only core works outside a team; use teams.Current(ctx).Team" }
-        - { pattern: '^teams\.(Add|Create|Find|IDs|Sit|WithSeat|Welcome)$', pkg: 'internal/core/teams$', msg: "only core decides who is in a team" }
-        - { pattern: '^users\.(SaveSignIn|WithActor)$', pkg: 'internal/core/users$', msg: "only signing in decides who somebody is" }
-        - { pattern: '^jobs\.RegisterCore$', pkg: 'internal/core/jobs$', msg: "a job of a feature works for a team; use jobs.Register or jobs.EveryTeam" }
+        - { pattern: '^teams\.(Add|Create|Delete|Find|IDs|Lock|Remove|Rename|SetRole|Sit|WithSeat|Welcome)$', pkg: 'internal/core/teams$', msg: "only core decides who is in a team" }
+        - { pattern: '^users\.(Create|FindActor|FindForRights|Lock|MakeAdministrator|SaveSignIn|WithActor|WithAddress)$', pkg: 'internal/core/users$', msg: "only signing in decides who somebody is" }
+        - { pattern: '^jobs\.(RegisterCore|Schedule)$', pkg: 'internal/core/jobs$', msg: "a job of a feature works for a team; use jobs.Register or jobs.EveryTeam" }
         # Everywhere else.
         - { pattern: '^os\.(Getenv|LookupEnv|Environ|ExpandEnv)$', msg: "read settings in a LoadConfig function" }
         - { pattern: '^http\.(ServeMux\.)?Handle(Func)?$', msg: "add the operation to the contract of the feature" }

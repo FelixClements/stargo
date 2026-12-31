@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ErrorMessage } from "@/core/error-message";
 import { formatMoney } from "@/core/money";
-import { useTeam } from "@/core/team";
+import { useTeam } from "@/core/team/team";
 import { ItemForm } from "./item-form";
 import { type Item, itemsQuery, type TableQuery, useDeleteItem } from "./queries";
 

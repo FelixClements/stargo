@@ -66,6 +66,18 @@ func (q *Queries) CreateTeam(ctx context.Context, arg CreateTeamParams) error {
 	return err
 }
 
+const deleteTeam = `-- name: DeleteTeam :execrows
+DELETE FROM teams WHERE id = $1 AND NOT is_shared
+`
+
+func (q *Queries) DeleteTeam(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteTeam, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getRole = `-- name: GetRole :one
 SELECT role FROM team_members WHERE team_id = $1 AND user_id = $2
 `
@@ -91,6 +103,45 @@ func (q *Queries) HasMembers(ctx context.Context, teamID uuid.UUID) (bool, error
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const listMembers = `-- name: ListMembers :many
+SELECT users.id, users.name, users.email, team_members.role FROM team_members
+JOIN users ON users.id = team_members.user_id
+WHERE team_members.team_id = $1
+ORDER BY lower(users.name), users.id
+`
+
+type ListMembersRow struct {
+	ID    uuid.UUID
+	Name  string
+	Email string
+	Role  string
+}
+
+func (q *Queries) ListMembers(ctx context.Context, teamID uuid.UUID) ([]ListMembersRow, error) {
+	rows, err := q.db.Query(ctx, listMembers, teamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListMembersRow{}
+	for rows.Next() {
+		var i ListMembersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Email,
+			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTeamIDs = `-- name: ListTeamIDs :many
@@ -159,4 +210,58 @@ func (q *Queries) LockSharedTeam(ctx context.Context) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const lockTeam = `-- name: LockTeam :one
+SELECT id FROM teams WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) LockTeam(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockTeam, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const removeMember = `-- name: RemoveMember :exec
+DELETE FROM team_members WHERE team_id = $1 AND user_id = $2
+`
+
+type RemoveMemberParams struct {
+	TeamID uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) RemoveMember(ctx context.Context, arg RemoveMemberParams) error {
+	_, err := q.db.Exec(ctx, removeMember, arg.TeamID, arg.UserID)
+	return err
+}
+
+const renameTeam = `-- name: RenameTeam :exec
+UPDATE teams SET name = $1 WHERE id = $2
+`
+
+type RenameTeamParams struct {
+	Name string
+	ID   uuid.UUID
+}
+
+func (q *Queries) RenameTeam(ctx context.Context, arg RenameTeamParams) error {
+	_, err := q.db.Exec(ctx, renameTeam, arg.Name, arg.ID)
+	return err
+}
+
+const setRole = `-- name: SetRole :exec
+UPDATE team_members SET role = $1 WHERE team_id = $2 AND user_id = $3
+`
+
+type SetRoleParams struct {
+	Role   string
+	TeamID uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) SetRole(ctx context.Context, arg SetRoleParams) error {
+	_, err := q.db.Exec(ctx, setRole, arg.Role, arg.TeamID, arg.UserID)
+	return err
 }

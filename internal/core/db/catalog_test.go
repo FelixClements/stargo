@@ -13,7 +13,13 @@ import (
 
 // These tables belong to core and have rules of their own, which db_test.go tests. All others
 // separate the teams. A table on this list that has data of a team is a leak.
-const tablesOfCore = `(relname IN ('users', 'sessions', 'teams', 'team_members', 'goose_db_version') OR relname LIKE 'river\_%')`
+const tablesOfCore = `(` + visibleInTeam + ` OR ` + onlyForCore + ` OR relname = 'goose_db_version' OR relname LIKE 'river\_%')`
+
+// A team can read its own part of these.
+const visibleInTeam = `relname IN ('users', 'teams', 'team_members')`
+
+// These tell how people get in, and which rights they have. A team never sees them.
+const onlyForCore = `relname IN ('identities', 'passwords', 'administrators', 'sessions', 'email_links', 'invitations', 'attempts')`
 
 // ownSchema is true for everything that does not belong to Postgres itself.
 func ownSchema(column string) string {
@@ -64,6 +70,13 @@ var catalogRules = map[string]string{
 			('app_user', 'RETURN (NULLIF(current_setting(''app.user_id''::text, true), ''''::text))::uuid'),
 			('app_core', 'RETURN (COALESCE(current_setting(''app.core''::text, true), ''''::text) = ''on''::text)')) AS trusted (name, body)
 		WHERE pg_get_function_sqlbody(to_regproc(name)) IS DISTINCT FROM body`,
+	"only core may see this table: ENABLE ROW LEVEL SECURITY": `
+		SELECT relname FROM pg_class WHERE (` + visibleInTeam + ` OR ` + onlyForCore + `) AND relkind = 'r' AND NOT relrowsecurity`,
+	"this policy lets a feature see or change what belongs to core": `
+		SELECT relname || ': ' || polname FROM pg_policy JOIN pg_class ON pg_class.oid = polrelid
+		WHERE (` + visibleInTeam + ` OR ` + onlyForCore + `)
+			AND NOT (polname = 'core' AND pg_get_expr(polqual, polrelid) = 'app_core()' AND pg_get_expr(polwithcheck, polrelid) = 'app_core()')
+			AND NOT (polname = 'team_reads' AND polcmd = 'r' AND ` + visibleInTeam + `)`,
 	"a rule works with the rights of the owner: use a trigger": `
 		SELECT rulename FROM pg_rewrite JOIN pg_class ON pg_class.oid = ev_class WHERE ` + ownSchema("relnamespace") + ` AND ev_type <> '1'`,
 }
@@ -112,12 +125,15 @@ CREATE FUNCTION switch(id text) RETURNS text LANGUAGE sql AS $$SELECT set_config
 CREATE FUNCTION switch_too(id text) RETURNS text LANGUAGE sql RETURN set_config('app.team_id', id, true);
 CREATE OR REPLACE FUNCTION app_team() RETURNS uuid LANGUAGE sql STABLE RETURN (SELECT id FROM teams LIMIT 1);
 CREATE RULE also AS ON INSERT TO test_notes DO ALSO DELETE FROM test_notes;
+CREATE POLICY open ON passwords FOR SELECT USING (true);
+CREATE POLICY team_reads ON sessions FOR SELECT USING (true);
+ALTER TABLE invitations DISABLE ROW LEVEL SECURITY;
 CREATE SCHEMA hidden;
 CREATE TABLE hidden.corner (id uuid);`)
 	want := [][]string{
 		{"corner", "test_forgotten"}, {"test_extra: open", "test_notes: also_open"}, {"corner", "test_extra", "test_forgotten"}, {"corner", "test_extra", "test_forgotten"}, {"test_extra_pkey"},
 		{"test_extra: test_extra_note_team_note_id_fkey"}, {"test_extra: test_extra_note_team_note_id_fkey"}, {"copied", "everything"}, {"peek", "switch", "switch_too"},
-		{"app_team"}, {"also"},
+		{"app_team"}, {"also"}, {"invitations"}, {"passwords: open", "sessions: team_reads"},
 	}
 	for rule, sql := range catalogRules {
 		if got := problems(t, database, sql); !slices.ContainsFunc(want, func(w []string) bool { return slices.Equal(w, got) }) {

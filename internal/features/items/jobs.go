@@ -9,6 +9,7 @@ import (
 
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/jobs"
+	"example.com/myapp/internal/core/mail"
 	"example.com/myapp/internal/core/users"
 )
 
@@ -37,6 +38,9 @@ func sendItemCreated(ctx context.Context, job jobs.Job, args itemCreated) error 
 	if err != nil {
 		return err
 	}
-	return job.Mail.Send(ctx, created.to, "New item: "+created.item,
-		fmt.Sprintf("You created the item %q.\n\nThe items of the team: %s/t/%s/items\n", created.item, job.PublicURL, job.TeamID))
+	return job.Mail.Send(ctx, created.to, mail.Message{
+		Subject: mail.Text("New item: %s", created.item),
+		Text:    []mail.Line{mail.Text("You created the item %s. These are the items of the team:", created.item)},
+		Link:    fmt.Sprintf("%s/t/%s/items", job.PublicURL, job.TeamID),
+	})
 }

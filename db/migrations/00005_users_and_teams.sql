@@ -1,6 +1,6 @@
 -- +goose Up
--- The numbers 1 and 2 belong to an earlier form of the template. A database from that time
--- cannot be updated: this migration then stops at the first table.
+-- The numbers 1 to 4 belong to earlier forms of the template. A database from that time
+-- cannot be updated: this migration then stops with an error.
 
 -- The team and the user of the current transaction. internal/core/db sets them. Without a
 -- team, app_team() is null, and a comparison with null is never true.
@@ -24,31 +24,18 @@ END
 $$;
 -- +goose StatementEnd
 
+-- Features can read the people in their team here. How somebody signs in, and who is an
+-- administrator, is in tables that only core can read: see the next migration.
 CREATE TABLE users (
     id         uuid PRIMARY KEY,
-    issuer     text NOT NULL,
-    subject    text NOT NULL,
+    -- For contact. It does not identify anybody: two users can have the same address.
     email      text NOT NULL,
     name       text NOT NULL,
-    is_admin   boolean NOT NULL,
     created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL,
-    -- The provider's issuer and subject identify a user. An email address can change.
-    UNIQUE (issuer, subject)
+    updated_at timestamptz NOT NULL
 );
 
-CREATE INDEX users_email ON users (lower(email));
-
-CREATE TABLE sessions (
-    -- SHA-256 of the cookie value, so a stolen database contains no usable sessions.
-    token_hash bytea PRIMARY KEY,
-    user_id    uuid NOT NULL REFERENCES users (id) ON DELETE CASCADE,
-    created_at timestamptz NOT NULL,
-    expires_at timestamptz NOT NULL
-);
-
-CREATE INDEX sessions_user_id ON sessions (user_id);
-CREATE INDEX sessions_expires_at ON sessions (expires_at);
+CREATE INDEX users_email ON users (email);
 
 CREATE TABLE teams (
     id         uuid PRIMARY KEY,
@@ -70,13 +57,26 @@ CREATE TABLE team_members (
 
 CREATE INDEX team_members_user_id ON team_members (user_id);
 
+-- Whatever happens, a team keeps an owner. Two owners who leave at the same moment take turns.
+-- +goose StatementBegin
+CREATE FUNCTION keep_an_owner() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    PERFORM FROM teams WHERE id = OLD.team_id FOR NO KEY UPDATE;
+    IF FOUND AND NOT EXISTS (SELECT FROM team_members WHERE team_id = OLD.team_id AND role = 'owner') THEN
+        RAISE EXCEPTION 'a team needs an owner' USING ERRCODE = 'check_violation', CONSTRAINT = 'team_has_an_owner';
+    END IF;
+    RETURN NULL;
+END
+$$;
+-- +goose StatementEnd
+CREATE TRIGGER team_has_an_owner AFTER UPDATE OR DELETE ON team_members
+    FOR EACH ROW WHEN (OLD.role = 'owner') EXECUTE FUNCTION keep_an_owner();
+
 -- Only core changes these tables. A feature can read the team itself and the people in it.
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE teams ENABLE ROW LEVEL SECURITY;
 ALTER TABLE team_members ENABLE ROW LEVEL SECURITY;
 CREATE POLICY core ON users USING (app_core()) WITH CHECK (app_core());
-CREATE POLICY core ON sessions USING (app_core()) WITH CHECK (app_core());
 CREATE POLICY core ON teams USING (app_core()) WITH CHECK (app_core());
 CREATE POLICY core ON team_members USING (app_core()) WITH CHECK (app_core());
 CREATE POLICY team_reads ON teams FOR SELECT USING (id = app_team());
@@ -85,5 +85,5 @@ CREATE POLICY team_reads ON users FOR SELECT
     USING (id IN (SELECT user_id FROM team_members WHERE team_id = app_team()));
 
 -- +goose Down
-DROP TABLE team_members, teams, sessions, users;
-DROP FUNCTION separate_teams, app_core, app_user, app_team;
+DROP TABLE team_members, teams, users;
+DROP FUNCTION keep_an_owner, separate_teams, app_core, app_user, app_team;

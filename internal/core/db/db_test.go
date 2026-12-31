@@ -88,8 +88,7 @@ func TestQueriesReachOnlyTheirTeam(t *testing.T) {
 		"users of other teams":   {"SELECT * FROM users", nil, 1},
 		"members of other teams": {"SELECT * FROM team_members", nil, 1},
 		"other teams":            {"SELECT * FROM teams", nil, 1},
-		"sessions":               {"SELECT * FROM sessions", nil, 0},
-		"rights in the app":      {"UPDATE users SET is_admin = true", nil, 0},
+		"name of a person":       {"UPDATE users SET name = 'x'", nil, 0},
 		"role in the team":       {"UPDATE team_members SET role = 'owner'", nil, 0},
 	} {
 		if got, err := run(t, a, test.sql, test.args...); err != nil || got != test.want {
@@ -97,6 +96,37 @@ func TestQueriesReachOnlyTheirTeam(t *testing.T) {
 		}
 	}
 	mustRun(t, b, "SELECT * FROM test_notes WHERE body = 'theirs'")
+}
+
+// How people get in is not for features, also not about the people in the team itself.
+func TestTeamSeesNoSecrets(t *testing.T) {
+	database, a, _ := twoTeams(t)
+	for table, insert := range map[string]string{
+		"identities":     "", // testdb.NewUser makes one
+		"passwords":      "INSERT INTO passwords SELECT id, lower(email), 'hash', now() FROM users",
+		"administrators": "INSERT INTO administrators SELECT id, now() FROM users",
+		"sessions":       "INSERT INTO sessions SELECT uuid_send(id), id, now(), now(), now() FROM users",
+		"email_links":    "INSERT INTO email_links SELECT id, lower(email), 'reset', uuid_send(id), now() FROM users",
+		"invitations":    "INSERT INTO invitations SELECT gen_random_uuid(), team_id, 'x@example.com', 'owner', user_id, NULL, now(), now() FROM team_members",
+		"attempts":       "INSERT INTO attempts SELECT uuid_send(id), 1, now() FROM users",
+	} {
+		count, err := db.InCore(t.Context(), database, func(tx db.Tx) (int64, error) {
+			if _, err := tx.Exec(t.Context(), insert); err != nil {
+				return 0, err
+			}
+			tag, err := tx.Exec(t.Context(), "SELECT * FROM "+table)
+			return tag.RowsAffected(), err
+		})
+		if err != nil || count < 2 {
+			t.Fatalf("%s: got %d rows and error %v for core, want at least 2", table, count, err)
+		}
+		if seen, err := run(t, a, "SELECT * FROM "+table); err != nil || seen != 0 {
+			t.Errorf("%s: got %d rows and error %v for a team, want none", table, seen, err)
+		}
+		if deleted, err := run(t, a, "DELETE FROM "+table); err != nil || deleted != 0 {
+			t.Errorf("%s: a team deleted %d rows, error %v", table, deleted, err)
+		}
+	}
 }
 
 func TestPostgresRefuses(t *testing.T) {
@@ -120,6 +150,7 @@ func TestPostgresRefuses(t *testing.T) {
 		"reference to their record":     {"INSERT INTO test_comments (id, note_id) VALUES ($1, $2)", []any{uuid.New(), theirs}, "foreign key"},
 		"table without a policy":        {"SELECT * FROM test_forgotten", nil, "permission denied"},
 		"new person in the team":        {"INSERT INTO team_members (team_id, user_id, role, created_at) SELECT team_id, user_id, 'owner', now() FROM team_members", nil, "row-level security"},
+		"administrator of the app":      {"INSERT INTO administrators SELECT id, now() FROM users", nil, "row-level security"},
 		"everything at once":            {"TRUNCATE test_notes", nil, "permission denied"},
 		"policy switched off":           {"ALTER TABLE test_notes DISABLE ROW LEVEL SECURITY", nil, "must be owner"},
 		"policy skipped":                {"SET LOCAL row_security = off; SELECT * FROM test_notes", nil, "row-level security"},

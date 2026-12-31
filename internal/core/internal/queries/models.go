@@ -12,11 +12,8 @@ import (
 
 type User struct {
 	ID        uuid.UUID
-	Issuer    string
-	Subject   string
 	Email     string
 	Name      string
-	IsAdmin   bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
