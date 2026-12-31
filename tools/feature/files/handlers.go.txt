@@ -1,31 +1,33 @@
-// Package [[.Package]] has the [[.LabelOne]] records of each user.
+// Package [[.Package]] has the [[.LabelOne]] records of each team.
 package [[.Package]]
 
 import (
 	"context"
 
+	"github.com/google/uuid"
+
 	"example.com/myapp/internal/core/db"
-	"example.com/myapp/internal/core/users"
+	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/gen/api"
 )
 
 // [[.Types]] answers the operations of [[.Package]].tsp.
-type [[.Types]] struct{ Database *db.Database }
+type [[.Types]] struct{}
 
-func (h [[.Types]]) [[.Types]]List(ctx context.Context, request api.[[.Types]]ListRequestObject) (api.[[.Types]]ListResponseObject, error) {
-	cursor := ""
+func ([[.Types]]) [[.Types]]List(ctx context.Context, request api.[[.Types]]ListRequestObject) (api.[[.Types]]ListResponseObject, error) {
+	member, cursor := teams.Current(ctx), ""
 	if request.Params.Cursor != nil {
 		cursor = *request.Params.Cursor
 	}
-	found, err := db.InTx(ctx, h.Database, func(tx db.Tx) (page, error) {
-		return list(ctx, tx, users.Current(ctx), cursor, *request.Params.Limit)
+	found, err := db.InTx(ctx, member.Team, func(tx db.Tx) (page, error) {
+		return list(ctx, tx, cursor, *request.Params.Limit)
 	})
 	if err != nil {
 		return nil, err
 	}
 	response := api.[[.Types]]List200JSONResponse{Items: make([]api.[[.Type]], len(found.Records)), NextCursor: nil}
 	for i, record := range found.Records {
-		response.Items[i] = toResponse(record)
+		response.Items[i] = toResponse(member, record)
 	}
 	if found.Next != "" {
 		response.NextCursor = &found.Next
@@ -33,42 +35,66 @@ func (h [[.Types]]) [[.Types]]List(ctx context.Context, request api.[[.Types]]Li
 	return response, nil
 }
 
-func (h [[.Types]]) [[.Types]]Create(ctx context.Context, request api.[[.Types]]CreateRequestObject) (api.[[.Types]]CreateResponseObject, error) {
-	created, err := db.InTx(ctx, h.Database, func(tx db.Tx) ([[.Var]], error) {
-		return create(ctx, tx, users.Current(ctx), request.Body.Name)
+func ([[.Types]]) [[.Types]]Create(ctx context.Context, request api.[[.Types]]CreateRequestObject) (api.[[.Types]]CreateResponseObject, error) {
+	member := teams.Current(ctx)
+	created, err := db.InTx(ctx, member.Team, func(tx db.Tx) ([[.Var]], error) {
+		return create(ctx, tx, request.Body.Name)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return api.[[.Types]]Create201JSONResponse(toResponse(created)), nil
+	return api.[[.Types]]Create201JSONResponse(toResponse(member, created)), nil
 }
 
-func (h [[.Types]]) [[.Types]]Get(ctx context.Context, request api.[[.Types]]GetRequestObject) (api.[[.Types]]GetResponseObject, error) {
-	found, err := db.InTx(ctx, h.Database, func(tx db.Tx) ([[.Var]], error) {
-		return get(ctx, tx, users.Current(ctx), request.Id)
+func ([[.Types]]) [[.Types]]Get(ctx context.Context, request api.[[.Types]]GetRequestObject) (api.[[.Types]]GetResponseObject, error) {
+	member := teams.Current(ctx)
+	found, err := db.InTx(ctx, member.Team, func(tx db.Tx) ([[.Var]], error) {
+		return get(ctx, tx, request.Id)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return api.[[.Types]]Get200JSONResponse(toResponse(found)), nil
+	return api.[[.Types]]Get200JSONResponse(toResponse(member, found)), nil
 }
 
-func (h [[.Types]]) [[.Types]]Update(ctx context.Context, request api.[[.Types]]UpdateRequestObject) (api.[[.Types]]UpdateResponseObject, error) {
-	updated, err := db.InTx(ctx, h.Database, func(tx db.Tx) ([[.Var]], error) {
-		return update(ctx, tx, users.Current(ctx), request.Id, request.Body.Version, request.Body.Name)
+func ([[.Types]]) [[.Types]]Update(ctx context.Context, request api.[[.Types]]UpdateRequestObject) (api.[[.Types]]UpdateResponseObject, error) {
+	member := teams.Current(ctx)
+	updated, err := db.InTx(ctx, member.Team, func(tx db.Tx) ([[.Var]], error) {
+		if err := checkMayChange(ctx, tx, member, request.Id); err != nil {
+			return [[.Var]]{}, err
+		}
+		return update(ctx, tx, request.Id, request.Body.Version, request.Body.Name)
 	})
 	if err != nil {
 		return nil, err
 	}
-	return api.[[.Types]]Update200JSONResponse(toResponse(updated)), nil
+	return api.[[.Types]]Update200JSONResponse(toResponse(member, updated)), nil
 }
 
-func (h [[.Types]]) [[.Types]]Delete(ctx context.Context, request api.[[.Types]]DeleteRequestObject) (api.[[.Types]]DeleteResponseObject, error) {
-	return db.InTx(ctx, h.Database, func(tx db.Tx) (api.[[.Types]]Delete204Response, error) {
-		return api.[[.Types]]Delete204Response{}, remove(ctx, tx, users.Current(ctx), request.Id)
+func ([[.Types]]) [[.Types]]Delete(ctx context.Context, request api.[[.Types]]DeleteRequestObject) (api.[[.Types]]DeleteResponseObject, error) {
+	member := teams.Current(ctx)
+	return db.InTx(ctx, member.Team, func(tx db.Tx) (api.[[.Types]]Delete204Response, error) {
+		if err := checkMayChange(ctx, tx, member, request.Id); err != nil {
+			return api.[[.Types]]Delete204Response{}, err
+		}
+		return api.[[.Types]]Delete204Response{}, remove(ctx, tx, request.Id)
 	})
 }
 
-func toResponse(record [[.Var]]) api.[[.Type]] {
-	return api.[[.Type]]{Id: record.ID, Name: record.Name, Version: record.Version, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt}
+func checkMayChange(ctx context.Context, tx db.Tx, member teams.Member, id uuid.UUID) error {
+	current, err := get(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if !mayChange(member.Role, member.UserID, current.CreatedBy) {
+		return teams.ErrNotAllowed
+	}
+	return nil
+}
+
+func toResponse(member teams.Member, record [[.Var]]) api.[[.Type]] {
+	return api.[[.Type]]{
+		Id: record.ID, Name: record.Name, MayChange: mayChange(member.Role, member.UserID, record.CreatedBy),
+		Version: record.Version, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
+	}
 }

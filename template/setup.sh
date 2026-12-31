@@ -63,12 +63,15 @@ change_files() {
   # `myapp` is also in the module path of Go: example.com/myapp.
   git grep -Il myapp | while read -r file; do edit "$file" "s/myapp/$name/g"; done
   git ls-files | grep myapp | while read -r file; do mv "$file" "${file//myapp/$name}"; done
+  edit .env.example "s/^NEW_USERS=.*/NEW_USERS=$NEW_USERS/"
+  edit dev/dev.env "s/^NEW_USERS=.*/NEW_USERS=$NEW_USERS/"
   gofmt -w cmd db internal spec tools web/*.go # names are lined up in some places
 }
 
 main() {
   # Everybody who does not choose a method gets the only one that works.
-  [[ -z ${SIGN_IN:-}${SIGN_UP:-}${NEW_USERS:-} ]] || stop "SIGN_IN, SIGN_UP and NEW_USERS do not work yet. For now, people sign in with single sign-on"
+  [[ -z ${SIGN_IN:-}${SIGN_UP:-} ]] || stop "SIGN_IN and SIGN_UP do not work yet. For now, people sign in with single sign-on"
+  [[ ${NEW_USERS:=own-team} == own-team || $NEW_USERS == shared-team ]] || stop "NEW_USERS must be own-team or shared-team"
   check_computer
   check_folder
 

@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { [[.Types]]Page } from "@/features/[[.Path]]/[[.Path]]-page";
 
-export const Route = createFileRoute("/[[.Path]]")({
+export const Route = createFileRoute("/t/$teamId/[[.Path]]")({
   component: [[.Types]]Page,
   staticData: { nav: { label: "[[.Label]]", order: [[.NavigateAt]] } },
 });

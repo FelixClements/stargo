@@ -8,10 +8,19 @@ enum Access {
   /** Everyone, also without signing in. */
   public,
 
-  /** Every signed-in user. The queries of the feature check the owner. */
+  /** Every signed-in user, for their own account and teams. */
   user,
 
-  /** Administrators only. */
+  /** Everybody in the team in the address. Also manager and owner need {teamId} in the address: `...InTeam`. */
+  member,
+
+  /** Managers and owners of the team. */
+  manager,
+
+  /** Owners of the team. */
+  owner,
+
+  /** Administrators of the app. They cannot see the data of teams. */
   admin,
 }
 

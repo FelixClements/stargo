@@ -49,13 +49,15 @@ done
 check "without a name, somebody must answer" refuses "nobody answers" make setup
 check "the name of the computer is not the name of the app" refuses "nobody answers" env NAME=desktop make setup
 check "a choice that does not work yet is refused" refuses "do not work yet" make setup NAME=$name SIGN_IN=email
+check "a choice that does not exist is refused" refuses "must be own-team or shared-team" make setup NAME=$name NEW_USERS=everybody
 check "the template cannot be protected as an app" refuses "does not have your app yet" make protect
 echo draft >draft.txt
 check "setup does not touch unfinished work" bash -c '! make setup NAME=x-app && [[ $(git status --porcelain) == "?? draft.txt" ]]'
 rm draft.txt
 
 # With questions: a wrong name, a right one, and yes to protecting the main branch.
-check "make setup with questions" bash -c "printf 'My App\n$name\ny\n' | make setup"
+check "make setup with questions" bash -c "printf 'My App\n$name\ny\n' | NEW_USERS=shared-team make setup"
+check "the choice is in the settings" grep -q '^NEW_USERS=shared-team$' .env.example
 check "it ends without anything to report" bash -c "! grep -E 'must know|FAILED' '$work/log'"
 check "everything is in a commit on GitHub" [ "$(git status --porcelain)$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ]
 check "GitHub got the rules" python3 -c "import json; rules = json.load(open('$work/rules.json'))['rules']; assert rules[-1]['parameters']['required_status_checks'][0]['context'] == 'check'"

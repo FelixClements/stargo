@@ -98,7 +98,7 @@ my-app/
 │   │   ├── auth/           # Sign-in, sessions, passwords
 │   │   ├── teams/  users/  # Teams, members, invitations, administration
 │   │   ├── files/  export/  history/
-│   │   ├── jobs/  mail/  alerts/
+│   │   ├── jobs/  mail/  alerts/  money/
 │   │   └── db/  contract/  server/  config/  logfile/
 │   ├── features/           # What the app is about, one folder per feature
 │   │   └── items/          # The example
@@ -124,7 +124,7 @@ The template itself runs as an app, from the top folder. There are no placeholde
 ### Core and features
 
 - **Features use core. Core never uses features.** `internal/app` connects them.
-- **A feature uses another feature only through its exported functions**, never through its queries. The generated Go code of its queries is in `internal/queries` in the folder of the feature, which Go itself closes for the others.
+- **A feature uses another feature only through its exported functions**, never through its queries. The generated Go code of its queries is in `internal/queries` in the folder of the feature, which Go itself closes for the others. The queries of core are together in `internal/core/internal/queries`.
 - The linter guards both borders (`depguard` for Go, and its counterpart for TypeScript). Go itself refuses circular imports.
 - An app may change core. `make check` then tells the user, because core contains the security of the app.
 
@@ -186,16 +186,19 @@ The menu shows the choice between teams only to users with more than one.
 
 Postgres refuses the data of other teams, with row-level security:
 
-- Each table of a feature has a `team_id` and a policy that compares it with the team of the current transaction.
+- Each table of a feature has a `team_id` and a policy that compares it with the team of the current transaction. A migration makes that policy with one function, `separate_teams`. The primary key is `(team_id, id)`, which is also the index that the policy needs.
 - `internal/core/db` opens the transaction and sets the team and the user. A feature gets its queries only from there. Without a team, a query returns nothing.
 - References between such tables include `team_id`, so a record cannot point to one of another team.
+- Core has transactions of its own, for users, sessions and teams. In those, the tables of features are empty, and the linter keeps features away from them.
 - **There is no way around it.** Jobs and scheduled work also run for one team at a time.
 - The running app uses a role that does not own the tables and cannot skip the policies. The app refuses to start with another kind of role, so two roles are required.
 - The owner role, which runs migrations, is not limited by the policies. Otherwise a migration that corrects data would silently change nothing.
 
-A test reads the catalog of the migrated database. It fails for each table without a policy, `team_id`, safe references or history, unless it is on a short list of tables of core. This is a check of what the database really does, not of how a query is written.
+A test reads the catalog of the migrated database. It fails for each table without a policy, `team_id`, safe references or history, unless it is on a short list of tables of core. It also refuses what works with the rights of the owner of the tables, such as an ordinary view or a `SECURITY DEFINER` function. This is a check of what the database really does, not of how a query is written.
 
 Rules within a team, such as "only the author may change this", are part of a feature. The example shows one, with its test.
+
+An administrator of the app sees no records of teams, so the example has no page for administrators.
 
 ## 6. Contract and validation
 

@@ -55,6 +55,16 @@ Step 6 changes two proxy settings for the whole of IIS: it turns on the proxy, a
 
 To update, unpack the new version and run the command of step 3 there. It makes a backup first.
 
+## Database users
+
+All four ways create three users in Postgres. You need this section only when you make the database yourself.
+
+| User | For | Needs |
+|---|---|---|
+| Owner (`MIGRATE_DATABASE_URL`) | Migrations and restoring | Owns the database and its tables |
+| App (`DATABASE_URL`) | The running app | Nothing else than `LOGIN`. The migrations give it access. The app refuses to start when this user is a superuser, owns the tables or has `BYPASSRLS`, because Postgres would then no longer keep the teams apart |
+| Backup | Backups | `pg_read_all_data` and `BYPASSRLS`, because a backup must have the data of every team. It cannot change anything |
+
 ## Backups
 
 A backup is made daily. Docker also makes one at every start, and the other two ways at every update. Backups older than 14 days are deleted (`BACKUP_DAYS`).
@@ -71,7 +81,8 @@ Restoring replaces all data. The replaced data stays in a second database, whose
 
 ## Administrators and access
 
-- Users with the value `OIDC_ADMIN_VALUE` in the claim `OIDC_ADMIN_CLAIM` are administrators. This is updated at every sign-in.
+- `NEW_USERS` decides where a new user starts: with `own-team` in a team of their own, and with `shared-team` in one team for everybody. The first person who signs in then owns that team. A change of this setting is only for people who sign in for the first time after it.
+- Users with the value `OIDC_ADMIN_VALUE` in the claim `OIDC_ADMIN_CLAIM` are administrators of the app. That gives no access to the data of teams. This is updated at every sign-in.
 - Someone who is disabled at the sign-in provider keeps access until the session ends, after at most 12 hours (`SESSION_LIFETIME`). To end it now, run `admin revoke-sessions someone@example.com` with the app: `docker compose exec app /app ...`, `sudo /opt/myapp/app ...` or `& "C:\Program Files\myapp\app.exe" ...`
 - To allow only an internal network, see the example in `deploy/Caddyfile`, or use the settings of your own web server.
 

@@ -13,7 +13,14 @@ export const $lib = createTypeSpecLibrary({
       severity: "error",
       messages: {
         default:
-          "This operation does not say who may call it. Add @access(Access.public), @access(Access.user) or @access(Access.admin).",
+          "This operation does not say who may call it. Add @access(Access.member) for the data of a team, or another level of spec/lib/access.tsp.",
+      },
+    },
+    "team-access": {
+      severity: "error",
+      messages: {
+        default:
+          "The levels member, manager and owner need {teamId} in the address, and an address with {teamId} needs one of them.",
       },
     },
   },
@@ -30,11 +37,14 @@ export function $access(context, operation, level) {
 export function $onValidate(program) {
   const [services] = getAllHttpServices(program);
   for (const service of services) {
-    for (const { operation, parameters } of service.operations) {
+    for (const { operation, parameters, path } of service.operations) {
       checkText(program, parameters.parameters.map(({ param }) => param));
       checkText(program, [parameters.body?.type]);
-      if (!program.stateMap(accessKey).has(operation)) {
+      const level = program.stateMap(accessKey).get(operation);
+      if (!level) {
         $lib.reportDiagnostic(program, { code: "missing-access", target: operation });
+      } else if (["member", "manager", "owner"].includes(level) !== path.startsWith("/api/v1/teams/{teamId}/")) {
+        $lib.reportDiagnostic(program, { code: "team-access", target: operation });
       }
     }
   }

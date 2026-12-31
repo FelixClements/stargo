@@ -6,6 +6,9 @@ model [[.Type]] {
   @format("uuid") id: string;
   name: string;
 
+  /** Whether the person who asks may change and delete it. */
+  mayChange: boolean;
+
   /** Goes up with every change. Send it back when updating. */
   version: int32;
 
@@ -31,31 +34,33 @@ model [[.Type]]List {
   nextCursor?: string;
 }
 
-@route("/api/v1/[[.Path]]")
+@route("/api/v1/teams/{teamId}/[[.Path]]")
 interface [[.Types]] {
-  /** The user's own [[.LabelOne]] records, newest first. */
-  @access(Access.user)
+  /** The [[.LabelOne]] records of the team, newest first. */
+  @access(Access.member)
   @get
-  list(...CursorQuery): [[.Type]]List | Problem;
+  list(...InTeam, ...CursorQuery): [[.Type]]List | Problem;
 
-  @access(Access.user)
+  @access(Access.member)
   @post
-  create(@body body: [[.Type]]Fields): {
+  create(...InTeam, @body body: [[.Type]]Fields): {
     @statusCode _: 201;
     @body created: [[.Type]];
   } | Problem;
 
-  @access(Access.user)
+  @access(Access.member)
   @get
-  get(@path @format("uuid") id: string): [[.Type]] | Problem;
+  get(...InTeam, @path @format("uuid") id: string): [[.Type]] | Problem;
 
-  @access(Access.user)
+  /** Only the author or a manager. */
+  @access(Access.member)
   @put
-  update(@path @format("uuid") id: string, @body body: [[.Type]]Update): [[.Type]] | Problem;
+  update(...InTeam, @path @format("uuid") id: string, @body body: [[.Type]]Update): [[.Type]] | Problem;
 
-  @access(Access.user)
+  /** Only the author or a manager. */
+  @access(Access.member)
   @delete
-  delete(@path @format("uuid") id: string): {
+  delete(...InTeam, @path @format("uuid") id: string): {
     @statusCode _: 204;
   } | Problem;
 }

@@ -27,6 +27,11 @@ model Problem {
   currentVersion?: int32;
 }
 
+/** For operations of a team: @route("/api/v1/teams/{teamId}/...") */
+model InTeam {
+  @path @format("uuid") teamId: string;
+}
+
 /** Query parameters for a list with cursor paging, the default for lists. */
 model CursorQuery {
   /** `nextCursor` from the previous page. Do not build or read this value. */

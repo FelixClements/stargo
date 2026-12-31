@@ -31,6 +31,7 @@ dev: services web/node_modules ## Run the app for development at http://localhos
 
 services: ## Start the database, test sign-in and mail catcher
 	@$(DEV) up -d --wait --quiet-pull
+	@$(DEV) exec -T postgres psql -qU postgres -c "DO 'BEGIN CREATE ROLE app_dev LOGIN PASSWORD ''dev''; EXCEPTION WHEN duplicate_object THEN NULL; END'"
 
 stop: ## Stop those services (the data is kept)
 	$(DEV) down

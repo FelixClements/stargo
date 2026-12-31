@@ -11,7 +11,8 @@ set -a
 . dev/dev.env
 ADDR=127.0.0.1:4100
 PUBLIC_URL=http://localhost:4100
-DATABASE_URL='postgres://postgres:dev@localhost:5434/e2e?sslmode=disable'
+DATABASE_URL='postgres://app_dev:dev@localhost:5434/e2e?sslmode=disable'
+MIGRATE_DATABASE_URL='postgres://postgres:dev@localhost:5434/e2e?sslmode=disable'
 set +a
 
 log=$(mktemp)

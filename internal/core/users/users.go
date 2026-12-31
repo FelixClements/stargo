@@ -3,13 +3,13 @@ package users
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/internal/queries"
+	"example.com/myapp/internal/core/teams"
 )
 
 // Actor is the person on whose behalf something happens.
@@ -21,29 +21,6 @@ type Actor struct {
 }
 
 func (a Actor) IsAdmin() bool { return a.isAdmin }
-
-// Admin proves that an administrator asked. Functions that reach the records of
-// every user receive it. Only AsAdmin makes a valid one.
-type Admin struct{ actor Actor }
-
-// AsAdmin returns ErrNotAdmin for everyone else.
-func (a Actor) AsAdmin() (Admin, error) {
-	if !a.isAdmin {
-		return Admin{}, ErrNotAdmin
-	}
-	return Admin{a}, nil
-}
-
-// Check returns ErrNotAdmin unless AsAdmin made this value.
-func (a Admin) Check() error {
-	if !a.actor.isAdmin {
-		return ErrNotAdmin
-	}
-	return nil
-}
-
-// ErrNotAdmin means that only administrators may do this.
-var ErrNotAdmin = errors.New("not an administrator")
 
 type actorKey struct{}
 
@@ -77,19 +54,23 @@ type Identity struct {
 }
 
 // SaveSignIn creates or updates the user. Admin rights always follow the
-// identity, so they are also removed here.
-func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity) (Actor, error) {
+// identity, so they are also removed here. A new user gets a team.
+func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity, welcome teams.Welcome) (Actor, error) {
+	newID := db.NewID()
 	user, err := queries.New(tx).UpsertUser(ctx, queries.UpsertUserParams{
-		ID: db.NewID(), Issuer: identity.Issuer, Subject: identity.Subject,
+		ID: newID, Issuer: identity.Issuer, Subject: identity.Subject,
 		Email: identity.Email, Name: identity.Name, IsAdmin: identity.IsAdmin, Now: db.Now(),
 	})
 	if err != nil {
 		return Actor{}, fmt.Errorf("save user: %w", err)
 	}
-	return FromRow(user), nil
+	if user.ID == newID {
+		err = welcome.NewUser(ctx, tx, user.ID, user.Name)
+	}
+	return FromRow(user), err
 }
 
-// Get returns the user for whom a job works.
+// Get returns a user. In the transaction of a team, it finds only people in that team.
 func Get(ctx context.Context, tx db.Tx, id uuid.UUID) (Actor, error) {
 	user, err := queries.New(tx).GetUser(ctx, id)
 	return FromRow(user), db.Found(err, "get user")

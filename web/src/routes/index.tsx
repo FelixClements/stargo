@@ -1,10 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { meQuery } from "@/core/queries";
 
-export const Route = createFileRoute("/")({ component: HomePage });
+export const Route = createFileRoute("/")({ component: StartPage });
 
-function HomePage() {
-  const { data: me } = useQuery(meQuery);
-  return <h1 className="text-2xl font-semibold">Welcome, {me?.name}</h1>;
+/** Goes to the first team. */
+function StartPage() {
+  const [team] = useQuery(meQuery).data?.teams ?? [];
+  if (!team) {
+    return <p>You are not in a team yet. Ask somebody to add you.</p>;
+  }
+  return <Navigate to="/t/$teamId" params={{ teamId: team.id }} replace />;
 }

@@ -1,0 +1,27 @@
+package [[.Package]]
+
+import (
+	"testing"
+
+	"github.com/google/uuid"
+
+	"example.com/myapp/internal/core/teams"
+)
+
+func TestMayChange(t *testing.T) {
+	anna, ben := uuid.New(), uuid.New()
+	for name, test := range map[string]struct {
+		role   teams.Role
+		author *uuid.UUID
+		want   bool
+	}{
+		"member, own record":              {teams.RoleMember, &anna, true},
+		"member, record of somebody else": {teams.RoleMember, &ben, false},
+		"member, record without author":   {teams.RoleMember, nil, false},
+		"manager, record of a member":     {teams.RoleManager, &ben, true},
+	} {
+		if got := mayChange(test.role, anna, test.author); got != test.want {
+			t.Errorf("%s: got %v, want %v", name, got, test.want)
+		}
+	}
+}

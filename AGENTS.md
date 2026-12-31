@@ -2,83 +2,68 @@
 
 **This is still the template.** To make an app, first run `make setup NAME=my-app`. To change the template itself, first read `template/README.md`. <!-- template-only -->
 
-A web app in one Go binary with a React frontend. The contract in `spec/` (TypeSpec) is the source of the API: the Go server code, the request validation and the TypeScript client are generated from it.
+A web app in one Go binary with a React frontend. People work in teams, and Postgres itself refuses the data of other teams. The API is described in TypeSpec, and the server code, the validation and the TypeScript client are generated from that.
 
-**After every change, run `make check` (about 10 seconds after the first run) and fix what it reports.** It needs Docker, or a Postgres server in `TEST_DATABASE_URL`. In Claude Code and Codex it also runs when you finish, and you get its errors back. Before finishing work that touches sign-in or pages, also run `make test-e2e` (needs Docker). Run `make` for all commands.
+**After every change, run `make check` (about 20 seconds) and fix what it reports.** It needs Docker, or a Postgres server in `TEST_DATABASE_URL`. In Claude Code and Codex it also runs when you finish, and you get its errors back. After a change to pages or sign-in, also run `make test-e2e` (needs Docker). Run `make` for all commands.
 
 ## Where things are
 
 | Path | Contents |
 |---|---|
-| `internal/features/<name>/` | A feature: `<name>.tsp` (contract), `<name>.sql` (queries), `store.go`, `handlers.go`, `jobs.go` |
-| `internal/app/` | `features.go` names every feature. The tests of the operations are here too |
-| `internal/core/` | Shared by features: `db`, `auth`, `users`, `jobs`, `mail`, `config`, `server`, `contract` |
+| `internal/features/<name>/` | A feature: `<name>.tsp` (contract), `<name>.sql` (queries), `rules.go` (calculations and decisions), `store.go` (data), `handlers.go`, `jobs.go`, and tests |
+| `internal/app/features.go` | The list of features |
+| `internal/core/` | Shared by features: see below |
 | `db/migrations/` | Tables |
-| `web/src/features/<name>/`, `web/src/routes/` | Pages and their addresses |
-| `web/src/core/`, `web/src/components/ui/` | Typed client, layout and components, shared by features |
+| `web/src/features/<name>/` | Pages of a feature. Their addresses are in `web/src/routes/t/$teamId/` |
+| `web/src/core/`, `web/src/components/ui/` | Client, layout and components, shared by features |
 | `e2e/<name>.spec.ts` | Browser tests |
-| `deploy/`, `compose.yaml` | Production: Docker, Linux and Windows. `docs/production.md` explains it |
 
-Never edit generated code: `internal/gen/`, every `internal/queries/` folder, `*.gen.ts` and `spec/openapi.yaml`. Run `make generate`.
+[docs/architecture.md](docs/architecture.md) explains how a request, a team and a job work, with an example of a table. [docs/production.md](docs/production.md) is about servers.
+
+Never edit generated code: `internal/gen/`, each `internal/queries/`, `*.gen.ts` and `spec/openapi.yaml`. Run `make generate`.
 
 ## A new feature
 
-1. `make feature NAME=invoices` creates a working feature with one text field, owned by a user, with tests and a page.
-2. Change the contract, migration and queries to what you need. Then run `make generate`.
-3. Change the store, handlers, tests and page. The compiler shows what no longer fits.
-4. `make check`
+1. `make feature NAME=invoices` creates a working feature with one text field, that belongs to a team, with tests and a page.
+2. Change the contract, the migration and the queries to what you need. Then run `make generate`.
+3. Write each calculation and each decision as a function in `rules.go`, with a table of exact examples in `rules_test.go`. Ask the user when you are not sure about an outcome.
+4. Change the store, handlers, pages and tests. The compiler shows what no longer fits. The browser test does the main task and checks the exact outcome on the screen.
+5. `make check` and `make test-e2e`
 
-For a smaller change, edit the same files in the same order. `items` is the complete example, if it is still there: paging, a sortable admin table, and an email job.
+For a smaller change, edit the same files in the same order. `items` is the complete example, if it is still there: a table with search, sorting and pages, a form, a rule, and an email job.
 
-## Rules that the checks enforce
+## What core offers
 
-- Every operation has `@access(Access.public | Access.user | Access.admin)`.
-- Every `user` operation has an `ownership["Items_get"]` test, in which another user really calls that operation for a record of the owner and gets 404, or does not see it in a list. Exemptions with a reason go in `internal/api/ownership_exemptions_test.go`.
-- Every query filters on `owner_id = @owner_id`, with other conditions that contain `OR` between parentheses. If a query must reach records of everybody, put `-- all users: <reason>` below its name. For administrators, put `-- for administrators` below its name and give the store function an `Admin` (`actor.AsAdmin()`).
-- Models are combined with `...Base`, never with `extends`.
-- Every query file starts with `-- owns: <table>`. Only that file writes to the table.
-- Handlers set every field of an answer, also when it is nil or empty.
-- Text that a client sends has a `@maxLength` or `@format`.
-- Features use core, and core never uses a feature. A feature uses another feature only through its exported functions, never through its queries.
-- SQL is only in the `.sql` files, addresses only in the `.tsp` files, and settings only in `LoadConfig` functions and `compose.yaml`.
-- Queries run in a transaction: `db.InTx`. Changes that belong together use one, with only its `tx` inside it.
-- A migration on the main branch never changes: add a new one. `make feature` picks the next number. One that can lose data or fail on existing data needs a line `-- risky: <why this is safe>`.
-- The log gets fixed messages and only the values listed in `internal/guard`. Job arguments are IDs, and the job looks up the rest.
-- The frontend uses the typed client in `web/src/core/client.ts`, never `fetch`, and has no `any`.
-- No unused code, queries or dependencies.
+| Need | Use |
+|---|---|
+| Who asks, in which team, with which role | `teams.Current(ctx)`, and `role.AtLeast(teams.RoleManager)` |
+| A transaction | `db.InTx(ctx, member.Team, func(tx db.Tx) ...)`. One for changes that belong together |
+| A new ID, the time | `db.NewID()`, `db.Now()` |
+| Nothing found, not allowed, changed by somebody else | Return `db.ErrNotFound`, `teams.ErrNotAllowed` or `db.VersionConflictError`. A new kind of error goes in `writeError` in `internal/core/contract` |
+| A person in the team | `users.Get(ctx, tx, id)` |
+| Work in the background, also at fixed times | `jobs.Register`, `Queue.Enqueue` and `jobs.EveryTeam`: see the top of `internal/core/jobs/jobs.go` |
+| Email | `job.Mail.Send`, only in a job |
+| Money | Whole cents: `money.Percent`, and `web/src/core/money.ts` |
+| Lists | `...TableQuery` for a table that people sort, `...CursorQuery` with `db.DecodeCursor` for a long list |
+| The team and errors in a page | `useTeam()`, `<ErrorMessage>` |
+| Tests of operations | `apptest.New(t)`: an app with an owner, manager, member, colleague and stranger |
 
-`internal/guard`, the linter settings and the scripts decide what is safe. Never change them, skip a test, add an exemption or lower an access level only to make a check pass. `make check` lists what the user must know: weaker protection, public operations, changed security code and new dependencies. Tell the user about each point.
+## Rules
 
-## Rules that you must follow yourself
+The checks enforce most rules, and their messages say what to do. `make check` also lists what the user must know: weaker protection, public operations, changed core and new dependencies. **Tell the user about each point.** Never change a check, its settings, a test or an access level only to make a check pass.
 
-**Security**
-- Store functions for a user's data receive the `Actor`. Return `db.ErrNotFound` for data of someone else, not "forbidden".
+These you must follow yourself:
+
+- Look for existing code before writing new code. Move code that several features use to `internal/core` or `web/src/core`.
 - Never add a way around sign-in, not even for development.
-
-**Sharing**
-- Look for existing code before writing new code.
-- Each table has one owning feature. Others read or change its data through the exported functions of that feature. They may join its table to read it.
-- Move code that several features use to `internal/core` or `web/src/core`.
-
-**Database**
-- Go creates IDs (`db.NewID()`) and times (`db.Now()`), not the database.
-- Records that users edit have a `version`. An update with an old version returns 409.
-
-**Backend**
-- Handlers return errors as they are. `writeError` in `internal/core/contract/contract.go` turns them into answers. Add new kinds of errors there.
-- Lists use a cursor. Tables with sortable columns use page numbers (`TableQuery`).
-- Send email only from a job. Add jobs with `h.Queue.Enqueue(ctx, tx, ...)` in the transaction of the change that causes them. A job can run twice, so make that harmless. `internal/core/auth/cleanup.go` is an example of a scheduled job.
-- Read a new setting in a `LoadConfig` function. Also add it to `.env.example` (in the lower part) and to `compose.yaml`.
-
-**Frontend**
-- Server data goes through TanStack Query.
-- A route appears in the menu through `staticData: { nav: { label, order, adminOnly } }`. `adminOnly` only hides the link: the protection is `@access(Access.admin)`.
-- Show errors with `ErrorMessage`. Use the components in `components/ui` before making new ones.
-- The content security policy blocks inline scripts and other websites.
-
-**Production**
-- The app must keep working in all four ways that `docs/production.md` describes. `scripts/test-server.sh` and `scripts/test-server.ps1` test the ones without Docker. They change the computer they run on, so run them only on a throwaway machine. The release workflow does that.
-- A change to backup or restore belongs in `deploy/backup.sh` with `scripts/restore.sh`, in `deploy/linux/server.sh` and in `deploy/windows/server.ps1`.
+- A record that somebody may see but not change gives `teams.ErrNotAllowed`. The page hides the button, but the handler decides.
+- Each table has one owning feature, named in `-- owns:` at the top of its `.sql` file. Others may join it to read, and change it only through functions of that feature.
+- Records that people edit have a `version`. An update with an old version returns 409.
+- A job can run twice, so make that harmless. Its arguments are IDs: it looks up the rest.
+- A migration on the main branch never changes: add a new one. One that can lose data or fail on existing data needs a line `-- risky: <why this is safe>`.
+- Read a new setting in a `LoadConfig` function. Also add it to `.env.example` (in the lower part) and `compose.yaml`.
+- Put a page in the menu with `staticData: { nav: { label, order } }` in its route. Use the components in `components/ui` before making new ones.
+- The app must keep working in all four ways of `docs/production.md`. A change to backup or restore belongs in `deploy/backup.sh` with `scripts/restore.sh`, in `deploy/linux/server.sh` and in `deploy/windows/server.ps1`. `scripts/test-server.*` changes the computer that it runs on, so run it only on a throwaway machine.
 
 ## Trying the app
 

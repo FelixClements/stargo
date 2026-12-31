@@ -1,25 +1,53 @@
 // Package jobs runs work in the background. Jobs are stored in the app's own
-// database and are retried when they fail.
+// database and are retried when they fail. A job works for one team, just as a request.
 //
-// To add a job, write a file jobs.go with the arguments, the worker
-// and a call to Register. Add a call to Schedule unless another action starts it.
+// To add a job, write a file jobs.go in the folder of the feature, with the arguments and the work:
+//
+//	type itemCreated struct {
+//		ItemID uuid.UUID `json:"item_id"`
+//	}
+//
+//	func (itemCreated) Kind() string { return "item_created" }
+//
+//	func init() { jobs.Register(sendItemCreated) }
+//
+//	func sendItemCreated(ctx context.Context, job jobs.Job, args itemCreated) error {
+//
+// An action adds it with Queue.Enqueue. To run it at fixed times for each team, add
+// jobs.EveryTeam(river.PeriodicInterval(24*time.Hour), itemReminder{}) to init. It then also runs
+// each time the app starts. Any job can run twice, so that must do no harm.
 package jobs
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
+	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/mail"
+	"example.com/myapp/internal/core/teams"
 )
 
-// Deps is what workers may use.
+// Deps is what jobs use.
 type Deps struct {
 	Database  *db.Database
+	Mail      *mail.Mailer
+	PublicURL string
+}
+
+// Job is what the work of a feature receives.
+type Job struct {
+	Team      db.Team
+	TeamID    uuid.UUID
+	UserID    uuid.UUID // who caused the job, or uuid.Nil for a job at a fixed time
 	Mail      *mail.Mailer
 	PublicURL string
 }
@@ -27,15 +55,115 @@ type Deps struct {
 var (
 	registrations []func(*river.Workers, Deps)
 	scheduled     []*river.PeriodicJob
+	everyTeam     = map[string]river.JobArgs{}
 )
 
-// Register adds a worker. Call it from an init function in the file of the job.
-func Register(add func(*river.Workers, Deps)) { registrations = append(registrations, add) }
+// for whom a job works. It is stored with the job, outside its arguments.
+type owner struct {
+	TeamID uuid.UUID `json:"team_id"`
+	UserID uuid.UUID `json:"user_id"`
+}
 
-// Schedule runs a job repeatedly. Only one running copy of the app adds it each time.
-func Schedule(schedule river.PeriodicSchedule, args river.JobArgs) {
-	scheduled = append(scheduled, river.NewPeriodicJob(schedule,
+type worker[T river.JobArgs] struct {
+	river.WorkerDefaults[T]
+	work func(context.Context, *river.Job[T]) error
+}
+
+func (w *worker[T]) Work(ctx context.Context, job *river.Job[T]) error { return w.work(ctx, job) }
+
+// Register adds a job of a feature. Call it from an init function in the file of the job.
+func Register[T river.JobArgs](work func(ctx context.Context, job Job, args T) error) {
+	checkArguments[T]()
+	registrations = append(registrations, func(workers *river.Workers, deps Deps) {
+		river.AddWorker(workers, &worker[T]{work: func(ctx context.Context, job *river.Job[T]) error {
+			var of owner
+			if err := json.Unmarshal(job.Metadata, &of); err != nil || of.TeamID == uuid.Nil {
+				return river.JobCancel(errors.New("this job has no team"))
+			}
+			return work(ctx, Job{
+				Team: deps.Database.Team(of.TeamID, of.UserID), TeamID: of.TeamID, UserID: of.UserID,
+				Mail: deps.Mail, PublicURL: deps.PublicURL,
+			}, job.Args)
+		}})
+	})
+}
+
+// RegisterCore adds a job of core itself, which works outside the teams, and runs it at fixed times.
+func RegisterCore[T river.JobArgs](when river.PeriodicSchedule, args T, work func(context.Context, *db.Database, T) error) {
+	register(work)
+	schedule(when, args)
+}
+
+func register[T river.JobArgs](work func(context.Context, *db.Database, T) error) {
+	checkArguments[T]()
+	registrations = append(registrations, func(workers *river.Workers, deps Deps) {
+		river.AddWorker(workers, &worker[T]{work: func(ctx context.Context, job *river.Job[T]) error {
+			return work(ctx, deps.Database, job.Args)
+		}})
+	})
+}
+
+func init() { register(addForEveryTeam) }
+
+// EveryTeam runs a job of a feature at fixed times, once for each team.
+func EveryTeam(when river.PeriodicSchedule, args river.JobArgs) {
+	everyTeam[args.Kind()] = args
+	schedule(when, forEveryTeam{Job: jobKind(args.Kind())})
+}
+
+// Only one running copy of the app adds a scheduled job each time.
+func schedule(when river.PeriodicSchedule, args river.JobArgs) {
+	scheduled = append(scheduled, river.NewPeriodicJob(when,
 		func() (river.JobArgs, *river.InsertOpts) { return args, nil }, &river.PeriodicJobOpts{RunOnStart: true}))
+}
+
+type jobKind string
+
+// forEveryTeam adds one job for each team.
+type forEveryTeam struct {
+	Job jobKind `json:"job"`
+}
+
+func (forEveryTeam) Kind() string { return "for_every_team" }
+
+func addForEveryTeam(ctx context.Context, database *db.Database, args forEveryTeam) error {
+	job, known := everyTeam[string(args.Job)]
+	if !known {
+		return nil // an earlier version of the app had this job
+	}
+	_, err := db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) {
+		ids, err := teams.IDs(ctx, tx)
+		if err != nil {
+			return struct{}{}, err
+		}
+		client := river.ClientFromContext[pgx.Tx](ctx)
+		raw, _, _ := tx.ForJobs()
+		for _, id := range ids {
+			if err := insert(ctx, client, raw, job, owner{TeamID: id, UserID: uuid.Nil}); err != nil {
+				return struct{}{}, err
+			}
+		}
+		return struct{}{}, nil
+	})
+	return err
+}
+
+// checkArguments stops the app at the start when a job stores more than it may. Arguments stay
+// in the database after the job, so they are only IDs, numbers and times: the job looks up the rest.
+func checkArguments[T river.JobArgs]() {
+	allowed := map[reflect.Type]bool{
+		reflect.TypeFor[uuid.UUID](): true, reflect.TypeFor[time.Time](): true, reflect.TypeFor[bool](): true,
+		reflect.TypeFor[int](): true, reflect.TypeFor[int32](): true, reflect.TypeFor[int64](): true, reflect.TypeFor[jobKind](): true,
+	}
+	args := reflect.TypeFor[T]()
+	if args.Kind() != reflect.Struct {
+		panic(fmt.Sprintf("job %s: the arguments must be a struct", args))
+	}
+	for field := range args.Fields() {
+		if !allowed[field.Type] {
+			panic(fmt.Sprintf("job %s: %s cannot be in the arguments of a job, only IDs, numbers and times: look up the rest in the job", args, field.Name))
+		}
+	}
 }
 
 type Queue struct{ client *river.Client[pgx.Tx] }
@@ -59,9 +187,22 @@ func New(deps Deps) (*Queue, error) {
 	return &Queue{client}, nil
 }
 
-// Enqueue adds a job in the transaction of tx. The job runs only if the transaction is saved.
+// Enqueue adds a job in the transaction of tx, for the same team. The job runs only if the
+// transaction is saved.
 func (q *Queue) Enqueue(ctx context.Context, tx db.Tx, args river.JobArgs) error {
-	if _, err := q.client.InsertTx(ctx, tx.ForJobs(), args, nil); err != nil {
+	raw, team, user := tx.ForJobs()
+	if team == uuid.Nil {
+		return fmt.Errorf("add job %s: the transaction has no team", args.Kind())
+	}
+	return insert(ctx, q.client, raw, args, owner{TeamID: team, UserID: user})
+}
+
+func insert(ctx context.Context, client *river.Client[pgx.Tx], raw pgx.Tx, args river.JobArgs, of owner) error {
+	metadata, err := json.Marshal(of)
+	if err != nil {
+		return err
+	}
+	if _, err := client.InsertTx(ctx, raw, args, &river.InsertOpts{Metadata: metadata}); err != nil {
 		return fmt.Errorf("add job %s: %w", args.Kind(), err)
 	}
 	return nil

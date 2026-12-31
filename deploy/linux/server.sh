@@ -28,7 +28,7 @@ create_database() {
 BEGIN;
 CREATE ROLE ${database}_owner LOGIN CREATEDB PASSWORD '$owner';
 CREATE ROLE ${database}_app LOGIN PASSWORD '$app';
-CREATE ROLE ${database}_backup LOGIN PASSWORD '$backup';
+CREATE ROLE ${database}_backup LOGIN BYPASSRLS PASSWORD '$backup';
 GRANT pg_read_all_data TO ${database}_backup;
 COMMIT;
 CREATE DATABASE $database OWNER ${database}_owner;

@@ -5,10 +5,17 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ItemForm } from "./item-form";
 import type { Item } from "./queries";
 
+vi.mock("@/core/team", () => ({ useTeam: () => ({ id: "team-1", name: "Team", role: "member" }) }));
+
 const item: Item = {
   id: "0198c0de-0000-7000-8000-000000000001",
   name: "Old name",
   note: "",
+  quantity: 2,
+  unitPriceCents: 1050,
+  discountPercent: 0,
+  totalCents: 2100,
+  mayChange: true,
   version: 3,
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
@@ -39,11 +46,23 @@ test("sends the version that the change is based on", async () => {
   const name = screen.getByLabelText("Name");
   await userEvent.clear(name);
   await userEvent.type(name, "New name");
+  const price = screen.getByLabelText("Price");
+  expect(price).toHaveProperty("value", "10.50");
+  await userEvent.clear(price);
+  await userEvent.type(price, "4,35");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
   await vi.waitFor(() => expect(onDone).toHaveBeenCalled());
   expect(requests[0]?.method).toBe("PUT");
-  expect(await requests[0]?.json()).toEqual({ name: "New name", note: "", version: 3 });
+  expect(requests[0]?.url).toContain(`/api/v1/teams/team-1/items/${item.id}`);
+  expect(await requests[0]?.json()).toEqual({
+    name: "New name",
+    note: "",
+    quantity: 2,
+    unitPriceCents: 435,
+    discountPercent: 0,
+    version: 3,
+  });
 });
 
 test("shows a version conflict and keeps the form open", async () => {

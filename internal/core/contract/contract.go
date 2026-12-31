@@ -11,10 +11,12 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/google/uuid"
 	validator "github.com/oapi-codegen/nethttp-middleware"
 
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/server"
+	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/users"
 	"example.com/myapp/internal/gen/api"
 	"example.com/myapp/spec"
@@ -25,12 +27,13 @@ const MaxBodyBytes = 1 << 20
 
 var (
 	errUnauthenticated = errors.New("not signed in")
+	errNotMember       = errors.New("not a member of the team")
 	errForbidden       = errors.New("not allowed")
 )
 
 // NewHandler returns the handler for /api/. Each request passes these checks in
-// order: signed in (401), allowed (403), valid (400), and then the handler.
-func NewHandler(handlers api.StrictServerInterface, identify func(*http.Request) (context.Context, error)) (http.Handler, error) {
+// order: signed in (401), member of the team (404), allowed (403), valid (400), and then the handler.
+func NewHandler(handlers api.StrictServerInterface, database *db.Database, identify func(*http.Request) (context.Context, error)) (http.Handler, error) {
 	contract, err := Load()
 	if err != nil {
 		return nil, err
@@ -41,7 +44,7 @@ func NewHandler(handlers api.StrictServerInterface, identify func(*http.Request)
 	})
 	routes := api.HandlerWithOptions(strict, api.StdHTTPServerOptions{ErrorHandlerFunc: writeBadRequest})
 	checked := validator.OapiRequestValidatorWithOptions(contract, &validator.Options{
-		Options: openapi3filter.Options{AuthenticationFunc: checkAccess},
+		Options: openapi3filter.Options{AuthenticationFunc: checkAccess(database)},
 		ErrorHandlerWithOpts: func(_ context.Context, err error, w http.ResponseWriter, r *http.Request, opts validator.ErrorHandlerOpts) {
 			writeRefused(w, r, err, opts.StatusCode)
 		},
@@ -55,7 +58,7 @@ func NewHandler(handlers api.StrictServerInterface, identify func(*http.Request)
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
-		checked.ServeHTTP(w, r.WithContext(ctx))
+		checked.ServeHTTP(w, r.WithContext(teams.WithSeat(ctx)))
 	}), nil
 }
 
@@ -75,7 +78,7 @@ func Load() (*openapi3.T, error) {
 			switch level, _ := operation.Extensions["x-access"].(string); level {
 			case "public":
 				operation.Security = &openapi3.SecurityRequirements{}
-			case "user", "admin":
+			case "user", "member", "manager", "owner", "admin":
 				operation.Security = &openapi3.SecurityRequirements{{"session": []string{level}}}
 			default:
 				return nil, fmt.Errorf("%s %s has no valid access level", method, path)
@@ -85,17 +88,42 @@ func Load() (*openapi3.T, error) {
 	return contract, nil
 }
 
-func checkAccess(ctx context.Context, input *openapi3filter.AuthenticationInput) error {
-	actor, ok := users.ActorFrom(input.RequestValidationInput.Request.Context())
-	if !ok {
-		return errUnauthenticated
-	}
-	for _, level := range input.Scopes {
-		if level != "user" && !(level == "admin" && actor.IsAdmin()) {
-			return errForbidden
+// checkAccess decides who may call an operation. It leaves the member of the team for the handler.
+func checkAccess(database *db.Database) openapi3filter.AuthenticationFunc {
+	return func(ctx context.Context, input *openapi3filter.AuthenticationInput) error {
+		actor, ok := users.ActorFrom(ctx)
+		if !ok {
+			return errUnauthenticated
 		}
+		for _, level := range input.Scopes {
+			switch level {
+			case "user":
+			case "admin":
+				if !actor.IsAdmin() {
+					return errForbidden
+				}
+			case "member", "manager", "owner":
+				teamID, err := uuid.Parse(input.RequestValidationInput.PathParams["teamId"])
+				if err != nil {
+					return errNotMember
+				}
+				member, err := teams.Find(ctx, database, teamID, actor.UserID)
+				if errors.Is(err, db.ErrNotFound) {
+					return errNotMember
+				}
+				if err != nil {
+					return err
+				}
+				if !member.Role.AtLeast(teams.Role(level)) {
+					return errForbidden
+				}
+				teams.Sit(ctx, member)
+			default:
+				return errForbidden
+			}
+		}
+		return nil
 	}
-	return nil
 }
 
 // writeError turns the error of a handler into a Problem.
@@ -104,7 +132,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, db.ErrNotFound):
 		writeProblem(w, r, http.StatusNotFound, "not_found", "Not found", nil)
-	case errors.Is(err, users.ErrNotAdmin):
+	case errors.Is(err, teams.ErrNotAllowed):
 		writeProblem(w, r, http.StatusForbidden, "not_allowed", "You are not allowed to do this", nil)
 	case errors.Is(err, db.ErrBadCursor):
 		writeProblem(w, r, http.StatusBadRequest, "invalid_request", "The request is not valid", ptr(err.Error()))
@@ -123,13 +151,18 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 func writeRefused(w http.ResponseWriter, r *http.Request, err error, status int) {
 	var tooLarge *http.MaxBytesError
 	var invalid *openapi3.SchemaError
+	var access *openapi3filter.SecurityRequirementsError
 	switch {
 	case errors.Is(err, errUnauthenticated):
 		writeProblem(w, r, http.StatusUnauthorized, "not_signed_in", "Sign in first", nil)
+	case errors.Is(err, errNotMember):
+		writeProblem(w, r, http.StatusNotFound, "not_found", "Not found", nil)
 	case errors.Is(err, errForbidden):
 		writeProblem(w, r, http.StatusForbidden, "not_allowed", "You are not allowed to do this", nil)
 	case errors.As(err, &tooLarge):
 		writeProblem(w, r, http.StatusRequestEntityTooLarge, "too_large", "The request is too large", nil)
+	case errors.As(err, &access):
+		writeError(w, r, err) // the access check itself failed
 	case status == http.StatusNotFound:
 		writeProblem(w, r, status, "not_found", "Not found", nil)
 	case status == http.StatusMethodNotAllowed:

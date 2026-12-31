@@ -12,13 +12,12 @@ import (
 	"github.com/google/uuid"
 )
 
-const countAllItems = `-- name: CountAllItems :one
-SELECT count(*) FROM items
+const countItems = `-- name: CountItems :one
+SELECT count(*) FROM items WHERE strpos(lower(name), lower($1::text)) > 0
 `
 
-// for administrators
-func (q *Queries) CountAllItems(ctx context.Context) (int64, error) {
-	row := q.db.QueryRow(ctx, countAllItems)
+func (q *Queries) CountItems(ctx context.Context, search string) (int64, error) {
+	row := q.db.QueryRow(ctx, countItems, search)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -26,34 +25,42 @@ func (q *Queries) CountAllItems(ctx context.Context) (int64, error) {
 
 const createItem = `-- name: CreateItem :one
 
-INSERT INTO items (id, owner_id, name, note, version, created_at, updated_at)
-VALUES ($1, $2, $3, $4, 1, $5, $5)
-RETURNING id, owner_id, name, note, version, created_at, updated_at
+INSERT INTO items (id, name, note, quantity, unit_price_cents, discount_percent, version, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $7)
+RETURNING team_id, id, name, note, quantity, unit_price_cents, discount_percent, created_by, version, created_at, updated_at
 `
 
 type CreateItemParams struct {
-	ID      uuid.UUID
-	OwnerID uuid.UUID
-	Name    string
-	Note    string
-	Now     time.Time
+	ID              uuid.UUID
+	Name            string
+	Note            string
+	Quantity        int32
+	UnitPriceCents  int64
+	DiscountPercent int32
+	Now             time.Time
 }
 
 // owns: items
 func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (Item, error) {
 	row := q.db.QueryRow(ctx, createItem,
 		arg.ID,
-		arg.OwnerID,
 		arg.Name,
 		arg.Note,
+		arg.Quantity,
+		arg.UnitPriceCents,
+		arg.DiscountPercent,
 		arg.Now,
 	)
 	var i Item
 	err := row.Scan(
+		&i.TeamID,
 		&i.ID,
-		&i.OwnerID,
 		&i.Name,
 		&i.Note,
+		&i.Quantity,
+		&i.UnitPriceCents,
+		&i.DiscountPercent,
+		&i.CreatedBy,
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
@@ -62,16 +69,11 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (Item, e
 }
 
 const deleteItem = `-- name: DeleteItem :execrows
-DELETE FROM items WHERE id = $1 AND owner_id = $2
+DELETE FROM items WHERE id = $1
 `
 
-type DeleteItemParams struct {
-	ID      uuid.UUID
-	OwnerID uuid.UUID
-}
-
-func (q *Queries) DeleteItem(ctx context.Context, arg DeleteItemParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteItem, arg.ID, arg.OwnerID)
+func (q *Queries) DeleteItem(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteItem, id)
 	if err != nil {
 		return 0, err
 	}
@@ -79,60 +81,70 @@ func (q *Queries) DeleteItem(ctx context.Context, arg DeleteItemParams) (int64, 
 }
 
 const getItem = `-- name: GetItem :one
-SELECT id, owner_id, name, note, version, created_at, updated_at FROM items WHERE id = $1 AND owner_id = $2
+SELECT items.team_id, items.id, items.name, items.note, items.quantity, items.unit_price_cents, items.discount_percent, items.created_by, items.version, items.created_at, items.updated_at, users.name AS author_name FROM items
+LEFT JOIN users ON users.id = items.created_by
+WHERE items.id = $1
 `
 
-type GetItemParams struct {
-	ID      uuid.UUID
-	OwnerID uuid.UUID
+type GetItemRow struct {
+	Item       Item
+	AuthorName *string
 }
 
-func (q *Queries) GetItem(ctx context.Context, arg GetItemParams) (Item, error) {
-	row := q.db.QueryRow(ctx, getItem, arg.ID, arg.OwnerID)
-	var i Item
+// LEFT JOIN, because Postgres hides authors who left the team.
+func (q *Queries) GetItem(ctx context.Context, id uuid.UUID) (GetItemRow, error) {
+	row := q.db.QueryRow(ctx, getItem, id)
+	var i GetItemRow
 	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.Name,
-		&i.Note,
-		&i.Version,
-		&i.CreatedAt,
-		&i.UpdatedAt,
+		&i.Item.TeamID,
+		&i.Item.ID,
+		&i.Item.Name,
+		&i.Item.Note,
+		&i.Item.Quantity,
+		&i.Item.UnitPriceCents,
+		&i.Item.DiscountPercent,
+		&i.Item.CreatedBy,
+		&i.Item.Version,
+		&i.Item.CreatedAt,
+		&i.Item.UpdatedAt,
+		&i.AuthorName,
 	)
 	return i, err
 }
 
-const listAllItems = `-- name: ListAllItems :many
-SELECT items.id, items.owner_id, items.name, items.note, items.version, items.created_at, items.updated_at, users.email AS owner_email FROM items
-JOIN users ON users.id = items.owner_id
+const listItems = `-- name: ListItems :many
+SELECT items.team_id, items.id, items.name, items.note, items.quantity, items.unit_price_cents, items.discount_percent, items.created_by, items.version, items.created_at, items.updated_at, users.name AS author_name FROM items
+LEFT JOIN users ON users.id = items.created_by
+WHERE strpos(lower(items.name), lower($1::text)) > 0
 ORDER BY
-  CASE WHEN $1::text = 'name' AND NOT $2::boolean THEN lower(items.name) END ASC,
-  CASE WHEN $1::text = 'name' AND $2::boolean THEN lower(items.name) END DESC,
-  CASE WHEN $1::text = 'owner' AND NOT $2::boolean THEN lower(users.email) END ASC,
-  CASE WHEN $1::text = 'owner' AND $2::boolean THEN lower(users.email) END DESC,
-  CASE WHEN $1::text = 'createdAt' AND NOT $2::boolean THEN items.created_at END ASC,
-  CASE WHEN $1::text = 'createdAt' AND $2::boolean THEN items.created_at END DESC,
+  CASE WHEN $2::text = 'name' AND NOT $3::boolean THEN lower(items.name) END ASC,
+  CASE WHEN $2::text = 'name' AND $3::boolean THEN lower(items.name) END DESC,
+  CASE WHEN $2::text = 'author' AND NOT $3::boolean THEN lower(users.name) END ASC,
+  CASE WHEN $2::text = 'author' AND $3::boolean THEN lower(users.name) END DESC,
+  CASE WHEN $2::text = 'createdAt' AND NOT $3::boolean THEN items.created_at END ASC,
+  CASE WHEN $2::text = 'createdAt' AND $3::boolean THEN items.created_at END DESC,
   items.id
-LIMIT $3 OFFSET $4
+LIMIT $4 OFFSET $5
 `
 
-type ListAllItemsParams struct {
+type ListItemsParams struct {
+	Search     string
 	Sort       string
 	Descending bool
 	MaxRows    int32
 	SkipRows   int32
 }
 
-type ListAllItemsRow struct {
+type ListItemsRow struct {
 	Item       Item
-	OwnerEmail string
+	AuthorName *string
 }
 
-// A sortable table: one CASE per column and direction. The id at the end keeps
-// the order stable when values are equal.
-// for administrators
-func (q *Queries) ListAllItems(ctx context.Context, arg ListAllItemsParams) ([]ListAllItemsRow, error) {
-	rows, err := q.db.Query(ctx, listAllItems,
+// One CASE per column and direction. The id at the end keeps the order stable when values
+// are equal.
+func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]ListItemsRow, error) {
+	rows, err := q.db.Query(ctx, listItems,
+		arg.Search,
 		arg.Sort,
 		arg.Descending,
 		arg.MaxRows,
@@ -142,18 +154,22 @@ func (q *Queries) ListAllItems(ctx context.Context, arg ListAllItemsParams) ([]L
 		return nil, err
 	}
 	defer rows.Close()
-	items := []ListAllItemsRow{}
+	items := []ListItemsRow{}
 	for rows.Next() {
-		var i ListAllItemsRow
+		var i ListItemsRow
 		if err := rows.Scan(
+			&i.Item.TeamID,
 			&i.Item.ID,
-			&i.Item.OwnerID,
 			&i.Item.Name,
 			&i.Item.Note,
+			&i.Item.Quantity,
+			&i.Item.UnitPriceCents,
+			&i.Item.DiscountPercent,
+			&i.Item.CreatedBy,
 			&i.Item.Version,
 			&i.Item.CreatedAt,
 			&i.Item.UpdatedAt,
-			&i.OwnerEmail,
+			&i.AuthorName,
 		); err != nil {
 			return nil, err
 		}
@@ -165,88 +181,37 @@ func (q *Queries) ListAllItems(ctx context.Context, arg ListAllItemsParams) ([]L
 	return items, nil
 }
 
-const listItems = `-- name: ListItems :many
-SELECT id, owner_id, name, note, version, created_at, updated_at FROM items
-WHERE owner_id = $1
-  AND (created_at, id) < ($2::timestamptz, $3::uuid)
-ORDER BY created_at DESC, id DESC
-LIMIT $4
-`
-
-type ListItemsParams struct {
-	OwnerID         uuid.UUID
-	BeforeCreatedAt time.Time
-	BeforeID        uuid.UUID
-	MaxRows         int32
-}
-
-func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]Item, error) {
-	rows, err := q.db.Query(ctx, listItems,
-		arg.OwnerID,
-		arg.BeforeCreatedAt,
-		arg.BeforeID,
-		arg.MaxRows,
-	)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []Item{}
-	for rows.Next() {
-		var i Item
-		if err := rows.Scan(
-			&i.ID,
-			&i.OwnerID,
-			&i.Name,
-			&i.Note,
-			&i.Version,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const updateItem = `-- name: UpdateItem :one
+const updateItem = `-- name: UpdateItem :execrows
 UPDATE items
-SET name = $1, note = $2, version = version + 1, updated_at = $3
-WHERE id = $4 AND owner_id = $5 AND version = $6
-RETURNING id, owner_id, name, note, version, created_at, updated_at
+SET name = $1, note = $2, quantity = $3, unit_price_cents = $4,
+  discount_percent = $5, version = version + 1, updated_at = $6
+WHERE id = $7 AND version = $8
 `
 
 type UpdateItemParams struct {
-	Name    string
-	Note    string
-	Now     time.Time
-	ID      uuid.UUID
-	OwnerID uuid.UUID
-	Version int32
+	Name            string
+	Note            string
+	Quantity        int32
+	UnitPriceCents  int64
+	DiscountPercent int32
+	Now             time.Time
+	ID              uuid.UUID
+	Version         int32
 }
 
-func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (Item, error) {
-	row := q.db.QueryRow(ctx, updateItem,
+func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateItem,
 		arg.Name,
 		arg.Note,
+		arg.Quantity,
+		arg.UnitPriceCents,
+		arg.DiscountPercent,
 		arg.Now,
 		arg.ID,
-		arg.OwnerID,
 		arg.Version,
 	)
-	var i Item
-	err := row.Scan(
-		&i.ID,
-		&i.OwnerID,
-		&i.Name,
-		&i.Note,
-		&i.Version,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

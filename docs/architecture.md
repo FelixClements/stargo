@@ -1,0 +1,76 @@
+# How the app works
+
+For everybody who changes the app. `AGENTS.md` has the steps and the rules, and [production.md](production.md) explains how to run it.
+
+## One request
+
+What happens when somebody saves an item:
+
+1. The page calls `PUT /api/v1/teams/{teamId}/items/{id}` through the client in `web/src/core/client.ts`. Its types come from the contract, so a wrong address or field does not compile.
+2. `internal/core/server` gives the request an ID, sets the security headers and refuses requests from other websites.
+3. `internal/core/contract` holds the request to the contract, in this order: signed in (401), member of the team (404), high enough role (403), valid request (400). It leaves the member for the handler.
+4. The handler in `internal/features/items/handlers.go` asks `teams.Current(ctx)` who this is, and starts a transaction for that team with `db.InTx`.
+5. In that transaction, the handler uses the functions in `store.go` for data and those in `rules.go` for decisions. If one of them returns an error, nothing is saved.
+6. `internal/core/contract` turns an error into an answer that the page can show. `db.ErrNotFound` becomes 404, `teams.ErrNotAllowed` 403, and a `db.VersionConflictError` 409. Other errors become 500, and only the log says why.
+
+## Core and features
+
+`internal/core` and `web/src/core` came with the app: sign-in, teams, the database, jobs, email. `internal/features` and `web/src/features` are what the app is about. Features use core, and core never uses a feature. `internal/app` puts them together, and `internal/app/features.go` is the list of features.
+
+A feature uses another feature only through its exported functions, with the same `tx`. Its queries are in a folder that Go closes for the others.
+
+## Teams
+
+Every record of a feature belongs to a team. Somebody who works alone is a team of one.
+
+| Role | In code | May |
+|---|---|---|
+| Owner | `teams.RoleOwner` | Everything of a manager. Each team has at least one |
+| Manager | `teams.RoleManager` | Everything of a member, and in the example also change the items of others |
+| Member | `teams.RoleMember` | Use the features |
+
+`@access(Access.manager)` in the contract is for operations that a member may never do. A rule that depends on the record, such as "only the author or a manager", is in `rules.go`. The administrator of the app is not a role in a team, and gives no access to the data of teams.
+
+### Why one team cannot see the data of another
+
+Postgres checks this for every row, with a policy on each table (row-level security):
+
+- `db.InTx` tells Postgres which team and user the transaction is for. The policy compares `team_id` with that team. A query without a filter returns only the records of the team, and so does a wrong one.
+- A new record gets the team and the author by itself: `DEFAULT app_team()` and `DEFAULT app_user()`.
+- References between tables of features include `team_id`, so they cannot point to a record of another team.
+- The app signs in to Postgres with a user that does not own the tables and cannot skip the policies. It refuses to start with another kind of user. Migrations use the owner, which the policies do not limit.
+- Core has transactions of its own (`db.InCore`), for users, sessions and teams. The tables of features are empty in those. The linter keeps features away from them.
+- `internal/core/db/catalog_test.go` reads the structure of the migrated database. It fails when a table lacks one of these protections, or when a view or function goes around them.
+
+In the transaction of a team, `users` and `team_members` have only the people of that team.
+
+## A table of a feature
+
+```sql
+CREATE TABLE invoices (
+    team_id     uuid NOT NULL DEFAULT app_team() REFERENCES teams (id) ON DELETE CASCADE,
+    id          uuid NOT NULL,
+    customer_id uuid NOT NULL,
+    created_by  uuid DEFAULT app_user() REFERENCES users (id) ON DELETE SET NULL,
+    PRIMARY KEY (team_id, id),
+    FOREIGN KEY (team_id, customer_id) REFERENCES customers
+);
+CREATE INDEX invoices_customer ON invoices (team_id, customer_id);
+SELECT separate_teams('invoices');
+```
+
+A reference that may become empty needs `ON DELETE SET NULL (customer_id)`, with the column. A view needs `WITH (security_invoker = true)`.
+
+## Jobs
+
+A job is saved in the transaction of the change that causes it, and remembers the team and the user of that transaction. It runs later, for the same team, with `db.InTx(ctx, job.Team, ...)`. A job at a fixed time runs once for each team. A job that fails is tried again, so it can run twice.
+
+## What is generated
+
+| From | Made |
+|---|---|
+| `internal/**/*.tsp` | `spec/openapi.yaml`, `internal/gen/api` for the server, `web/src/core/schema.gen.ts` for the pages |
+| `internal/**/*.sql` and `db/migrations` | Go code for the queries, in `internal/queries` next to them |
+| `web/src/routes` | `web/src/routeTree.gen.ts` |
+
+`make generate` makes all of it again. The files are in Git, so that you can read them.

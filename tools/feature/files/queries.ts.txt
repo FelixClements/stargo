@@ -1,37 +1,42 @@
 import { infiniteQueryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type Schemas, unwrap } from "@/core/client";
+import { useTeam } from "@/core/team";
 
 export type [[.Type]] = Schemas["[[.Type]]"];
 export type [[.Type]]Fields = Schemas["[[.Type]]Fields"];
 
-export const [[.Vars]]Query = infiniteQueryOptions({
-  queryKey: ["[[.Path]]"],
-  queryFn: ({ pageParam }) => unwrap(api.GET("/api/v1/[[.Path]]", { params: { query: { cursor: pageParam } } })),
-  initialPageParam: undefined as string | undefined,
-  getNextPageParam: (page) => page.nextCursor,
-});
+export const [[.Vars]]Query = (teamId: string) =>
+  infiniteQueryOptions({
+    queryKey: ["[[.Path]]", teamId],
+    queryFn: ({ pageParam }) =>
+      unwrap(api.GET("/api/v1/teams/{teamId}/[[.Path]]", { params: { path: { teamId }, query: { cursor: pageParam } } })),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor,
+  });
 
 /** Creates a record, or changes it when `current` is given. */
 export function useSave[[.Type]](current?: [[.Type]]) {
   const client = useQueryClient();
+  const { id: teamId } = useTeam();
   return useMutation({
     mutationFn: (fields: [[.Type]]Fields) =>
       current
         ? unwrap(
-            api.PUT("/api/v1/[[.Path]]/{id}", {
-              params: { path: { id: current.id } },
+            api.PUT("/api/v1/teams/{teamId}/[[.Path]]/{id}", {
+              params: { path: { teamId, id: current.id } },
               body: { ...fields, version: current.version },
             }),
           )
-        : unwrap(api.POST("/api/v1/[[.Path]]", { body: fields })),
+        : unwrap(api.POST("/api/v1/teams/{teamId}/[[.Path]]", { params: { path: { teamId } }, body: fields })),
     onSettled: () => client.invalidateQueries({ queryKey: ["[[.Path]]"] }),
   });
 }
 
 export function useDelete[[.Type]]() {
   const client = useQueryClient();
+  const { id: teamId } = useTeam();
   return useMutation({
-    mutationFn: (id: string) => unwrap(api.DELETE("/api/v1/[[.Path]]/{id}", { params: { path: { id } } })),
+    mutationFn: (id: string) => unwrap(api.DELETE("/api/v1/teams/{teamId}/[[.Path]]/{id}", { params: { path: { teamId, id } } })),
     onSettled: () => client.invalidateQueries({ queryKey: ["[[.Path]]"] }),
   });
 }

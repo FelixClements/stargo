@@ -30,15 +30,16 @@ setup=$(git log -1 --format=%H --diff-filter=D "${head:-HEAD}" -- template/setup
 
 # These decide what the checks do.
 protected=(.github .claude .codex Makefile scripts .golangci.yml .gitleaks.toml
-  internal/guard internal/core/testdb internal/app/contract_test.go internal/app/ownership_exemptions_test.go
+  internal/guard internal/core/testdb internal/apptest internal/app/contract_test.go internal/core/db/db_test.go internal/core/db/catalog_test.go
   spec/lib/access.js spec/lib/access.tsp spec/finish.js spec/tspconfig.yaml
   web/.oxlintrc.json web/knip.json web/vite.config.ts web/tsconfig.json web/tsconfig.app.json)
 protected+=(template/mistakes.py template/size.sh template/test-setup.sh template/new-app/.github) # template-only
-# These decide who gets in and what somebody may do. Core is all of that.
-security=(internal/core internal/app/app.go cmd/app/main.go ':!*_test.go' ':!internal/core/internal/queries')
+# These decide who gets in and what somebody may do, and they are not held to one team.
+security=(internal/core internal/app cmd ':!internal/app/features.go' ':!*_test.go' ':!internal/core/internal/queries' ':!internal/core/testdb')
 tests=('*_test.go' '*.test.ts' '*.test.tsx' '*.spec.ts')
 
-changed() { git diff --name-only --no-renames --diff-filter="$1" "$base" ${head:+"$head"} -- "${@:2}"; }
+changed() { git diff --name-only --no-renames --diff-filter="$1" "$base" ${head:+"$head"} -- "${@:2}"
+  [[ -n $head || $1 != *A* ]] || git ls-files --others --exclude-standard -- "${@:2}"; }
 # search <commit, or nothing for the files> <options and pattern of git grep> -- <paths>
 search() { local commit=$1; shift; local options=(); while [[ $1 != -- ]]; do options+=("$1"); shift; done
   if [[ -n $commit ]]; then git grep "${options[@]}" "$commit" "$@"; else git grep --untracked "${options[@]}" "$@"; fi || true; }
@@ -54,25 +55,25 @@ done | sort -u; }
 queries() { if [[ -n $1 ]]; then git show "$1:./sqlc.yaml" 2>/dev/null; else cat sqlc.yaml; fi |
   sed -E '/^  - \{ <<: \*package, queries: internal\/features\/([a-z0-9]+), gen: \{ go: \{ <<: \*go, out: internal\/features\/\1\/internal\/queries \} \} \}$/d'; }
 # How often each test file checks something, without comments: file:count
-assertions() { search "$1" -cE '^[^/]*(\.want\(|\bt\.(Error|Fatal)|\bexpect\()' -- "${tests[@]}" | sed "s/^${1:-:}://" | sort; }
+assertions() { search "$1" -cE '^[^/]*(\.[wW]ant\(|\bt\.(Error|Fatal)|\bexpect\()' -- "${tests[@]}" | sed "s/^${1:-:}://" | sort; }
 
 report() {
   changed MD "${protected[@]}" | sed 's/^/- check or its settings changed: /'
   [[ $(queries "$base") == "$(queries "$head")" ]] || echo "- check or its settings changed: sqlc.yaml"
-  changed MD "${security[@]}" | sed 's/^/- security code changed: /'
+  changed AMD "${security[@]}" | sed 's/^/- security code changed: /'
   changed M db/migrations | sed 's/^/- old migration changed: add a new one instead of changing /'
   changed D db/migrations | sed 's/^/- migration removed: /'
-  comm -23 <(search "$base" -hoE 'func Test\w+|ownership\["\w+"\]|\b(it|test)\("[^"]+"' -- "${tests[@]}" | sort -u) \
-    <(search "$head" -hoE 'func Test\w+|ownership\["\w+"\]|\b(it|test)\("[^"]+"' -- "${tests[@]}" | sort -u) | sed 's/^/- test removed: /'
+  comm -23 <(search "$base" -hoE 'func Test\w+|\b(it|test)\("[^"]+"' -- "${tests[@]}" | sort -u) \
+    <(search "$head" -hoE 'func Test\w+|\b(it|test)\("[^"]+"' -- "${tests[@]}" | sort -u) | sed 's/^/- test removed: /'
   join -t : -a 1 <(assertions "$base") <(assertions "$head") | awk -F : '$3 + 0 < $2 { print "- test checks less than before: " $1 }'
   join <(access "$base") <(access "$head") |
-    awk '{ rank["public"] = 0; rank["user"] = 1; rank["admin"] = 2 } rank[$3] < rank[$2] { print "- access lowered: " $1 " from " $2 " to " $3 }'
+    awk '{ split("public user member manager owner admin", levels); for (i in levels) rank[levels[i]] = i } rank[$3] < rank[$2] { print "- access lowered: " $1 " from " $2 " to " $3 }'
   comm -13 <(access "$base") <(access "$head") | awk '$2 == "public" { print "- everybody can use this without signing in: " $1 }'
-  join -v 1 <(access "$base") <(access "$head") | awk '$2 == "admin" { print "- operation for administrators removed or renamed: " $1 }'
+  join -v 1 <(access "$base") <(access "$head") | awk '$2 ~ /^(manager|owner|admin)$/ { print "- operation removed or renamed that only level " $2 " could use: " $1 }'
   comm -13 <(dependencies "$base") <(dependencies "$head") | sed 's/^/- dependency added: /'
   # Reasons that somebody wrote to get past a check.
-  comm -13 <(search "$base" -hE '^-- (risky|all users):' -- '*.sql' | sort -u) \
-    <(search "$head" -hE '^-- (risky|all users):' -- '*.sql' | sort -u) | sed 's/^/- exception added: /'
+  comm -13 <(search "$base" -hE '^-- risky:' -- '*.sql' | sort -u) \
+    <(search "$head" -hE '^-- risky:' -- '*.sql' | sort -u) | sed 's/^/- exception added: /'
 }
 
 found=$(report | sort -u)
