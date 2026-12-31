@@ -55,7 +55,8 @@ step "API answers complete" response_fields
 step "Unused Go code" unused_go
 step "Go tests" go test ${RACE:+-race} ./...
 step "TypeScript types" web tsc -b --noEmit
-step "TypeScript lint" web oxlint --type-aware --deny-warnings --report-unused-disable-directives src
+# On GitHub, the standard format leaves out what to do.
+step "TypeScript lint" web oxlint --format=default --type-aware --deny-warnings --report-unused-disable-directives src
 step "Unused frontend code" web knip --no-progress --include files,exports,dependencies
 step "Frontend tests" web vitest run --passWithNoTests
 step "Old migrations" old_migrations
