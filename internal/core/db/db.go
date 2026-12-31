@@ -1,8 +1,9 @@
 // Package db opens the database, runs the migrations and starts every transaction.
 //
-// All queries are in .sql files next to the code that uses them, and run in a transaction:
+// Each transaction belongs to one team, and Postgres itself refuses the records of all
+// others. All queries are in .sql files next to the code that uses them:
 //
-//	item, err := db.InTx(ctx, database, func(tx db.Tx) (Item, error) { return get(ctx, tx, id) })
+//	item, err := db.InTx(ctx, member.Team, func(tx db.Tx) (item, error) { return get(ctx, tx, id) })
 package db
 
 import (
@@ -12,8 +13,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -27,11 +31,28 @@ import (
 	"example.com/myapp/internal/core/config"
 )
 
-// Database is the whole database. Queries go through InTx.
+// Database is the whole database. Only core has it. A feature gets a Team.
 type Database struct{ pool *pgxpool.Pool }
 
+// Team is the part of the database that belongs to one team, for one user. Handlers get it
+// from teams.Current, and jobs from the job.
+type Team struct {
+	database *Database
+	id, user uuid.UUID
+	busy     *atomic.Bool
+}
+
+// Team does not check that the user is a member. Only the access check of the API and the
+// job queue call it.
+func (d *Database) Team(team, user uuid.UUID) Team {
+	return Team{database: d, id: team, user: user, busy: &atomic.Bool{}}
+}
+
 // Tx is a transaction. Only the generated code of sqlc and the job queue use its methods.
-type Tx struct{ raw pgx.Tx }
+type Tx struct {
+	raw        pgx.Tx
+	team, user uuid.UUID // zero in a transaction of core
+}
 
 func (tx Tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	return tx.raw.Exec(ctx, sql, args...)
@@ -45,31 +66,52 @@ func (tx Tx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	return tx.raw.QueryRow(ctx, sql, args...)
 }
 
-// ForJobs is for the job queue, which adds jobs in the same transaction.
-func (tx Tx) ForJobs() pgx.Tx { return tx.raw }
+// ForJobs is for the job queue, which adds jobs in the same transaction, for the same team and user.
+func (tx Tx) ForJobs() (raw pgx.Tx, team, user uuid.UUID) { return tx.raw, tx.team, tx.user }
 
-// InTx runs fn in one transaction. When fn returns an error, nothing is saved, including
-// jobs added in it.
-func InTx[T any](ctx context.Context, database *Database, fn func(tx Tx) (T, error)) (T, error) {
+// InTx runs fn in one transaction that reaches only the records of the team. When fn returns
+// an error, nothing is saved, including jobs added in it.
+func InTx[T any](ctx context.Context, team Team, fn func(tx Tx) (T, error)) (T, error) {
+	var none T
+	if team.database == nil || team.id == uuid.Nil {
+		return none, errors.New("a transaction needs a team")
+	}
+	// A second transaction would save its changes also when the first one fails.
+	if !team.busy.CompareAndSwap(false, true) {
+		return none, errors.New("InTx inside InTx: use the tx of the first one for everything")
+	}
+	defer team.busy.Store(false)
+	begin := "begin; set local app.team_id = '" + team.id.String() + "'"
+	if team.user != uuid.Nil {
+		begin += "; set local app.user_id = '" + team.user.String() + "'"
+	}
+	return run(ctx, team.database, begin, Tx{raw: nil, team: team.id, user: team.user}, fn)
+}
+
+// InCore is for core itself: it reaches users, sessions and teams, but no records of features.
+func InCore[T any](ctx context.Context, database *Database, fn func(tx Tx) (T, error)) (T, error) {
+	return run(ctx, database, "begin; set local app.core = 'on'", Tx{raw: nil, team: uuid.Nil, user: uuid.Nil}, fn)
+}
+
+func run[T any](ctx context.Context, database *Database, begin string, tx Tx, fn func(tx Tx) (T, error)) (T, error) {
 	var result T
-	err := pgx.BeginFunc(ctx, database.pool, func(raw pgx.Tx) error {
+	err := pgx.BeginTxFunc(ctx, database.pool, pgx.TxOptions{BeginQuery: begin}, func(raw pgx.Tx) error {
+		tx.raw = raw
 		var err error
-		result, err = fn(Tx{raw})
+		result, err = fn(tx)
 		return err
 	})
 	return result, err
 }
 
-type Config struct {
-	// URL is what the running app uses.
-	URL string
-	// MigrateURL belongs to the role that owns the tables. By default the same as URL.
-	MigrateURL string
-}
+// LoadConfig returns the address of the database for the running app.
+func LoadConfig(env *config.Env) string { return env.Required("DATABASE_URL") }
 
-func LoadConfig(env *config.Env) Config {
-	url := env.Required("DATABASE_URL")
-	return Config{URL: url, MigrateURL: env.Optional("MIGRATE_DATABASE_URL", url)}
+// MigrateConfig has two roles: one owns the tables, and the other one is for the running app.
+type MigrateConfig struct{ OwnerURL, AppURL string }
+
+func LoadMigrateConfig(env *config.Env) MigrateConfig {
+	return MigrateConfig{OwnerURL: env.Required("MIGRATE_DATABASE_URL"), AppURL: env.Required("DATABASE_URL")}
 }
 
 // Open connects to the database.
@@ -102,9 +144,9 @@ func migrations(sqlDB *sql.DB) (*goose.Provider, error) {
 }
 
 // Migrate brings the tables of the app and of the job queue up to date. Then it
-// gives the role in Config.URL access to the data, but not to the schema.
-func Migrate(ctx context.Context, config Config) error {
-	owner, err := Open(ctx, config.MigrateURL)
+// gives the role of the running app access to the data, but not to the schema.
+func Migrate(ctx context.Context, config MigrateConfig) error {
+	owner, err := Open(ctx, config.OwnerURL)
 	if err != nil {
 		return err
 	}
@@ -131,28 +173,53 @@ func Migrate(ctx context.Context, config Config) error {
 	if _, err := jobTables.Migrate(ctx, rivermigrate.DirectionUp, nil); err != nil {
 		return fmt.Errorf("migrate job tables: %w", err)
 	}
-	return grantToAppRole(ctx, owner.pool, config)
+	return grantToAppRole(ctx, owner.pool, config.AppURL)
 }
 
-func grantToAppRole(ctx context.Context, pool *pgxpool.Pool, config Config) error {
-	appConfig, err := pgx.ParseConfig(config.URL)
+// Only tables that separate the teams, views that follow the same rules, and the job queue.
+const grants = `DO $$
+DECLARE
+    role text := %s;
+    target regclass;
+BEGIN
+    EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA public FROM %%I', role);
+    EXECUTE format('GRANT USAGE ON SCHEMA public TO %%I', role);
+    EXECUTE format('GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO %%I', role);
+    FOR target IN SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND (relrowsecurity
+        OR relname LIKE 'river\_%%' AND relkind = 'r' OR relkind = 'v' AND reloptions && '{security_invoker=true,security_invoker=on}') LOOP
+        EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %%s TO %%I', target, role);
+    END LOOP;
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE ON river_migration FROM %%I', role);
+    EXECUTE format('GRANT SELECT ON goose_db_version TO %%I', role);
+END $$`
+
+func grantToAppRole(ctx context.Context, pool *pgxpool.Pool, appURL string) error {
+	app, err := pgx.ParseConfig(appURL)
 	if err != nil {
 		return errors.New("DATABASE_URL is not a valid Postgres address")
 	}
-	if appConfig.User == pool.Config().ConnConfig.User {
-		slog.WarnContext(ctx, "the app uses the owner role of the database; a separate role in MIGRATE_DATABASE_URL is safer")
-		return nil
+	if app.User == pool.Config().ConnConfig.User {
+		return errors.New("DATABASE_URL and MIGRATE_DATABASE_URL must have different users: the owner of the tables can read the data of every team")
 	}
-	role := pgx.Identifier{appConfig.User}.Sanitize()
-	for _, statement := range []string{
-		"GRANT USAGE ON SCHEMA public TO " + role,
-		"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO " + role,
-		"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO " + role,
-		"REVOKE INSERT, UPDATE, DELETE ON goose_db_version, river_migration FROM " + role,
-	} {
-		if _, err := pool.Exec(ctx, statement); err != nil {
-			return fmt.Errorf("grant access to the app role: %w", err)
-		}
+	name := "'" + strings.ReplaceAll(app.User, "'", "''") + "'"
+	if _, err := pool.Exec(ctx, fmt.Sprintf(grants, name)); err != nil {
+		return fmt.Errorf("grant access to the app role: %w", err)
+	}
+	return nil
+}
+
+// CheckRole returns an error when Postgres would not keep the teams apart for this role.
+func (d *Database) CheckRole(ctx context.Context) error {
+	var powerful, owner bool
+	err := d.pool.QueryRow(ctx, `SELECT
+		EXISTS (SELECT FROM pg_roles WHERE (rolsuper OR rolbypassrls) AND pg_has_role(current_user, oid, 'MEMBER')),
+		EXISTS (SELECT FROM pg_class WHERE relnamespace = 'public'::regnamespace AND pg_has_role(current_user, relowner, 'MEMBER'))
+	`).Scan(&powerful, &owner)
+	if err != nil {
+		return fmt.Errorf("check database role: %w", err)
+	}
+	if powerful || owner {
+		return errors.New("the user in DATABASE_URL can read the data of every team: use one that is not a superuser, does not own the tables and has no BYPASSRLS")
 	}
 	return nil
 }

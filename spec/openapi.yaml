@@ -5,14 +5,41 @@ info:
   version: 0.0.0
 tags: []
 paths:
-  /api/v1/admin/items:
+  /api/v1/me:
     get:
-      operationId: AdminItems_list
-      description: Items of all users, as a sortable table.
+      operationId: MeApi_get
+      description: The signed-in user and their teams.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Me'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: user
+  /api/v1/teams/{teamId}/items:
+    get:
+      operationId: Items_list
+      description: The items of the team, as a table.
       parameters:
+        - $ref: '#/components/parameters/InTeam'
         - $ref: '#/components/parameters/TableQuery.page'
         - $ref: '#/components/parameters/TableQuery.pageSize'
         - $ref: '#/components/parameters/TableQuery.direction'
+        - name: search
+          in: query
+          required: false
+          schema:
+            type: string
+            maxLength: 200
+          explode: false
         - name: sort
           in: query
           required: false
@@ -20,7 +47,7 @@ paths:
             type: string
             enum:
               - name
-              - owner
+              - author
               - createdAt
             default: createdAt
           explode: false
@@ -30,38 +57,18 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AdminItemTable'
+                $ref: '#/components/schemas/ItemTable'
         default:
           description: An unexpected error response.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
-      x-access: admin
-  /api/v1/items:
-    get:
-      operationId: Items_list
-      description: The user's own items, newest first.
-      parameters:
-        - $ref: '#/components/parameters/CursorQuery.cursor'
-        - $ref: '#/components/parameters/CursorQuery.limit'
-      responses:
-        '200':
-          description: The request has succeeded.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ItemList'
-        default:
-          description: An unexpected error response.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-      x-access: user
+      x-access: member
     post:
       operationId: Items_create
-      parameters: []
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
       responses:
         '201':
           description: The request has succeeded and a new resource has been created as a result.
@@ -81,11 +88,12 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ItemFields'
-      x-access: user
-  /api/v1/items/{id}:
+      x-access: member
+  /api/v1/teams/{teamId}/items/{id}:
     get:
       operationId: Items_get
       parameters:
+        - $ref: '#/components/parameters/InTeam'
         - name: id
           in: path
           required: true
@@ -105,10 +113,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
-      x-access: user
+      x-access: member
     put:
       operationId: Items_update
+      description: Only the author or a manager.
       parameters:
+        - $ref: '#/components/parameters/InTeam'
         - name: id
           in: path
           required: true
@@ -134,10 +144,12 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ItemUpdate'
-      x-access: user
+      x-access: member
     delete:
       operationId: Items_delete
+      description: Only the author or a manager.
       parameters:
+        - $ref: '#/components/parameters/InTeam'
         - name: id
           in: path
           required: true
@@ -153,48 +165,16 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
-      x-access: user
-  /api/v1/me:
-    get:
-      operationId: MeApi_get
-      description: The signed-in user.
-      parameters: []
-      responses:
-        '200':
-          description: The request has succeeded.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Me'
-        default:
-          description: An unexpected error response.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-      x-access: user
+      x-access: member
 components:
   parameters:
-    CursorQuery.cursor:
-      name: cursor
-      in: query
-      required: false
-      description: '`nextCursor` from the previous page. Do not build or read this value.'
+    InTeam:
+      name: teamId
+      in: path
+      required: true
       schema:
         type: string
-        maxLength: 200
-      explode: false
-    CursorQuery.limit:
-      name: limit
-      in: query
-      required: false
-      schema:
-        type: integer
-        format: int32
-        minimum: 1
-        maximum: 100
-        default: 50
-      explode: false
+        format: uuid
     TableQuery.direction:
       name: direction
       in: query
@@ -234,59 +214,37 @@ components:
       enum:
         - public
         - user
+        - member
+        - manager
+        - owner
         - admin
       description: Who may call an operation.
-    AdminItem:
+    CursorQuery:
       type: object
-      required:
-        - id
-        - name
-        - note
-        - version
-        - createdAt
-        - updatedAt
-        - ownerEmail
       properties:
-        id:
+        cursor:
           type: string
-          format: uuid
-        name:
-          type: string
-        note:
-          type: string
-        version:
+          maxLength: 200
+          description: '`nextCursor` from the previous page. Do not build or read this value.'
+        limit:
           type: integer
           format: int32
-          description: Goes up with every change. Send it back when updating.
-        createdAt:
-          type: string
-          format: date-time
-        updatedAt:
-          type: string
-          format: date-time
-        ownerEmail:
-          type: string
+          minimum: 1
+          maximum: 100
+          default: 50
       additionalProperties: false
-    AdminItemTable:
-      type: object
-      required:
-        - items
-        - total
-      properties:
-        items:
-          type: array
-          items:
-            $ref: '#/components/schemas/AdminItem'
-        total:
-          type: integer
-          format: int32
-      additionalProperties: false
+      description: Query parameters for a list with cursor paging, the default for lists.
     Item:
       type: object
       required:
         - id
         - name
         - note
+        - quantity
+        - unitPriceCents
+        - discountPercent
+        - totalCents
+        - mayChange
         - version
         - createdAt
         - updatedAt
@@ -296,8 +254,36 @@ components:
           format: uuid
         name:
           type: string
+          minLength: 1
+          maxLength: 200
         note:
           type: string
+          maxLength: 5000
+        quantity:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100000
+        unitPriceCents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+        discountPercent:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 100
+        totalCents:
+          type: integer
+          format: int64
+          description: Quantity times price, minus the discount, in whole cents.
+        authorName:
+          type: string
+          description: Missing when the author is no longer in the team.
+        mayChange:
+          type: boolean
+          description: Whether the person who asks may change and delete it.
         version:
           type: integer
           format: int32
@@ -314,6 +300,9 @@ components:
       required:
         - name
         - note
+        - quantity
+        - unitPriceCents
+        - discountPercent
       properties:
         name:
           type: string
@@ -322,25 +311,45 @@ components:
         note:
           type: string
           maxLength: 5000
+        quantity:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100000
+        unitPriceCents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+        discountPercent:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 100
       additionalProperties: false
-    ItemList:
+    ItemTable:
       type: object
       required:
         - items
+        - count
       properties:
         items:
           type: array
           items:
             $ref: '#/components/schemas/Item'
-        nextCursor:
-          type: string
-          description: Missing on the last page.
+        count:
+          type: integer
+          format: int32
+          description: The number of items on all pages together.
       additionalProperties: false
     ItemUpdate:
       type: object
       required:
         - name
         - note
+        - quantity
+        - unitPriceCents
+        - discountPercent
         - version
       properties:
         name:
@@ -350,6 +359,21 @@ components:
         note:
           type: string
           maxLength: 5000
+        quantity:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100000
+        unitPriceCents:
+          type: integer
+          format: int64
+          minimum: 0
+          maximum: 100000000
+        discountPercent:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 100
         version:
           type: integer
           format: int32
@@ -363,15 +387,37 @@ components:
         - email
         - name
         - isAdmin
+        - teams
       properties:
         id:
           type: string
+          format: uuid
         email:
           type: string
         name:
           type: string
         isAdmin:
           type: boolean
+        teams:
+          type: array
+          items:
+            $ref: '#/components/schemas/MyTeam'
+          description: Sorted by name.
+      additionalProperties: false
+    MyTeam:
+      type: object
+      required:
+        - id
+        - name
+        - role
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
       additionalProperties: false
     Problem:
       type: object
@@ -402,3 +448,10 @@ components:
           description: 'With code version_conflict: the version the record has now.'
       additionalProperties: false
       description: The one error format of the API (RFC 9457). Handlers return a Go error; internal/core/contract turns it into this.
+    Role:
+      type: string
+      enum:
+        - owner
+        - manager
+        - member
+      description: What somebody may do in a team.

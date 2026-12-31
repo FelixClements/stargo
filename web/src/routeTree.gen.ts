@@ -10,53 +10,60 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as ItemsRouteImport } from './routes/items'
-import { Route as AdminItemsRouteImport } from './routes/admin/items'
+import { Route as TTeamIdRouteImport } from './routes/t/$teamId'
+import { Route as TTeamIdIndexRouteImport } from './routes/t/$teamId/index'
+import { Route as TTeamIdItemsRouteImport } from './routes/t/$teamId/items'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ItemsRoute = ItemsRouteImport.update({
-  id: '/items',
-  path: '/items',
+const TTeamIdRoute = TTeamIdRouteImport.update({
+  id: '/t/$teamId',
+  path: '/t/$teamId',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AdminItemsRoute = AdminItemsRouteImport.update({
-  id: '/admin/items',
-  path: '/admin/items',
-  getParentRoute: () => rootRouteImport,
+const TTeamIdIndexRoute = TTeamIdIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => TTeamIdRoute,
+} as any)
+const TTeamIdItemsRoute = TTeamIdItemsRouteImport.update({
+  id: '/items',
+  path: '/items',
+  getParentRoute: () => TTeamIdRoute,
 } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
-  '/items': typeof ItemsRoute
-  '/admin/items': typeof AdminItemsRoute
+  '/t/$teamId': typeof TTeamIdRouteWithChildren
+  '/t/$teamId/items': typeof TTeamIdItemsRoute
+  '/t/$teamId/': typeof TTeamIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
-  '/items': typeof ItemsRoute
-  '/admin/items': typeof AdminItemsRoute
+  '/t/$teamId/items': typeof TTeamIdItemsRoute
+  '/t/$teamId': typeof TTeamIdIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
-  '/items': typeof ItemsRoute
-  '/admin/items': typeof AdminItemsRoute
+  '/t/$teamId': typeof TTeamIdRouteWithChildren
+  '/t/$teamId/items': typeof TTeamIdItemsRoute
+  '/t/$teamId/': typeof TTeamIdIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/items' | '/admin/items'
+  fullPaths: '/' | '/t/$teamId' | '/t/$teamId/items' | '/t/$teamId/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/items' | '/admin/items'
-  id: '__root__' | '/' | '/items' | '/admin/items'
+  to: '/' | '/t/$teamId/items' | '/t/$teamId'
+  id: '__root__' | '/' | '/t/$teamId' | '/t/$teamId/items' | '/t/$teamId/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
-  ItemsRoute: typeof ItemsRoute
-  AdminItemsRoute: typeof AdminItemsRoute
+  TTeamIdRoute: typeof TTeamIdRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -68,27 +75,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/items': {
-      id: '/items'
-      path: '/items'
-      fullPath: '/items'
-      preLoaderRoute: typeof ItemsRouteImport
+    '/t/$teamId': {
+      id: '/t/$teamId'
+      path: '/t/$teamId'
+      fullPath: '/t/$teamId'
+      preLoaderRoute: typeof TTeamIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/admin/items': {
-      id: '/admin/items'
-      path: '/admin/items'
-      fullPath: '/admin/items'
-      preLoaderRoute: typeof AdminItemsRouteImport
-      parentRoute: typeof rootRouteImport
+    '/t/$teamId/': {
+      id: '/t/$teamId/'
+      path: '/'
+      fullPath: '/t/$teamId/'
+      preLoaderRoute: typeof TTeamIdIndexRouteImport
+      parentRoute: typeof TTeamIdRoute
+    }
+    '/t/$teamId/items': {
+      id: '/t/$teamId/items'
+      path: '/items'
+      fullPath: '/t/$teamId/items'
+      preLoaderRoute: typeof TTeamIdItemsRouteImport
+      parentRoute: typeof TTeamIdRoute
     }
   }
 }
 
+interface TTeamIdRouteChildren {
+  TTeamIdItemsRoute: typeof TTeamIdItemsRoute
+  TTeamIdIndexRoute: typeof TTeamIdIndexRoute
+}
+
+const TTeamIdRouteChildren: TTeamIdRouteChildren = {
+  TTeamIdItemsRoute: TTeamIdItemsRoute,
+  TTeamIdIndexRoute: TTeamIdIndexRoute,
+}
+
+const TTeamIdRouteWithChildren =
+  TTeamIdRoute._addFileChildren(TTeamIdRouteChildren)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
-  ItemsRoute: ItemsRoute,
-  AdminItemsRoute: AdminItemsRoute,
+  TTeamIdRoute: TTeamIdRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

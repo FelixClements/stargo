@@ -1,5 +1,5 @@
 // Command feature creates the starting files of a new feature: a working list
-// with one text field, owned by a user, with tests. Run it with `make feature NAME=invoices`.
+// with one text field, shared by a team, with tests. Run it with `make feature NAME=invoices`.
 package main
 
 import (
@@ -55,16 +55,18 @@ func create(name string) error {
 	}
 	folder := "internal/features/" + f.Package + "/"
 	targets := map[string]string{
-		"contract.tsp":    folder + f.Package + ".tsp",
-		"queries.sql":     folder + f.Package + ".sql",
-		"store.go.txt":    folder + "store.go",
-		"handlers.go.txt": folder + "handlers.go",
-		"test.go.txt":     "internal/app/" + f.Package + "_test.go",
-		"migration.sql":   "db/migrations/" + f.Migration + "_" + f.Table + ".sql",
-		"queries.ts.txt":  "web/src/features/" + f.Path + "/queries.ts",
-		"page.tsx.txt":    "web/src/features/" + f.Path + "/" + f.Path + "-page.tsx",
-		"route.tsx.txt":   "web/src/routes/" + f.Path + ".tsx",
-		"e2e.ts.txt":      "e2e/" + f.Path + ".spec.ts",
+		"contract.tsp":      folder + f.Package + ".tsp",
+		"queries.sql":       folder + f.Package + ".sql",
+		"store.go.txt":      folder + "store.go",
+		"handlers.go.txt":   folder + "handlers.go",
+		"rules.go.txt":      folder + "rules.go",
+		"rules_test.go.txt": folder + "rules_test.go",
+		"test.go.txt":       folder + f.Package + "_test.go",
+		"migration.sql":     "db/migrations/" + f.Migration + "_" + f.Table + ".sql",
+		"queries.ts.txt":    "web/src/features/" + f.Path + "/queries.ts",
+		"page.tsx.txt":      "web/src/features/" + f.Path + "/" + f.Path + "-page.tsx",
+		"route.tsx.txt":     "web/src/routes/t/$teamId/" + f.Path + ".tsx",
+		"e2e.ts.txt":        "e2e/" + f.Path + ".spec.ts",
 	}
 	// Check everything before writing anything.
 	written := map[string][]byte{}
@@ -158,8 +160,8 @@ func connect(f feature, written map[string][]byte) error {
 	for _, change := range []struct{ path, before, line string }{
 		{"spec/main.tsp", "\n\nusing Http;", `import "../internal/features/` + f.Package + "/" + f.Package + `.tsp";`},
 		{app, "\n)\n", "\t\"example.com/myapp/internal/features/" + f.Package + `"`},
-		{app, "\n}\n\nfunc newFeatures", "\t" + f.Package + "." + f.Types},
-		{app, "\n\t}\n}", "\t\t" + f.Types + ": " + f.Package + "." + f.Types + "{Database: database},"},
+		{app, "\n}\n\n// Only core", "\t" + f.Package + "." + f.Types},
+		{app, "\n\t}\n}", "\t\t" + f.Types + ": " + f.Package + "." + f.Types + "{},"},
 	} {
 		content := written[change.path]
 		if content == nil {

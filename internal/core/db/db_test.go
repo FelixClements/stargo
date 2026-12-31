@@ -1,0 +1,193 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/teams"
+	"example.com/myapp/internal/core/testdb"
+)
+
+// The tables of a feature, as a migration would make them.
+const tables = `
+CREATE TABLE test_notes (
+	team_id uuid NOT NULL DEFAULT app_team() REFERENCES teams (id) ON DELETE CASCADE,
+	id      uuid NOT NULL,
+	body    text NOT NULL,
+	PRIMARY KEY (team_id, id)
+);
+CREATE TABLE test_comments (
+	team_id uuid NOT NULL DEFAULT app_team() REFERENCES teams (id) ON DELETE CASCADE,
+	id      uuid NOT NULL,
+	note_id uuid NOT NULL,
+	PRIMARY KEY (team_id, id),
+	FOREIGN KEY (team_id, note_id) REFERENCES test_notes
+);
+CREATE TABLE test_forgotten (team_id uuid NOT NULL, body text NOT NULL);
+SELECT separate_teams('test_notes'), separate_teams('test_comments');`
+
+// theirs is the note of team B, which team A tries to reach.
+var theirs = uuid.New()
+
+func twoTeams(t *testing.T) (database *db.Database, a, b db.Team) {
+	t.Helper()
+	database = testdb.NewWith(t, tables)
+	team := func(name string) db.Team {
+		user := testdb.NewUser(t, database, name, false).UserID
+		id, err := db.InCore(t.Context(), database, func(tx db.Tx) (uuid.UUID, error) {
+			return teams.Create(t.Context(), tx, name, user)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return database.Team(id, user)
+	}
+	a, b = team("a"), team("b")
+	mustRun(t, a, "INSERT INTO test_notes (id, body) VALUES ($1, 'ours')", uuid.New())
+	mustRun(t, b, "INSERT INTO test_notes (id, body) VALUES ($1, 'theirs')", theirs)
+	return database, a, b
+}
+
+// run returns the number of rows that a statement returned or changed.
+func run(t *testing.T, team db.Team, sql string, args ...any) (int64, error) {
+	t.Helper()
+	return db.InTx(t.Context(), team, func(tx db.Tx) (int64, error) {
+		tag, err := tx.Exec(t.Context(), sql, args...)
+		return tag.RowsAffected(), err
+	})
+}
+
+func mustRun(t *testing.T, team db.Team, sql string, args ...any) {
+	t.Helper()
+	if count, err := run(t, team, sql, args...); err != nil || count != 1 {
+		t.Fatalf("%s: got %d rows and error %v, want 1 row", sql, count, err)
+	}
+}
+
+func TestQueriesReachOnlyTheirTeam(t *testing.T) {
+	_, a, b := twoTeams(t)
+	for name, test := range map[string]struct {
+		sql  string
+		args []any
+		want int64
+	}{
+		"without a filter":       {"SELECT * FROM test_notes", nil, 1},
+		"by the ID":              {"SELECT * FROM test_notes WHERE id = $1", []any{theirs}, 0},
+		"OR true":                {"SELECT * FROM test_notes WHERE body = 'x' OR true", nil, 1},
+		"filter in the ON":       {"SELECT * FROM teams LEFT JOIN test_notes ON test_notes.id = $1 WHERE test_notes.id IS NOT NULL", []any{theirs}, 0},
+		"union":                  {"SELECT id FROM test_notes UNION SELECT id FROM test_notes WHERE id = $1", []any{theirs}, 1},
+		"change":                 {"UPDATE test_notes SET body = 'stolen' WHERE id = $1", []any{theirs}, 0},
+		"delete":                 {"DELETE FROM test_notes WHERE id = $1", []any{theirs}, 0},
+		"users of other teams":   {"SELECT * FROM users", nil, 1},
+		"members of other teams": {"SELECT * FROM team_members", nil, 1},
+		"other teams":            {"SELECT * FROM teams", nil, 1},
+		"sessions":               {"SELECT * FROM sessions", nil, 0},
+		"rights in the app":      {"UPDATE users SET is_admin = true", nil, 0},
+		"role in the team":       {"UPDATE team_members SET role = 'owner'", nil, 0},
+	} {
+		if got, err := run(t, a, test.sql, test.args...); err != nil || got != test.want {
+			t.Errorf("%s: got %d rows and error %v, want %d", name, got, err, test.want)
+		}
+	}
+	mustRun(t, b, "SELECT * FROM test_notes WHERE body = 'theirs'")
+}
+
+func TestPostgresRefuses(t *testing.T) {
+	_, a, b := twoTeams(t)
+	var teamB uuid.UUID
+	_, err := db.InTx(t.Context(), b, func(tx db.Tx) (struct{}, error) {
+		return struct{}{}, tx.QueryRow(t.Context(), "SELECT id FROM teams").Scan(&teamB)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		sql  string
+		args []any
+		want string
+	}{
+		"record for another team":       {"INSERT INTO test_notes (team_id, id, body) VALUES ($1, $2, 'x')", []any{teamB, uuid.New()}, "row-level security"},
+		"record moved to another team":  {"UPDATE test_notes SET team_id = $1", []any{teamB}, "row-level security"},
+		"upsert that names the ID only": {"INSERT INTO test_notes (id, body) VALUES ($1, 'x') ON CONFLICT (id) DO UPDATE SET body = excluded.body", []any{theirs}, "no unique or exclusion constraint"},
+		"upsert over the record":        {"INSERT INTO test_notes (team_id, id, body) VALUES ($1, $2, 'x') ON CONFLICT (team_id, id) DO UPDATE SET body = excluded.body", []any{teamB, theirs}, "row-level security"},
+		"reference to their record":     {"INSERT INTO test_comments (id, note_id) VALUES ($1, $2)", []any{uuid.New(), theirs}, "foreign key"},
+		"table without a policy":        {"SELECT * FROM test_forgotten", nil, "permission denied"},
+		"new person in the team":        {"INSERT INTO team_members (team_id, user_id, role, created_at) SELECT team_id, user_id, 'owner', now() FROM team_members", nil, "row-level security"},
+		"everything at once":            {"TRUNCATE test_notes", nil, "permission denied"},
+		"policy switched off":           {"ALTER TABLE test_notes DISABLE ROW LEVEL SECURITY", nil, "must be owner"},
+		"policy skipped":                {"SET LOCAL row_security = off; SELECT * FROM test_notes", nil, "row-level security"},
+		"another role":                  {"SET ROLE postgres", nil, "permission denied"},
+	} {
+		if _, err := run(t, a, test.sql, test.args...); err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("%s: got error %v, want one about %q", name, err, test.want)
+		}
+	}
+	mustRun(t, b, "SELECT * FROM test_notes WHERE body = 'theirs'")
+}
+
+func TestUpsertInTheTeamMakesItsOwnRecord(t *testing.T) {
+	_, a, b := twoTeams(t)
+	mustRun(t, a, "INSERT INTO test_notes (id, body) VALUES ($1, 'copy') ON CONFLICT (team_id, id) DO UPDATE SET body = excluded.body", theirs)
+	mustRun(t, b, "SELECT * FROM test_notes WHERE body = 'theirs'")
+}
+
+func TestTransactions(t *testing.T) {
+	database, a, _ := twoTeams(t)
+	if _, err := run(t, db.Team{}, "SELECT 1"); err == nil {
+		t.Error("a transaction without a team works")
+	}
+	if _, err := run(t, database.Team(uuid.Nil, uuid.Nil), "SELECT 1"); err == nil {
+		t.Error("a transaction with an empty team works")
+	}
+
+	// Core reaches no records of features, also not by accident.
+	count, err := db.InCore(t.Context(), database, func(tx db.Tx) (int64, error) {
+		tag, err := tx.Exec(t.Context(), "SELECT * FROM test_notes")
+		return tag.RowsAffected(), err
+	})
+	if err != nil || count != 0 {
+		t.Errorf("core: got %d test_notes and error %v, want none", count, err)
+	}
+
+	var kept db.Tx
+	_, err = db.InTx(t.Context(), a, func(tx db.Tx) (struct{}, error) {
+		kept = tx
+		_, err := run(t, a, "INSERT INTO test_notes (id, body) VALUES ($1, 'separate')", uuid.New())
+		if err == nil {
+			t.Error("a transaction inside another one works: its changes would stay when the first one fails")
+		}
+		return struct{}{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kept.Exec(t.Context(), "SELECT 1"); !errors.Is(err, pgx.ErrTxClosed) {
+		t.Errorf("got error %v for a transaction that has ended, want ErrTxClosed", err)
+	}
+	mustRun(t, a, "SELECT * FROM test_notes") // the team can be used again
+}
+
+func TestAppRefusesPowerfulRoles(t *testing.T) {
+	if err := testdb.New(t).CheckRole(t.Context()); err != nil {
+		t.Errorf("the role of the tests, which is that of the app: %v", err)
+	}
+	superuser, err := db.Open(context.Background(), os.Getenv("TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer superuser.Close()
+	if err := superuser.CheckRole(t.Context()); err == nil {
+		t.Error("the app starts as a superuser")
+	}
+	same := db.MigrateConfig{OwnerURL: os.Getenv("TEST_DATABASE_URL"), AppURL: os.Getenv("TEST_DATABASE_URL")}
+	if err := db.Migrate(t.Context(), same); err == nil {
+		t.Error("the owner of the tables can also be the role of the app")
+	}
+}

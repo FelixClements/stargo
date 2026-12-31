@@ -14,6 +14,7 @@ import (
 
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/testdb"
 	"example.com/myapp/internal/core/users"
 )
@@ -86,7 +87,7 @@ func (p *provider) auth(database *db.Database) *Auth {
 	return New(config.Config{PublicURL: "https://app.example.com"}, Config{
 		Issuer: p.URL, ClientID: "app", ClientSecret: "secret", Scopes: []string{"openid"},
 		AdminClaim: "groups", AdminValue: "admins", SessionLifetime: time.Hour,
-	}, database)
+	}, teams.Welcome{}, database)
 }
 
 func TestIDTokenChecks(t *testing.T) {
@@ -215,7 +216,7 @@ func TestSignInAndOut(t *testing.T) {
 	}
 	actor, _ := user(first)
 	revoke := func(tx db.Tx) (int64, error) { return DeleteUserSessions(t.Context(), tx, actor.UserID) }
-	if _, err := db.InTx(t.Context(), database, revoke); err != nil {
+	if _, err := db.InCore(t.Context(), database, revoke); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := user(first); ok {
@@ -226,8 +227,8 @@ func TestSignInAndOut(t *testing.T) {
 func TestExpiredSession(t *testing.T) {
 	database := testdb.New(t)
 	user := testdb.NewUser(t, database, "user", false)
-	_, err := db.InTx(t.Context(), database, func(tx db.Tx) (struct{}, error) {
-		token, err := createSession(t.Context(), tx, user.UserID, 0)
+	_, err := db.InCore(t.Context(), database, func(tx db.Tx) (struct{}, error) {
+		token, err := CreateSession(t.Context(), tx, user.UserID, 0)
 		if err != nil {
 			return struct{}{}, err
 		}

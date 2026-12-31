@@ -11,25 +11,17 @@ import (
 	"example.com/myapp/internal/core/jobs"
 )
 
-// sessionCleanup deletes expired sessions every hour. It is also the example of a scheduled job.
+// sessionCleanup deletes expired sessions every hour.
 type sessionCleanup struct{}
 
 func (sessionCleanup) Kind() string { return "session_cleanup" }
 
-type sessionCleanupWorker struct {
-	river.WorkerDefaults[sessionCleanup]
-	database *db.Database
-}
-
 func init() {
-	jobs.Register(func(workers *river.Workers, deps jobs.Deps) {
-		river.AddWorker(workers, &sessionCleanupWorker{database: deps.Database})
-	})
-	jobs.Schedule(river.PeriodicInterval(time.Hour), sessionCleanup{})
+	jobs.RegisterCore(river.PeriodicInterval(time.Hour), sessionCleanup{}, cleanUpSessions)
 }
 
-func (w *sessionCleanupWorker) Work(ctx context.Context, _ *river.Job[sessionCleanup]) error {
-	count, err := db.InTx(ctx, w.database, func(tx db.Tx) (int64, error) { return deleteExpiredSessions(ctx, tx) })
+func cleanUpSessions(ctx context.Context, database *db.Database, _ sessionCleanup) error {
+	count, err := db.InCore(ctx, database, func(tx db.Tx) (int64, error) { return deleteExpiredSessions(ctx, tx) })
 	if err != nil {
 		return err
 	}

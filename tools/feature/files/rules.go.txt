@@ -1,0 +1,14 @@
+package [[.Package]]
+
+import (
+	"github.com/google/uuid"
+
+	"example.com/myapp/internal/core/teams"
+)
+
+// The rules of this feature, without a database. rules_test.go has an exact example of each.
+
+// mayChange says who may change or delete a record: its author, and every manager of the team.
+func mayChange(role teams.Role, userID uuid.UUID, author *uuid.UUID) bool {
+	return role.AtLeast(teams.RoleManager) || author != nil && *author == userID
+}

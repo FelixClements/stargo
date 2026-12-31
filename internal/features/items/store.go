@@ -2,91 +2,100 @@ package items
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/core/db"
-	"example.com/myapp/internal/core/users"
 	"example.com/myapp/internal/features/items/internal/queries"
 )
 
+// Postgres itself hides the items of other teams, so nothing here has to ask for the team.
+
 type item struct {
-	ID        uuid.UUID
-	Name      string
-	Note      string
-	Version   int32
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID         uuid.UUID
+	Fields     fields
+	CreatedBy  *uuid.UUID
+	AuthorName *string
+	Version    int32
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
-func create(ctx context.Context, tx db.Tx, actor users.Actor, name, note string) (item, error) {
+type fields struct {
+	Name            string
+	Note            string
+	Quantity        int32
+	UnitPriceCents  int64
+	DiscountPercent int32
+}
+
+func create(ctx context.Context, tx db.Tx, f fields) (item, error) {
 	row, err := queries.New(tx).CreateItem(ctx, queries.CreateItemParams{
-		ID: db.NewID(), OwnerID: actor.UserID, Name: name, Note: note, Now: db.Now(),
+		ID: db.NewID(), Name: f.Name, Note: f.Note, Quantity: f.Quantity,
+		UnitPriceCents: f.UnitPriceCents, DiscountPercent: f.DiscountPercent, Now: db.Now(),
 	})
 	if err != nil {
 		return item{}, fmt.Errorf("create item: %w", err)
 	}
-	return fromRow(row), nil
+	return get(ctx, tx, row.ID)
 }
 
-// page is a part of the list. Next is the cursor for the next page, empty on the last one.
-type page struct {
+func get(ctx context.Context, tx db.Tx, id uuid.UUID) (item, error) {
+	row, err := queries.New(tx).GetItem(ctx, id)
+	return fromRow(row.Item, row.AuthorName), db.Found(err, "get item")
+}
+
+// table is one page, with the number of items on all pages.
+type table struct {
 	Items []item
-	Next  string
+	Count int64
 }
 
-// list returns the actor's items, newest first.
-func list(ctx context.Context, tx db.Tx, actor users.Actor, cursor string, limit int32) (page, error) {
-	beforeTime, beforeID, err := db.DecodeCursor(cursor)
+type tableQuery struct {
+	Search, Sort   string
+	Descending     bool
+	Page, PageSize int32
+}
+
+func list(ctx context.Context, tx db.Tx, q tableQuery) (table, error) {
+	count, err := queries.New(tx).CountItems(ctx, q.Search)
 	if err != nil {
-		return page{}, err
+		return table{}, fmt.Errorf("count items: %w", err)
 	}
-	// One extra row tells whether there is a next page.
 	rows, err := queries.New(tx).ListItems(ctx, queries.ListItemsParams{
-		OwnerID: actor.UserID, BeforeCreatedAt: beforeTime, BeforeID: beforeID, MaxRows: limit + 1,
+		Search: q.Search, Sort: q.Sort, Descending: q.Descending,
+		MaxRows: q.PageSize, SkipRows: (q.Page - 1) * q.PageSize,
 	})
 	if err != nil {
-		return page{}, fmt.Errorf("list items: %w", err)
-	}
-	next := ""
-	if len(rows) > int(limit) {
-		rows = rows[:limit]
-		last := rows[limit-1]
-		next = db.EncodeCursor(last.CreatedAt, last.ID)
+		return table{}, fmt.Errorf("list items: %w", err)
 	}
 	items := make([]item, len(rows))
 	for i, row := range rows {
-		items[i] = fromRow(row)
+		items[i] = fromRow(row.Item, row.AuthorName)
 	}
-	return page{Items: items, Next: next}, nil
-}
-
-func get(ctx context.Context, tx db.Tx, actor users.Actor, id uuid.UUID) (item, error) {
-	row, err := queries.New(tx).GetItem(ctx, queries.GetItemParams{ID: id, OwnerID: actor.UserID})
-	return fromRow(row), db.Found(err, "get item")
+	return table{Items: items, Count: count}, nil
 }
 
 // update changes the item if it still has the given version. Otherwise it returns a VersionConflictError.
-func update(ctx context.Context, tx db.Tx, actor users.Actor, id uuid.UUID, version int32, name, note string) (item, error) {
-	row, err := queries.New(tx).UpdateItem(ctx, queries.UpdateItemParams{
-		ID: id, OwnerID: actor.UserID, Version: version, Name: name, Note: note, Now: db.Now(),
+func update(ctx context.Context, tx db.Tx, id uuid.UUID, version int32, f fields) (item, error) {
+	count, err := queries.New(tx).UpdateItem(ctx, queries.UpdateItemParams{
+		ID: id, Version: version, Name: f.Name, Note: f.Note, Quantity: f.Quantity,
+		UnitPriceCents: f.UnitPriceCents, DiscountPercent: f.DiscountPercent, Now: db.Now(),
 	})
-	err = db.Found(err, "update item")
-	if errors.Is(err, db.ErrNotFound) {
-		current, err := get(ctx, tx, actor, id)
-		if err != nil {
-			return item{}, err
-		}
+	if err != nil {
+		return item{}, fmt.Errorf("update item: %w", err)
+	}
+	current, err := get(ctx, tx, id)
+	if err == nil && count == 0 {
 		return item{}, db.VersionConflictError{Current: current.Version}
 	}
-	return fromRow(row), err
+	return current, err
 }
 
-func remove(ctx context.Context, tx db.Tx, actor users.Actor, id uuid.UUID) error {
-	count, err := queries.New(tx).DeleteItem(ctx, queries.DeleteItemParams{ID: id, OwnerID: actor.UserID})
+func remove(ctx context.Context, tx db.Tx, id uuid.UUID) error {
+	count, err := queries.New(tx).DeleteItem(ctx, id)
 	if err != nil {
 		return fmt.Errorf("delete item: %w", err)
 	}
@@ -96,42 +105,14 @@ func remove(ctx context.Context, tx db.Tx, actor users.Actor, id uuid.UUID) erro
 	return nil
 }
 
-// table is a page of the administrators' table, with the number of items of all pages.
-type table struct {
-	Items []itemWithOwner
-	Total int64
-}
-
-type itemWithOwner struct {
-	item
-	OwnerEmail string
-}
-
-// listAll returns the items of all users.
-func listAll(ctx context.Context, tx db.Tx, admin users.Admin, sort string, descending bool, page, pageSize int32) (table, error) {
-	if err := admin.Check(); err != nil {
-		return table{}, err
-	}
-	total, err := queries.New(tx).CountAllItems(ctx)
-	if err != nil {
-		return table{}, fmt.Errorf("count items: %w", err)
-	}
-	rows, err := queries.New(tx).ListAllItems(ctx, queries.ListAllItemsParams{
-		Sort: sort, Descending: descending, MaxRows: pageSize, SkipRows: (page - 1) * pageSize,
-	})
-	if err != nil {
-		return table{}, fmt.Errorf("list all items: %w", err)
-	}
-	items := make([]itemWithOwner, len(rows))
-	for i, row := range rows {
-		items[i] = itemWithOwner{item: fromRow(row.Item), OwnerEmail: row.OwnerEmail}
-	}
-	return table{Items: items, Total: total}, nil
-}
-
-func fromRow(row queries.Item) item {
+func fromRow(row queries.Item, authorName *string) item {
 	return item{
-		ID: row.ID, Name: row.Name, Note: row.Note, Version: row.Version,
+		ID: row.ID,
+		Fields: fields{
+			Name: row.Name, Note: row.Note, Quantity: row.Quantity,
+			UnitPriceCents: row.UnitPriceCents, DiscountPercent: row.DiscountPercent,
+		},
+		CreatedBy: row.CreatedBy, AuthorName: authorName, Version: row.Version,
 		CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 	}
 }

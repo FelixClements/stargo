@@ -3,15 +3,31 @@ using Http;
 namespace App;
 
 model Me {
-  id: string;
+  @format("uuid") id: string;
   email: string;
   name: string;
   isAdmin: boolean;
+
+  /** Sorted by name. */
+  teams: MyTeam[];
+}
+
+model MyTeam {
+  @format("uuid") id: string;
+  name: string;
+  role: Role;
+}
+
+/** What somebody may do in a team. */
+enum Role {
+  owner,
+  manager,
+  member,
 }
 
 @route("/api/v1/me")
 interface MeApi {
-  /** The signed-in user. */
+  /** The signed-in user and their teams. */
   @access(Access.user)
   @get
   get(): Me | Problem;

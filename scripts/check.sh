@@ -8,7 +8,7 @@ failed=0
 step() { printf '%-24s' "$1"; shift; local start=$SECONDS log; log=$(mktemp)
   if "$@" >"$log" 2>&1; then echo "ok ($((SECONDS - start))s)"; else echo FAILED; cat "$log"; failed=1; fi; rm "$log"; }
 
-# The tests never skip the database: they prove that users cannot reach each other's data.
+# The tests never skip the database: they prove that teams cannot reach each other's data.
 database() {
   [[ -z ${TEST_DATABASE_URL:-} ]] || return 0
   docker info >/dev/null 2>&1 || {
@@ -31,12 +31,11 @@ response_fields() {
 }
 
 # Functions and queries that no program reaches, also public ones. A function counts only when neither the
-# Linux nor the Windows version uses it. Jobs, email and paging stay,
-# also when no feature uses them yet.
+# Linux nor the Windows version uses it. What core offers to features stays, also when none uses it yet.
 unused_go() {
   local tool linux windows unused
   tool=$(go tool -modfile=tools.mod -n deadcode) && linux=$(GOOS=linux "$tool" -generated ./...) && windows=$(GOOS=windows "$tool" -generated ./...) || return 1
-  unused=$(comm -12 <(sort <<<"$linux") <(sort <<<"$windows") | grep -vE '^$|^internal/(core/testdb|gen)/|: (Queries\.WithTx|Mailer\.(Send|connect)|Queue\.Enqueue|oneLine|EncodeCursor|DecodeCursor)$' || true)
+  unused=$(comm -12 <(sort <<<"$linux") <(sort <<<"$windows") | grep -vE '^$|^internal/(core/testdb|apptest|gen)/|: (Queries\.WithTx|Mailer\.(Send|connect)|Queue\.Enqueue|InTx|Current|EveryTeam|Register|Percent|oneLine|EncodeCursor|DecodeCursor)$' || true)
   [[ -z $unused ]] || { echo "remove what nothing uses:"; echo "$unused"; return 1; }
 }
 
@@ -51,6 +50,7 @@ step "Database for tests" database
 (( failed == 0 )) || exit 1
 step "Go format" go_format
 step "Go lint" go_lint
+step "SQL lint" go tool -modfile=tools.mod sqlc vet
 step "API answers complete" response_fields
 step "Unused Go code" unused_go
 step "Go tests" go test ${RACE:+-race} ./...

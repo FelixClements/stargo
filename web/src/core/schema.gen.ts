@@ -4,15 +4,15 @@
  */
 
 export interface paths {
-    "/api/v1/admin/items": {
+    "/api/v1/me": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** @description Items of all users, as a sortable table. */
-        get: operations["AdminItems_list"];
+        /** @description The signed-in user and their teams. */
+        get: operations["MeApi_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21,14 +21,14 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/items": {
+    "/api/v1/teams/{teamId}/items": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** @description The user's own items, newest first. */
+        /** @description The items of the team, as a table. */
         get: operations["Items_list"];
         put?: never;
         post: operations["Items_create"];
@@ -38,7 +38,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/items/{id}": {
+    "/api/v1/teams/{teamId}/items/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -46,26 +46,11 @@ export interface paths {
             cookie?: never;
         };
         get: operations["Items_get"];
+        /** @description Only the author or a manager. */
         put: operations["Items_update"];
         post?: never;
+        /** @description Only the author or a manager. */
         delete: operations["Items_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/me": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** @description The signed-in user. */
-        get: operations["MeApi_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -79,33 +64,37 @@ export interface components {
          * @description Who may call an operation.
          * @enum {string}
          */
-        Access: "public" | "user" | "admin";
-        AdminItem: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            note: string;
+        Access: "public" | "user" | "member" | "manager" | "owner" | "admin";
+        /** @description Query parameters for a list with cursor paging, the default for lists. */
+        CursorQuery: {
+            /** @description `nextCursor` from the previous page. Do not build or read this value. */
+            cursor?: string;
             /**
              * Format: int32
-             * @description Goes up with every change. Send it back when updating.
+             * @default 50
              */
-            version: number;
-            /** Format: date-time */
-            createdAt: string;
-            /** Format: date-time */
-            updatedAt: string;
-            ownerEmail: string;
-        };
-        AdminItemTable: {
-            items: components["schemas"]["AdminItem"][];
-            /** Format: int32 */
-            total: number;
+            limit: number;
         };
         Item: {
             /** Format: uuid */
             id: string;
             name: string;
             note: string;
+            /** Format: int32 */
+            quantity: number;
+            /** Format: int64 */
+            unitPriceCents: number;
+            /** Format: int32 */
+            discountPercent: number;
+            /**
+             * Format: int64
+             * @description Quantity times price, minus the discount, in whole cents.
+             */
+            totalCents: number;
+            /** @description Missing when the author is no longer in the team. */
+            authorName?: string;
+            /** @description Whether the person who asks may change and delete it. */
+            mayChange: boolean;
             /**
              * Format: int32
              * @description Goes up with every change. Send it back when updating.
@@ -119,15 +108,30 @@ export interface components {
         ItemFields: {
             name: string;
             note: string;
+            /** Format: int32 */
+            quantity: number;
+            /** Format: int64 */
+            unitPriceCents: number;
+            /** Format: int32 */
+            discountPercent: number;
         };
-        ItemList: {
+        ItemTable: {
             items: components["schemas"]["Item"][];
-            /** @description Missing on the last page. */
-            nextCursor?: string;
+            /**
+             * Format: int32
+             * @description The number of items on all pages together.
+             */
+            count: number;
         };
         ItemUpdate: {
             name: string;
             note: string;
+            /** Format: int32 */
+            quantity: number;
+            /** Format: int64 */
+            unitPriceCents: number;
+            /** Format: int32 */
+            discountPercent: number;
             /**
              * Format: int32
              * @description The version this change is based on.
@@ -135,10 +139,19 @@ export interface components {
             version: number;
         };
         Me: {
+            /** Format: uuid */
             id: string;
             email: string;
             name: string;
             isAdmin: boolean;
+            /** @description Sorted by name. */
+            teams: components["schemas"]["MyTeam"][];
+        };
+        MyTeam: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            role: components["schemas"]["Role"];
         };
         /** @description The one error format of the API (RFC 9457). Handlers return a Go error; internal/core/contract turns it into this. */
         Problem: {
@@ -158,12 +171,15 @@ export interface components {
              */
             currentVersion?: number;
         };
+        /**
+         * @description What somebody may do in a team.
+         * @enum {string}
+         */
+        Role: "owner" | "manager" | "member";
     };
     responses: never;
     parameters: {
-        /** @description `nextCursor` from the previous page. Do not build or read this value. */
-        "CursorQuery.cursor": string;
-        "CursorQuery.limit": number;
+        InTeam: string;
         "TableQuery.direction": "asc" | "desc";
         "TableQuery.page": number;
         "TableQuery.pageSize": number;
@@ -174,14 +190,9 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    AdminItems_list: {
+    MeApi_get: {
         parameters: {
-            query?: {
-                page?: components["parameters"]["TableQuery.page"];
-                pageSize?: components["parameters"]["TableQuery.pageSize"];
-                direction?: components["parameters"]["TableQuery.direction"];
-                sort?: "name" | "owner" | "createdAt";
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
@@ -194,7 +205,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AdminItemTable"];
+                    "application/json": components["schemas"]["Me"];
                 };
             };
             /** @description An unexpected error response. */
@@ -211,12 +222,16 @@ export interface operations {
     Items_list: {
         parameters: {
             query?: {
-                /** @description `nextCursor` from the previous page. Do not build or read this value. */
-                cursor?: components["parameters"]["CursorQuery.cursor"];
-                limit?: components["parameters"]["CursorQuery.limit"];
+                page?: components["parameters"]["TableQuery.page"];
+                pageSize?: components["parameters"]["TableQuery.pageSize"];
+                direction?: components["parameters"]["TableQuery.direction"];
+                search?: string;
+                sort?: "name" | "author" | "createdAt";
             };
             header?: never;
-            path?: never;
+            path: {
+                teamId: components["parameters"]["InTeam"];
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -227,7 +242,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ItemList"];
+                    "application/json": components["schemas"]["ItemTable"];
                 };
             };
             /** @description An unexpected error response. */
@@ -245,7 +260,9 @@ export interface operations {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                teamId: components["parameters"]["InTeam"];
+            };
             cookie?: never;
         };
         requestBody: {
@@ -279,6 +296,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                teamId: components["parameters"]["InTeam"];
                 id: string;
             };
             cookie?: never;
@@ -310,6 +328,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                teamId: components["parameters"]["InTeam"];
                 id: string;
             };
             cookie?: never;
@@ -345,6 +364,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                teamId: components["parameters"]["InTeam"];
                 id: string;
             };
             cookie?: never;
@@ -357,35 +377,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description An unexpected error response. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    MeApi_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The request has succeeded. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Me"];
-                };
             };
             /** @description An unexpected error response. */
             default: {

@@ -1,14 +1,31 @@
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { ErrorMessage } from "@/core/error-message";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ErrorMessage } from "@/core/error-message";
+import { formatMoney } from "@/core/money";
+import { useTeam } from "@/core/team";
 import { ItemForm } from "./item-form";
-import { type Item, itemsQuery, useDeleteItem } from "./queries";
+import { type Item, itemsQuery, type TableQuery, useDeleteItem } from "./queries";
+
+const columns = [
+  { sort: "name", label: "Name" },
+  { sort: "author", label: "Added by" },
+  { sort: "createdAt", label: "Added" },
+] as const;
 
 export function ItemsPage() {
-  const items = useInfiniteQuery(itemsQuery);
-  const all = items.data?.pages.flatMap((page) => page.items) ?? [];
+  const team = useTeam();
+  const [query, setQuery] = useState<TableQuery>({ sort: "createdAt", direction: "desc", page: 1, pageSize: 25, search: "" });
+  const items = useQuery(itemsQuery(team.id, query));
+  const pages = Math.max(1, Math.ceil((items.data?.count ?? 0) / query.pageSize));
+
+  function sortBy(sort: TableQuery["sort"]) {
+    const direction = query.sort === sort && query.direction === "asc" ? "desc" : "asc";
+    setQuery({ ...query, sort, direction, page: 1 });
+  }
 
   return (
     <>
@@ -21,18 +38,53 @@ export function ItemsPage() {
           <ItemForm />
         </CardContent>
       </Card>
+      <Input
+        type="search"
+        aria-label="Search"
+        placeholder="Search by name"
+        maxLength={200}
+        value={query.search}
+        onChange={(event) => setQuery({ ...query, search: event.target.value, page: 1 })}
+      />
       <ErrorMessage error={items.error} />
       {items.isPending && <p>Loading…</p>}
-      {items.isSuccess && all.length === 0 && <p className="text-muted-foreground">You have no items yet.</p>}
-      <ul className="space-y-3">
-        {all.map((item) => (
-          <ItemRow key={item.id} item={item} />
-        ))}
-      </ul>
-      {items.hasNextPage && (
-        <Button variant="outline" onClick={() => items.fetchNextPage()} disabled={items.isFetchingNextPage}>
-          Show more
-        </Button>
+      {items.data?.count === 0 && (
+        <p className="text-muted-foreground">{query.search ? "Nothing found." : "There are no items yet."}</p>
+      )}
+      {items.data && items.data.count > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              {columns.map(({ sort, label }) => (
+                <TableHead key={sort} aria-sort={query.sort === sort ? `${query.direction}ending` : "none"}>
+                  <button type="button" className="cursor-pointer font-medium" onClick={() => sortBy(sort)}>
+                    {label} {query.sort === sort && (query.direction === "asc" ? "↑" : "↓")}
+                  </button>
+                </TableHead>
+              ))}
+              <TableHead className="text-right">Total</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {items.data.items.map((item) => (
+              <ItemRow key={item.id} item={item} />
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {pages > 1 && (
+        <div className="flex items-center gap-3 text-sm">
+          <Button variant="outline" size="sm" disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>
+            Previous
+          </Button>
+          Page {query.page} of {pages}
+          <Button variant="outline" size="sm" disabled={query.page >= pages} onClick={() => setQuery({ ...query, page: query.page + 1 })}>
+            Next
+          </Button>
+        </div>
       )}
     </>
   );
@@ -44,31 +96,42 @@ function ItemRow({ item }: { item: Item }) {
 
   if (editing) {
     return (
-      <li className="rounded-lg border p-4">
-        {/* The key loads the newest values into the form after a version conflict. */}
-        <ItemForm key={item.version} item={item} onDone={() => setEditing(false)} />
-      </li>
+      <TableRow>
+        <TableCell colSpan={5} className="whitespace-normal">
+          {/* The key loads the newest values into the form after a version conflict. */}
+          <ItemForm key={item.version} item={item} onDone={() => setEditing(false)} />
+        </TableCell>
+      </TableRow>
     );
   }
   return (
-    <li className="flex items-start gap-3 rounded-lg border p-4">
-      <div className="min-w-0 flex-1">
-        <p className="font-medium wrap-anywhere">{item.name}</p>
-        <p className="text-muted-foreground text-sm wrap-anywhere whitespace-pre-wrap">{item.note}</p>
+    <TableRow>
+      <TableCell className="min-w-40 whitespace-normal wrap-anywhere">
+        <p className="font-medium">{item.name}</p>
+        <p className="text-muted-foreground whitespace-pre-wrap">{item.note}</p>
         <ErrorMessage error={remove.error} />
-      </div>
-      <Button variant="outline" size="sm" aria-label={`Edit ${item.name}`} onClick={() => setEditing(true)}>
-        Edit
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        aria-label={`Delete ${item.name}`}
-        disabled={remove.isPending}
-        onClick={() => window.confirm(`Delete "${item.name}"?`) && remove.mutate(item.id)}
-      >
-        Delete
-      </Button>
-    </li>
+      </TableCell>
+      <TableCell>{item.authorName ?? "Former member"}</TableCell>
+      <TableCell>{new Date(item.createdAt).toLocaleDateString()}</TableCell>
+      <TableCell className="text-right">{formatMoney(item.totalCents)}</TableCell>
+      <TableCell className="space-x-2 text-right">
+        {item.mayChange && (
+          <>
+            <Button variant="outline" size="sm" aria-label={`Edit ${item.name}`} onClick={() => setEditing(true)}>
+              Edit
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`Delete ${item.name}`}
+              disabled={remove.isPending}
+              onClick={() => window.confirm(`Delete "${item.name}"?`) && remove.mutate(item.id)}
+            >
+              Delete
+            </Button>
+          </>
+        )}
+      </TableCell>
+    </TableRow>
   );
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -87,6 +88,15 @@ func (e *Env) Required(name string) string {
 	value := e.Optional(name, "")
 	if value == "" {
 		e.Fail(name, "is not set")
+	}
+	return value
+}
+
+// OneOf returns the setting, which must be one of these values. The first one is the default.
+func (e *Env) OneOf(name string, values ...string) string {
+	value := e.Optional(name, values[0])
+	if !slices.Contains(values, value) {
+		e.Fail(name, "must be one of: "+strings.Join(values, ", "))
 	}
 	return value
 }

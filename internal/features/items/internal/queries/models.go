@@ -11,11 +11,15 @@ import (
 )
 
 type Item struct {
-	ID        uuid.UUID
-	OwnerID   uuid.UUID
-	Name      string
-	Note      string
-	Version   int32
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	TeamID          uuid.UUID
+	ID              uuid.UUID
+	Name            string
+	Note            string
+	Quantity        int32
+	UnitPriceCents  int64
+	DiscountPercent int32
+	CreatedBy       *uuid.UUID
+	Version         int32
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }

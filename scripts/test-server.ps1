@@ -33,6 +33,16 @@ function Invoke-Sql([string]$Sql) {
   $url = (Get-Content "$app\app.env") -match '^DATABASE_URL=' -replace '^DATABASE_URL='
   & "$bin\psql.exe" $url -v ON_ERROR_STOP=1 -Atqc $Sql
 }
+function Invoke-OwnerSql([string[]]$Arguments) {
+  $url = (Get-Content "$app\app.env") -match '^DATABASE_URL=' -replace '^DATABASE_URL=(.*)_app:[^@]*@', '${1}_owner@'
+  $env:PGPASSFILE = "$app\pgpass"
+  & "$bin\psql.exe" $url -v ON_ERROR_STOP=1 -Atq @Arguments
+}
+# What the app sees of the records of two teams: without a team, and with one.
+function Test-OneTeam {
+  (Invoke-Sql 'SELECT count(*) FROM test_records') -eq '0' -and
+    (Invoke-Sql "BEGIN; SET LOCAL app.team_id = '00000000-0000-0000-0000-00000000000a'; SELECT count(*) FROM test_records") -eq '1'
+}
 function Wait-For([scriptblock]$Check) {
   foreach ($attempt in 1..20) { if (& $Check) { return $true }; Start-Sleep 1 }
   $false
@@ -74,7 +84,9 @@ try {
   Test-That 'only administrators can read the backups' { (Get-Access "$app\backups").Count -eq 2 }
   Test-That 'app can only read its program' { (Get-Access "$app\app.exe") -contains 'NT SERVICE\myapp ReadAndExecute, Synchronize' }
   Test-That 'other users cannot read the settings' { (Get-Access "$app\app.env").Count -eq 3 }
-  Test-That 'app role can read and write data' { Invoke-Sql "INSERT INTO users VALUES (gen_random_uuid(), 'i', 's', 'e@example.com', 'n', false, now(), now())"; $LASTEXITCODE -eq 0 }
+  Test-That 'a record of each of two teams' { Invoke-OwnerSql '-f', "$PSScriptRoot\test-server.sql" | Out-Null; $LASTEXITCODE -eq 0 }
+  Test-That 'an update lets the app use a new table' { Invoke-Server "$work\server.ps1" install }
+  Test-That 'app role sees one team at a time' { Test-OneTeam }
   Test-That 'app role cannot change the schema' { Invoke-Sql 'CREATE TABLE x (y int)'; $LASTEXITCODE -ne 0 }
   Test-That 'admin command works' { (& "$app\app.exe" admin revoke-sessions e@example.com) -like 'Ended 0 sessions*' }
 
@@ -84,19 +96,20 @@ try {
   Start-ScheduledTask 'myapp backup'
   Test-That 'daily backup works' { Wait-For { Test-Path "$app\backups\*.dump" } }
   $backup = (Get-Item "$app\backups\*.dump").FullName
-  Invoke-Sql 'DELETE FROM users'
+  Invoke-OwnerSql '-c', 'DELETE FROM teams'
   [IO.File]::WriteAllBytes("$work\damaged.dump", [IO.File]::ReadAllBytes($backup)[0..1999])
   Test-That 'a damaged backup is refused' { -not (Invoke-Server "$app\server.ps1" restore "$work\damaged.dump" -Yes) }
   Test-That 'app works after a refused backup' { Wait-For { (Get-Page '/api/v1/me') -eq '401' } }
   Test-That 'restore works' { Invoke-Server "$app\server.ps1" restore $backup -Yes }
-  Test-That 'data is back after restoring' { (Invoke-Sql 'SELECT count(*) FROM users') -eq '1' }
+  Test-That 'data of both teams is back after restoring' { (Invoke-OwnerSql '-c', 'SELECT count(*) FROM test_records') -eq '2' }
+  Test-That 'app role still sees one team at a time' { Test-OneTeam }
   Test-That 'app works after restoring' { (Get-Page '/api/v1/me') -eq '401' }
   Test-That 'app role is still restricted' { Invoke-Sql 'CREATE TABLE x (y int)'; $LASTEXITCODE -ne 0 }
 
   $before = (Get-FileHash "$app\app.env", "$app\pgpass").Hash -join ' '
   Test-That 'update works' { Invoke-Server "$work\server.ps1" install }
   Test-That 'an update keeps the settings' { ((Get-FileHash "$app\app.env", "$app\pgpass").Hash -join ' ') -eq $before }
-  Test-That 'data is still there after an update' { (Invoke-Sql 'SELECT count(*) FROM users') -eq '1' }
+  Test-That 'data is still there after an update' { (Invoke-OwnerSql '-c', 'SELECT count(*) FROM test_records') -eq '2' }
   Copy-Item "$env:SystemRoot\System32\where.exe" "$work\app.exe" -Force
   Test-That 'a version that cannot start is refused' { -not (Invoke-Server "$work\server.ps1" install) }
   Test-That 'the old version still runs' { (Get-Page '/api/v1/me') -eq '401' }

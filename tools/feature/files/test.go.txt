@@ -1,59 +1,52 @@
-package app
+package [[.Package]]_test
 
 import (
 	"fmt"
 	"net/http"
 	"testing"
 
+	"example.com/myapp/internal/apptest"
 	"example.com/myapp/internal/gen/api"
 )
 
-func create[[.Type]](b browser, name string) api.[[.Type]] {
-	b.t.Helper()
+func create(person apptest.Person, name string) api.[[.Type]] {
 	var created api.[[.Type]]
-	b.want(http.StatusCreated, "POST", "/api/v1/[[.Path]]", fmt.Sprintf(`{"name":%q}`, name), &created)
+	person.Want(http.StatusCreated, "POST", "[[.Path]]", fmt.Sprintf(`{"name":%q}`, name), &created)
 	return created
 }
 
-func init() {
-	onlyOwn := func(t *testing.T, owner, stranger browser) {
-		create[[.Type]](owner, "mine")
-		create[[.Type]](stranger, "theirs")
-		var list api.[[.Type]]List
-		stranger.want(http.StatusOK, "GET", "/api/v1/[[.Path]]", "", &list)
-		if len(list.Items) != 1 || list.Items[0].Name != "theirs" {
-			t.Errorf("got %+v, want only the stranger's own record", list.Items)
-		}
+func Test[[.Type]](t *testing.T) {
+	app := apptest.New(t)
+	app.Member.Want(http.StatusBadRequest, "POST", "[[.Path]]", `{"name":""}`, nil)
+
+	path := "[[.Path]]/" + create(app.Member, "first").Id.String()
+	app.Member.Want(http.StatusOK, "PUT", path, `{"name":"second","version":1}`, nil)
+	app.Member.Want(http.StatusConflict, "PUT", path, `{"name":"third","version":1}`, nil)
+
+	var seen api.[[.Type]]
+	app.Colleague.Want(http.StatusOK, "GET", path, "", &seen)
+	if seen.Name != "second" || seen.Version != 2 || seen.MayChange {
+		t.Errorf("got %+v, want second with version 2, which a colleague may not change", seen)
 	}
-	ownership["[[.Types]]_create"] = onlyOwn
-	ownership["[[.Types]]_list"] = onlyOwn
-	ownership["[[.Types]]_get"] = func(t *testing.T, owner, stranger browser) {
-		path := "/api/v1/[[.Path]]/" + create[[.Type]](owner, "mine").Id.String()
-		stranger.want(http.StatusNotFound, "GET", path, "", nil)
-	}
-	ownership["[[.Types]]_update"] = func(t *testing.T, owner, stranger browser) {
-		path := "/api/v1/[[.Path]]/" + create[[.Type]](owner, "mine").Id.String()
-		stranger.want(http.StatusNotFound, "PUT", path, `{"name":"stolen","version":1}`, nil)
-		var current api.[[.Type]]
-		owner.want(http.StatusOK, "GET", path, "", &current)
-		if current.Name != "mine" {
-			t.Errorf("the stranger changed the name to %q", current.Name)
-		}
-	}
-	ownership["[[.Types]]_delete"] = func(t *testing.T, owner, stranger browser) {
-		path := "/api/v1/[[.Path]]/" + create[[.Type]](owner, "mine").Id.String()
-		stranger.want(http.StatusNotFound, "DELETE", path, "", nil)
-		owner.want(http.StatusOK, "GET", path, "", nil)
-	}
+	app.Colleague.Want(http.StatusForbidden, "PUT", path, `{"name":"mine","version":2}`, nil)
+	app.Colleague.Want(http.StatusForbidden, "DELETE", path, "", nil)
+	app.Manager.Want(http.StatusNoContent, "DELETE", path, "", nil)
+	app.Member.Want(http.StatusNotFound, "GET", path, "", nil)
 }
 
-func Test[[.Type]]Rules(t *testing.T) {
-	owner, _, _ := newApp(t)
-	owner.want(http.StatusBadRequest, "POST", "/api/v1/[[.Path]]", `{"name":""}`, nil)
+func Test[[.Type]]Pages(t *testing.T) {
+	app := apptest.New(t)
+	create(app.Member, "a")
+	create(app.Member, "b")
+	create(app.Stranger.InOwnTeam(app), "of another team")
 
-	path := "/api/v1/[[.Path]]/" + create[[.Type]](owner, "first").Id.String()
-	owner.want(http.StatusOK, "PUT", path, `{"name":"second","version":1}`, nil)
-	owner.want(http.StatusConflict, "PUT", path, `{"name":"third","version":1}`, nil)
-	owner.want(http.StatusNoContent, "DELETE", path, "", nil)
-	owner.want(http.StatusNotFound, "GET", path, "", nil)
+	var first, second api.[[.Type]]List
+	app.Member.Want(http.StatusOK, "GET", "[[.Path]]?limit=1", "", &first)
+	if len(first.Items) != 1 || first.Items[0].Name != "b" || first.NextCursor == nil {
+		t.Fatalf("got %+v, want b and a next page", first)
+	}
+	app.Member.Want(http.StatusOK, "GET", "[[.Path]]?limit=1&cursor="+*first.NextCursor, "", &second)
+	if len(second.Items) != 1 || second.Items[0].Name != "a" || second.NextCursor != nil {
+		t.Errorf("got %+v, want a as the last page", second)
+	}
 }

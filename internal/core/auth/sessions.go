@@ -15,8 +15,8 @@ import (
 	"example.com/myapp/internal/core/users"
 )
 
-// createSession returns the secret for the cookie. The database keeps only its hash.
-func createSession(ctx context.Context, tx db.Tx, userID uuid.UUID, lifetime time.Duration) (string, error) {
+// CreateSession returns the secret for the cookie. The database keeps only its hash.
+func CreateSession(ctx context.Context, tx db.Tx, userID uuid.UUID, lifetime time.Duration) (string, error) {
 	secret := make([]byte, 32)
 	rand.Read(secret)
 	token := base64.RawURLEncoding.EncodeToString(secret)

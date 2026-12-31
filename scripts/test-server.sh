@@ -15,7 +15,13 @@ check() { if "${@:2}" >/dev/null 2>&1; then echo "ok      $1"; else echo "FAILED
 refuses() { ! "$@"; }
 status() { [[ $(curl -s -o /dev/null -w '%{http_code}' -H 'Host: app.example.com' "http://127.0.0.1$2") == "$1" ]]; }
 sql() { psql "$(sed -n 's/^DATABASE_URL=//p' $app/app.env)" -v ON_ERROR_STOP=1 -Atqc "$1"; }
-users() { [[ $(sql 'SELECT count(*) FROM users') == "$1" ]]; }
+owner() { PGPASSFILE=$app/pgpass psql "$(sed -nE 's|^DATABASE_URL=(.*)_app:[^@]*@|\1_owner@|p' $app/app.env)" -v ON_ERROR_STOP=1 -Atqc "$1"; }
+records() { [[ $(owner 'SELECT count(*) FROM test_records') == "$1" ]]; }
+# What the app sees of the records of two teams: without a team, and with one.
+sees_one_team() {
+  [[ $(sql 'SELECT count(*) FROM test_records') == 0 ]] &&
+    [[ $(sql "BEGIN; SET LOCAL app.team_id = '00000000-0000-0000-0000-00000000000a'; SELECT count(*) FROM test_records") == 1 ]]
+}
 as_app() { runuser -u myapp -- "$@"; }
 eventually() { for _ in {1..20}; do "$@" && return; sleep 0.5; done; return 1; }
 
@@ -44,7 +50,9 @@ check "other users cannot read the owner password" refuses runuser -u nobody -- 
 check "app cannot read the backups" refuses as_app ls $app/backups
 check "app cannot change its program" refuses as_app touch $app/app
 check "other users cannot read the settings" refuses runuser -u nobody -- cat $app/app.env
-check "app role can read and write data" sql "INSERT INTO users VALUES (gen_random_uuid(), 'i', 's', 'e@example.com', 'n', false, now(), now())"
+check "a record of each of two teams" owner "$(cat "$(dirname "$0")/test-server.sql")"
+check "an update lets the app use a new table" "$work/server.sh" install
+check "app role sees one team at a time" sees_one_team
 check "app role cannot change the schema" refuses sql 'CREATE TABLE x (y int)'
 check "admin command works" bash -c "$app/app admin revoke-sessions e@example.com | grep -q 'Ended 0 sessions'"
 
@@ -54,19 +62,20 @@ check "daily backup is planned" systemctl is-active myapp-backup.timer
 rm $app/backups/*
 check "backup works" systemctl start myapp-backup.service
 backup=$(ls $app/backups/*.dump)
-sql 'DELETE FROM users'
+owner 'DELETE FROM teams'
 head -c 2000 "$backup" >"$work/damaged.dump"
 check "a damaged backup is refused" refuses $app/server.sh restore "$work/damaged.dump" --yes
 check "app works after a refused backup" eventually status 401 /api/v1/me
 check "restore works" $app/server.sh restore "$backup" --yes
-check "data is back after restoring" users 1
+check "data of both teams is back after restoring" records 2
+check "app role still sees one team at a time" sees_one_team
 check "app works after restoring" status 401 /api/v1/me
 check "app role is still restricted" refuses sql 'CREATE TABLE x (y int)'
 
 passwords=$(sha256sum $app/app.env $app/pgpass)
 check "update works" "$work/server.sh" install
 check "an update keeps settings and data" bash -c "echo '$passwords' | sha256sum -c"
-check "data is still there after an update" users 1
+check "data is still there after an update" records 2
 cp /bin/false "$work/app"
 check "a version that cannot start is refused" refuses "$work/server.sh" install
 check "the old version still runs" status 401 /api/v1/me

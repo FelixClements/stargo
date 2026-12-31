@@ -14,9 +14,10 @@ type features struct {
 	items.Items
 }
 
+// Only core gets the database. A feature gets its team from teams.Current.
 func newFeatures(database *db.Database, queue *jobs.Queue) features {
 	return features{
-		MeApi: users.MeApi{},
-		Items: items.Items{Database: database, Queue: queue},
+		MeApi: users.MeApi{Database: database},
+		Items: items.Items{Queue: queue},
 	}
 }

@@ -1,14 +1,15 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link, Outlet, useRouter } from "@tanstack/react-router";
-import { signOut } from "@/core/client";
-import { meQuery } from "@/core/queries";
-import { ErrorMessage } from "@/core/error-message";
+import { Link, Outlet, useParams, useRouter } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
+import { type Schemas, signOut } from "@/core/client";
+import { ErrorMessage } from "@/core/error-message";
+import { meQuery } from "@/core/queries";
 
 /** Menu and page. Pages add themselves to the menu with `staticData.nav` in their route. */
 export function Layout() {
   const me = useQuery(meQuery);
   const router = useRouter();
+  const params = useParams({ strict: false });
   const leave = useMutation({
     mutationFn: signOut,
     onSuccess: () => window.location.assign("/auth/login"),
@@ -20,9 +21,11 @@ export function Layout() {
     );
   }
 
+  const { teams, name, isAdmin } = me.data;
+  const team = teams.find(({ id }) => id === params.teamId) ?? teams[0];
   const pages = Object.values(router.routesById)
-    .map((route) => ({ to: route.fullPath, nav: route.options.staticData?.nav }))
-    .filter((page) => page.nav && (!page.nav.adminOnly || me.data.isAdmin))
+    .map((route) => ({ path: route.fullPath, nav: route.options.staticData?.nav }))
+    .filter(({ path, nav }) => nav && (!nav.adminOnly || isAdmin) && (team || !path.includes("$teamId")))
     .sort((a, b) => (a.nav?.order ?? 0) - (b.nav?.order ?? 0));
 
   return (
@@ -32,14 +35,19 @@ export function Layout() {
           <Link to="/" className="font-semibold">
             myapp
           </Link>
+          {team && teams.length > 1 && <TeamChoice teams={teams} current={team.id} />}
           <nav className="flex flex-1 flex-wrap gap-4 text-sm">
-            {pages.map(({ to, nav }) => (
-              <Link key={to} to={to} className="text-muted-foreground hover:text-foreground [&.active]:text-foreground">
+            {pages.map(({ path, nav }) => (
+              <Link
+                key={path}
+                to={path.replace("$teamId", team?.id ?? "")}
+                className="text-muted-foreground hover:text-foreground [&.active]:text-foreground"
+              >
                 {nav?.label}
               </Link>
             ))}
           </nav>
-          <span className="text-muted-foreground text-sm">{me.data.name}</span>
+          <span className="text-muted-foreground text-sm">{name}</span>
           <Button variant="outline" size="sm" onClick={() => leave.mutate()} disabled={leave.isPending}>
             Sign out
           </Button>
@@ -50,5 +58,23 @@ export function Layout() {
         <Outlet />
       </main>
     </>
+  );
+}
+
+/** Loads the page again, so nothing of the other team stays in the memory of the browser. */
+function TeamChoice({ teams, current }: { teams: Schemas["MyTeam"][]; current: string }) {
+  return (
+    <select
+      aria-label="Team"
+      className="max-w-40 rounded-md border bg-transparent px-2 py-1 text-sm"
+      value={current}
+      onChange={(event) => window.location.assign(`/t/${event.target.value}`)}
+    >
+      {teams.map(({ id, name }) => (
+        <option key={id} value={id}>
+          {name}
+        </option>
+      ))}
+    </select>
   );
 }

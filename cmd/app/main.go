@@ -21,6 +21,7 @@ import (
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/jobs"
 	"example.com/myapp/internal/core/mail"
+	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/users"
 )
 
@@ -54,7 +55,7 @@ func run(ctx context.Context, args []string) error {
 		return serve(ctx)
 	case command == "migrate" && len(args) == 1:
 		env := config.NewEnv()
-		settings := db.LoadConfig(env)
+		settings := db.LoadMigrateConfig(env)
 		if err := env.Err(); err != nil {
 			return err
 		}
@@ -71,16 +72,19 @@ func run(ctx context.Context, args []string) error {
 func serve(ctx context.Context) error {
 	env := config.NewEnv()
 	settings, mailConfig := config.LoadConfig(env), mail.LoadConfig(env)
-	authConfig, dbConfig := auth.LoadConfig(env), db.LoadConfig(env)
+	authConfig, welcome, databaseURL := auth.LoadConfig(env), teams.LoadConfig(env), db.LoadConfig(env)
 	if err := env.Err(); err != nil {
 		return fmt.Errorf("settings:\n%w", err)
 	}
 
-	database, err := db.Open(ctx, dbConfig.URL)
+	database, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
+	if err := database.CheckRole(ctx); err != nil {
+		return err
+	}
 	if err := database.CheckSchema(ctx); err != nil {
 		return err
 	}
@@ -88,7 +92,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, database), queue)
+	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, welcome, database), queue)
 	if err != nil {
 		return err
 	}
@@ -155,17 +159,17 @@ func health(ctx context.Context) error {
 
 func revokeSessions(ctx context.Context, idOrEmail string) error {
 	env := config.NewEnv()
-	settings := db.LoadConfig(env)
+	databaseURL := db.LoadConfig(env)
 	if err := env.Err(); err != nil {
 		return err
 	}
-	database, err := db.Open(ctx, settings.URL)
+	database, err := db.Open(ctx, databaseURL)
 	if err != nil {
 		return err
 	}
 	defer database.Close()
 	var user users.Actor
-	count, err := db.InTx(ctx, database, func(tx db.Tx) (int64, error) {
+	count, err := db.InCore(ctx, database, func(tx db.Tx) (int64, error) {
 		user, err = users.Find(ctx, tx, idOrEmail)
 		if err != nil {
 			return 0, fmt.Errorf("find user: %w", err)

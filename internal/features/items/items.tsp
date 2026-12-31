@@ -4,8 +4,16 @@ namespace App;
 
 model Item {
   @format("uuid") id: string;
-  name: string;
-  note: string;
+  ...ItemFields;
+
+  /** Quantity times price, minus the discount, in whole cents. */
+  totalCents: int64;
+
+  /** Missing when the author is no longer in the team. */
+  authorName?: string;
+
+  /** Whether the person who asks may change and delete it. */
+  mayChange: boolean;
 
   /** Goes up with every change. Send it back when updating. */
   version: int32;
@@ -17,6 +25,9 @@ model Item {
 model ItemFields {
   @minLength(1) @maxLength(200) name: string;
   @maxLength(5000) note: string;
+  @minValue(1) @maxValue(100000) quantity: int32;
+  @minValue(0) @maxValue(100000000) unitPriceCents: int64;
+  @minValue(0) @maxValue(100) discountPercent: int32;
 }
 
 model ItemUpdate {
@@ -26,56 +37,45 @@ model ItemUpdate {
   @minValue(1) version: int32;
 }
 
-model ItemList {
+model ItemTable {
   items: Item[];
 
-  /** Missing on the last page. */
-  nextCursor?: string;
+  /** The number of items on all pages together. */
+  count: int32;
 }
 
-model AdminItem {
-  ...Item;
-  ownerEmail: string;
-}
-
-model AdminItemTable {
-  items: AdminItem[];
-  total: int32;
-}
-
-@route("/api/v1/items")
+@route("/api/v1/teams/{teamId}/items")
 interface Items {
-  /** The user's own items, newest first. */
-  @access(Access.user)
+  /** The items of the team, as a table. */
+  @access(Access.member)
   @get
-  list(...CursorQuery): ItemList | Problem;
+  list(
+    ...InTeam,
+    ...TableQuery,
+    @query @maxLength(200) search?: string,
+    @query sort?: "name" | "author" | "createdAt" = "createdAt",
+  ): ItemTable | Problem;
 
-  @access(Access.user)
+  @access(Access.member)
   @post
-  create(@body body: ItemFields): {
+  create(...InTeam, @body body: ItemFields): {
     @statusCode _: 201;
     @body item: Item;
   } | Problem;
 
-  @access(Access.user)
+  @access(Access.member)
   @get
-  get(@path @format("uuid") id: string): Item | Problem;
+  get(...InTeam, @path @format("uuid") id: string): Item | Problem;
 
-  @access(Access.user)
+  /** Only the author or a manager. */
+  @access(Access.member)
   @put
-  update(@path @format("uuid") id: string, @body body: ItemUpdate): Item | Problem;
+  update(...InTeam, @path @format("uuid") id: string, @body body: ItemUpdate): Item | Problem;
 
-  @access(Access.user)
+  /** Only the author or a manager. */
+  @access(Access.member)
   @delete
-  delete(@path @format("uuid") id: string): {
+  delete(...InTeam, @path @format("uuid") id: string): {
     @statusCode _: 204;
   } | Problem;
-}
-
-@route("/api/v1/admin/items")
-interface AdminItems {
-  /** Items of all users, as a sortable table. */
-  @access(Access.admin)
-  @get
-  list(...TableQuery, @query sort?: "name" | "owner" | "createdAt" = "createdAt"): AdminItemTable | Problem;
 }

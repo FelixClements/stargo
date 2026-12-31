@@ -1,13 +1,14 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
-import { ErrorMessage } from "@/core/error-message";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { ErrorMessage } from "@/core/error-message";
+import { useTeam } from "@/core/team";
 import { type [[.Type]], [[.Vars]]Query, useDelete[[.Type]], useSave[[.Type]] } from "./queries";
 
 export function [[.Types]]Page() {
-  const [[.Vars]] = useInfiniteQuery([[.Vars]]Query);
+  const [[.Vars]] = useInfiniteQuery([[.Vars]]Query(useTeam().id));
   const all = [[.Vars]].data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
@@ -48,18 +49,22 @@ function [[.Type]]Row({ [[.Var]] }: { [[.Var]]: [[.Type]] }) {
         {[[.Var]].name}
         <ErrorMessage error={remove.error} />
       </div>
-      <Button variant="outline" size="sm" aria-label={`Edit ${[[.Var]].name}`} onClick={() => setEditing(true)}>
-        Edit
-      </Button>
-      <Button
-        variant="outline"
-        size="sm"
-        aria-label={`Delete ${[[.Var]].name}`}
-        disabled={remove.isPending}
-        onClick={() => window.confirm(`Delete "${[[.Var]].name}"?`) && remove.mutate([[.Var]].id)}
-      >
-        Delete
-      </Button>
+      {[[.Var]].mayChange && (
+        <>
+          <Button variant="outline" size="sm" aria-label={`Edit ${[[.Var]].name}`} onClick={() => setEditing(true)}>
+            Edit
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={`Delete ${[[.Var]].name}`}
+            disabled={remove.isPending}
+            onClick={() => window.confirm(`Delete "${[[.Var]].name}"?`) && remove.mutate([[.Var]].id)}
+          >
+            Delete
+          </Button>
+        </>
+      )}
     </li>
   );
 }

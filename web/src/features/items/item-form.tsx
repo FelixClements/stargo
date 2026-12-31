@@ -1,9 +1,10 @@
-import { type FormEvent, useId } from "react";
-import { ErrorMessage } from "@/core/error-message";
+import { type FormEvent, type ComponentProps, useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { ErrorMessage } from "@/core/error-message";
+import { moneyInput, moneyPattern, parseMoney } from "@/core/money";
 import { type Item, useSaveItem } from "./queries";
 
 /** Form for a new item, or for an existing one when `item` is given. */
@@ -16,7 +17,13 @@ export function ItemForm({ item, onDone }: { item?: Item; onDone?: () => void })
     const form = event.currentTarget;
     const data = new FormData(form);
     save.mutate(
-      { name: String(data.get("name")), note: String(data.get("note")) },
+      {
+        name: String(data.get("name")),
+        note: String(data.get("note")),
+        quantity: Number(data.get("quantity")),
+        unitPriceCents: parseMoney(String(data.get("price"))),
+        discountPercent: Number(data.get("discount")),
+      },
       {
         onSuccess: () => {
           form.reset();
@@ -28,9 +35,19 @@ export function ItemForm({ item, onDone }: { item?: Item; onDone?: () => void })
 
   return (
     <form onSubmit={submit} className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor={`${id}-name`}>Name</Label>
-        <Input id={`${id}-name`} name="name" defaultValue={item?.name} required maxLength={200} autoComplete="off" />
+      <Field label="Name" name="name" defaultValue={item?.name} required maxLength={200} autoComplete="off" />
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Field label="Quantity" name="quantity" type="number" min={1} max={100000} defaultValue={item?.quantity ?? 1} required />
+        <Field
+          label="Price"
+          name="price"
+          inputMode="decimal"
+          pattern={moneyPattern}
+          title="An amount, such as 9.95"
+          defaultValue={item && moneyInput(item.unitPriceCents)}
+          required
+        />
+        <Field label="Discount (%)" name="discount" type="number" min={0} max={100} defaultValue={item?.discountPercent ?? 0} required />
       </div>
       <div className="space-y-2">
         <Label htmlFor={`${id}-note`}>Note</Label>
@@ -48,5 +65,15 @@ export function ItemForm({ item, onDone }: { item?: Item; onDone?: () => void })
         )}
       </div>
     </form>
+  );
+}
+
+function Field({ label, ...input }: { label: string } & ComponentProps<typeof Input>) {
+  const id = useId();
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      <Input id={id} {...input} />
+    </div>
   );
 }

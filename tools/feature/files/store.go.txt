@@ -9,20 +9,22 @@ import (
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/core/db"
-	"example.com/myapp/internal/core/users"
 	"example.com/myapp/internal/features/[[.Package]]/internal/queries"
 )
+
+// Postgres itself hides the records of other teams, so nothing here has to ask for the team.
 
 type [[.Var]] struct {
 	ID        uuid.UUID
 	Name      string
+	CreatedBy *uuid.UUID
 	Version   int32
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }
 
-func create(ctx context.Context, tx db.Tx, actor users.Actor, name string) ([[.Var]], error) {
-	row, err := queries.New(tx).Create[[.Type]](ctx, queries.Create[[.Type]]Params{ID: db.NewID(), OwnerID: actor.UserID, Name: name, Now: db.Now()})
+func create(ctx context.Context, tx db.Tx, name string) ([[.Var]], error) {
+	row, err := queries.New(tx).Create[[.Type]](ctx, queries.Create[[.Type]]Params{ID: db.NewID(), Name: name, Now: db.Now()})
 	if err != nil {
 		return [[.Var]]{}, fmt.Errorf("create [[.LabelOne]]: %w", err)
 	}
@@ -35,15 +37,15 @@ type page struct {
 	Next    string
 }
 
-// list returns the actor's records, newest first.
-func list(ctx context.Context, tx db.Tx, actor users.Actor, cursor string, limit int32) (page, error) {
+// list returns the records of the team, newest first.
+func list(ctx context.Context, tx db.Tx, cursor string, limit int32) (page, error) {
 	beforeTime, beforeID, err := db.DecodeCursor(cursor)
 	if err != nil {
 		return page{}, err
 	}
 	// One extra row tells whether there is a next page.
 	rows, err := queries.New(tx).List[[.Types]](ctx, queries.List[[.Types]]Params{
-		OwnerID: actor.UserID, BeforeCreatedAt: beforeTime, BeforeID: beforeID, MaxRows: limit + 1,
+		BeforeCreatedAt: beforeTime, BeforeID: beforeID, MaxRows: limit + 1,
 	})
 	if err != nil {
 		return page{}, fmt.Errorf("list [[.LabelOne]] records: %w", err)
@@ -61,19 +63,19 @@ func list(ctx context.Context, tx db.Tx, actor users.Actor, cursor string, limit
 	return page{Records: records, Next: next}, nil
 }
 
-func get(ctx context.Context, tx db.Tx, actor users.Actor, id uuid.UUID) ([[.Var]], error) {
-	row, err := queries.New(tx).Get[[.Type]](ctx, queries.Get[[.Type]]Params{ID: id, OwnerID: actor.UserID})
+func get(ctx context.Context, tx db.Tx, id uuid.UUID) ([[.Var]], error) {
+	row, err := queries.New(tx).Get[[.Type]](ctx, id)
 	return fromRow(row), db.Found(err, "get [[.LabelOne]]")
 }
 
 // update changes the record if it still has the given version. Otherwise it returns a VersionConflictError.
-func update(ctx context.Context, tx db.Tx, actor users.Actor, id uuid.UUID, version int32, name string) ([[.Var]], error) {
+func update(ctx context.Context, tx db.Tx, id uuid.UUID, version int32, name string) ([[.Var]], error) {
 	row, err := queries.New(tx).Update[[.Type]](ctx, queries.Update[[.Type]]Params{
-		ID: id, OwnerID: actor.UserID, Version: version, Name: name, Now: db.Now(),
+		ID: id, Version: version, Name: name, Now: db.Now(),
 	})
 	err = db.Found(err, "update [[.LabelOne]]")
 	if errors.Is(err, db.ErrNotFound) {
-		current, err := get(ctx, tx, actor, id)
+		current, err := get(ctx, tx, id)
 		if err != nil {
 			return [[.Var]]{}, err
 		}
@@ -82,8 +84,8 @@ func update(ctx context.Context, tx db.Tx, actor users.Actor, id uuid.UUID, vers
 	return fromRow(row), err
 }
 
-func remove(ctx context.Context, tx db.Tx, actor users.Actor, id uuid.UUID) error {
-	count, err := queries.New(tx).Delete[[.Type]](ctx, queries.Delete[[.Type]]Params{ID: id, OwnerID: actor.UserID})
+func remove(ctx context.Context, tx db.Tx, id uuid.UUID) error {
+	count, err := queries.New(tx).Delete[[.Type]](ctx, id)
 	if err != nil {
 		return fmt.Errorf("delete [[.LabelOne]]: %w", err)
 	}
@@ -94,5 +96,5 @@ func remove(ctx context.Context, tx db.Tx, actor users.Actor, id uuid.UUID) erro
 }
 
 func fromRow(row queries.[[.Type]]) [[.Var]] {
-	return [[.Var]]{ID: row.ID, Name: row.Name, Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
+	return [[.Var]]{ID: row.ID, Name: row.Name, CreatedBy: row.CreatedBy, Version: row.Version, CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt}
 }
