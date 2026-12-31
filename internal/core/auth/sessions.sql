@@ -17,5 +17,8 @@ DELETE FROM sessions WHERE token_hash = @token_hash;
 -- name: DeleteUserSessions :execrows
 DELETE FROM sessions WHERE user_id = @user_id;
 
+-- Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
 -- name: DeleteExpiredSessions :execrows
-DELETE FROM sessions WHERE expires_at <= @now OR seen_at <= @used_after;
+DELETE FROM sessions WHERE token_hash IN (
+    SELECT old.token_hash FROM sessions AS old WHERE old.expires_at <= @now OR old.seen_at <= @used_after FOR UPDATE SKIP LOCKED
+);

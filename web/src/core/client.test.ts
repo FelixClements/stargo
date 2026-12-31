@@ -16,6 +16,17 @@ test.each([
   ["/x/..//evil.example", "/"],
   ["/auth/login", "/"],
   ["/x/../auth/login", "/"],
+  ["/auth", "/"],
+  ["/auth?a=b", "/"],
+  ["/authors", "/authors"],
+  ["/caf%C3%A9", "/caf%C3%A9"],
+  ["/%61uth/login", "/"],
+  ["/auth%2Flogin", "/"],
+  ["/x%2F..%2Fauth/login", "/"],
+  ["/%2Fevil.example", "/"],
+  ["/%5Cevil.example", "/"],
+  ["/%09/evil.example", "/"],
+  ["/%", "/"],
 ])("after signing in, %j goes to %s", (next, want) => {
   expect(safePath(next)).toBe(want);
 });

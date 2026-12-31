@@ -548,6 +548,26 @@ def _(app):
     app.replace(SIGN_IN, ", passwordsForAccount.By(email))\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn api.SignInApiChoosePassword204", ")\n\t})\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn api.SignInApiChoosePassword204")
 
 
+@mistake("sign-in that uses up the limit of an office", r"FAIL.*TestSigningInDoesNotCount")
+def _(app):
+    app.replace(SIGN_IN, "limits.TakeBack(ctx, tx, ofNetwork, ofAccount)", "limits.TakeBack(ctx, tx, ofAccount)")
+
+
+@mistake("sign-in that gives more guesses", r"FAIL.*TestSigningInDoesNotCount")
+def _(app):
+    app.replace(SIGN_IN, "limits.TakeBack(ctx, tx, ofNetwork, ofAccount)", "limits.Forget(ctx, tx, ofNetwork, ofAccount)")
+
+
+@mistake("cleanup that waits for somebody", r"FAIL.*TestCleanupWaitsForNobody")
+def _(app):
+    app.replace("internal/core/limits/limits.sql", " FOR UPDATE SKIP LOCKED", "")
+
+
+@mistake("checked address that is another one", r"FAIL.*TestWhetherTheAddressWasChecked")
+def _(app):
+    app.replace("internal/core/auth/oidc.go", ' && isSameAddress(source["email"], email)', "")
+
+
 @mistake("refused invitation that counts", r"FAIL.*TestInvitationLimits")
 def _(app):
     app.replace("internal/core/members/invitations.go", "\temail, err := users.CleanEmail(request.Body.Email)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n", "\temail, err := users.CleanEmail(request.Body.Email)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\tif err := limits.Count(ctx, h.Database, toAddress.By(email)); err != nil {\n\t\treturn nil, err\n\t}\n")

@@ -47,6 +47,30 @@ func TestCountTogether(t *testing.T) {
 	}
 }
 
+// People come in with every combination of limits, while old counts are removed all the time.
+func TestCleanDuringCount(t *testing.T) {
+	database := testdb.New(t)
+	limit := Limit{Name: "short", Max: 1000, Per: time.Millisecond}
+	var all sync.WaitGroup
+	for i := range 20 {
+		all.Go(func() {
+			for n := range 30 {
+				if err := Count(t.Context(), database, limit.By(fmt.Sprint(i*n%7)), limit.By(fmt.Sprint(7+i%5)), limit.By("all")); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	all.Go(func() {
+		for range 200 {
+			if _, err := db.InCore(t.Context(), database, func(tx db.Tx) (any, error) { return nil, Clean(t.Context(), tx) }); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	all.Wait()
+}
+
 // Somebody who is refused by one limit must not use up the next one, which is also for others.
 func TestRefusedAttemptsCountNowhere(t *testing.T) {
 	database := testdb.New(t)

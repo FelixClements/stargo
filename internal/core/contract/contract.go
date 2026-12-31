@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -105,6 +106,11 @@ func isUsable(text string) bool { return utf8.ValidString(text) && !strings.Cont
 
 // isUsableJSON looks at the names and the texts after decoding, because \u0000 is only then visible.
 func isUsableJSON(body []byte) bool {
+	// Bytes that are no text, or half a character such as \ud800: only the strict reader refuses these.
+	value, twice := jsontext.Value(body), jsontext.AllowDuplicateNames(true)
+	if !value.IsValid(twice) && value.IsValid(twice, jsontext.AllowInvalidUTF8(true)) {
+		return false
+	}
 	for decoder := json.NewDecoder(bytes.NewReader(body)); ; {
 		token, err := decoder.Token()
 		if err != nil {

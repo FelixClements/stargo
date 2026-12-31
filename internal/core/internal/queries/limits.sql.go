@@ -39,9 +39,10 @@ func (q *Queries) CountAttempt(ctx context.Context, arg CountAttemptParams) (Cou
 }
 
 const deleteOldAttempts = `-- name: DeleteOldAttempts :exec
-DELETE FROM attempts WHERE resets_at <= $1
+DELETE FROM attempts WHERE key IN (SELECT old.key FROM attempts AS old WHERE old.resets_at <= $1 FOR UPDATE SKIP LOCKED)
 `
 
+// Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
 func (q *Queries) DeleteOldAttempts(ctx context.Context, now time.Time) error {
 	_, err := q.db.Exec(ctx, deleteOldAttempts, now)
 	return err
@@ -53,5 +54,15 @@ DELETE FROM attempts WHERE key = $1
 
 func (q *Queries) ForgetAttempts(ctx context.Context, key []byte) error {
 	_, err := q.db.Exec(ctx, forgetAttempts, key)
+	return err
+}
+
+const takeBackAttempt = `-- name: TakeBackAttempt :exec
+UPDATE attempts SET count = count - 1 WHERE key = $1 AND count > 0
+`
+
+// One less, because this attempt succeeded.
+func (q *Queries) TakeBackAttempt(ctx context.Context, key []byte) error {
+	_, err := q.db.Exec(ctx, takeBackAttempt, key)
 	return err
 }

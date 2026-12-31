@@ -21,6 +21,11 @@ func TestTextThatPostgresCannotStore(t *testing.T) {
 		"two halves are no letter":  {"?search=%C3&search=%A9", "", http.StatusBadRequest},
 		"zero in a text":            {"", `{"name":"a\u0000b"}`, http.StatusBadRequest},
 		"zero in a list in a field": {"", `{"more":{"labels":["a","\u0000"]}}`, http.StatusBadRequest},
+		"a whole pair":              {"", `{"name":"\ud83d\ude00"}`, http.StatusOK},
+		"the same name twice":       {"", `{"a":1,"a":2}`, http.StatusOK},
+		"not JSON":                  {"", `{"name":`, http.StatusOK}, // the handler reports this
+		"bytes that are no text":    {"", "{\"name\":\"a\xff\"}", http.StatusBadRequest},
+		"half a pair":               {"", `{"name":"\ud800"}`, http.StatusBadRequest},
 		"zero in the name of field": {"", `{"\u0000":1}`, http.StatusBadRequest},
 	} {
 		t.Run(name, func(t *testing.T) {

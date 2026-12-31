@@ -87,9 +87,10 @@ func (q *Queries) DeleteEmailLinks(ctx context.Context, email string) error {
 }
 
 const deleteExpiredEmailLinks = `-- name: DeleteExpiredEmailLinks :exec
-DELETE FROM email_links WHERE expires_at <= $1
+DELETE FROM email_links WHERE id IN (SELECT old.id FROM email_links AS old WHERE old.expires_at <= $1 FOR UPDATE SKIP LOCKED)
 `
 
+// Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
 func (q *Queries) DeleteExpiredEmailLinks(ctx context.Context, now time.Time) error {
 	_, err := q.db.Exec(ctx, deleteExpiredEmailLinks, now)
 	return err

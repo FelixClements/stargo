@@ -27,6 +27,7 @@ import (
 type provider struct {
 	*httptest.Server
 	idToken, userInfo map[string]any
+	userInfoStatus    int
 	verifier          string
 }
 
@@ -40,7 +41,7 @@ func newProvider(t *testing.T) *provider {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &provider{}
+	p := &provider{userInfoStatus: http.StatusOK}
 	mux := http.NewServeMux()
 	p.Server = httptest.NewServer(mux)
 	t.Cleanup(p.Close)
@@ -62,7 +63,15 @@ func newProvider(t *testing.T) *provider {
 	answer("/keys", func(*http.Request) any {
 		return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key.Public(), Algorithm: "RS256", Use: "sig"}}}
 	})
-	answer("/userinfo", func(*http.Request) any { return p.userInfo })
+	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer a" {
+			t.Errorf("user info was asked with authorization %q", r.Header.Get("Authorization"))
+		}
+		w.WriteHeader(p.userInfoStatus)
+		if err := json.NewEncoder(w).Encode(p.userInfo); err != nil {
+			t.Error(err)
+		}
+	})
 	answer("/token", func(r *http.Request) any {
 		p.verifier = r.FormValue("code_verifier")
 		payload, err := json.Marshal(p.idToken)
@@ -145,7 +154,26 @@ func TestWhetherTheAddressWasChecked(t *testing.T) {
 		"no as text":                       {map[string]any{"email_verified": "False"}, nil, no},
 		"a number":                         {map[string]any{"email_verified": 1}, nil, no},
 		"empty":                            {map[string]any{"email_verified": nil}, nil, no},
-		"only user info says yes":          {nil, map[string]any{"email_verified": true}, yes},
+		"only user info says yes":          {nil, map[string]any{"email": "a@example.com", "email_verified": true}, yes},
+		"yes, but not about which address": {nil, map[string]any{"email_verified": true}, no},
+		"null, and user info says yes":     {map[string]any{"email_verified": nil}, map[string]any{"email": "a@example.com", "email_verified": true}, yes},
+		"null in user info":                {nil, map[string]any{"email": "a@example.com", "email_verified": nil}, no},
+		"a number in user info":            {nil, map[string]any{"email": "a@example.com", "email_verified": 1}, no},
+		"empty text in user info":          {nil, map[string]any{"email": "a@example.com", "email_verified": ""}, no},
+		"no as text in user info":          {nil, map[string]any{"email": "a@example.com", "email_verified": "False"}, no},
+		"other capitals in the ID token":   {map[string]any{"email": "Alice@example.com"}, map[string]any{"email": "alice@example.com", "email_verified": true}, yes},
+		"a letter that looks the same":     {map[string]any{"email": "\u212aim@example.com"}, map[string]any{"email": "kim@example.com", "email_verified": true}, no},
+		"twice an address that is refused": {map[string]any{"email": "\u212aim@example.com"}, map[string]any{"email": "\u212aim@example.com", "email_verified": true}, no},
+		"address only in user info":        {map[string]any{"email": nil}, map[string]any{"email": "a@example.com", "email_verified": true}, yes},
+		// The app needs this answer for the address, so it must be able to read it.
+		"null, with the address":           {map[string]any{"email": nil}, map[string]any{"email": "a@example.com", "email_verified": nil}, no},
+		"a number, with the address":       {map[string]any{"email": nil}, map[string]any{"email": "a@example.com", "email_verified": 1}, no},
+		"empty text, with the address":     {map[string]any{"email": nil}, map[string]any{"email": "a@example.com", "email_verified": ""}, no},
+		"no as text, with the address":     {map[string]any{"email": nil}, map[string]any{"email": "a@example.com", "email_verified": "False"}, no},
+		"yes in the ID token, about none":  {map[string]any{"email": nil, "email_verified": true}, map[string]any{"email": "a@example.com"}, no},
+		"each says something else":         {map[string]any{"email": nil, "email_verified": true}, map[string]any{"email": "a@example.com", "email_verified": false}, no},
+		"the one with the address wins":    {map[string]any{"email": nil, "email_verified": false}, map[string]any{"email": "a@example.com", "email_verified": true}, yes},
+		"user info of another user":        {nil, map[string]any{"sub": "s2", "email": "a@example.com", "email_verified": true}, no},
 		"only user info says no":           {nil, map[string]any{"email_verified": false}, no},
 		"user info is about another one":   {nil, map[string]any{"email": "b@example.com", "email_verified": true}, no},
 		"the ID token wins from user info": {map[string]any{"email_verified": false}, map[string]any{"email_verified": true}, no},
@@ -155,13 +183,31 @@ func TestWhetherTheAddressWasChecked(t *testing.T) {
 			maps.Copy(p.idToken, test.idToken)
 			maps.Copy(p.userInfo, test.userInfo)
 			identity, err := p.auth(nil).sso.finish(t.Context(), attempt{State: "s", Nonce: "n", Verifier: "v", Next: "/"}, "code")
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || identity.Email == "" {
+				t.Fatalf("got address %q and error %v", identity.Email, err)
 			}
 			if got := identity.EmailVerified; (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
 				t.Errorf("got %v, want %v", got, test.want)
 			}
 		})
+	}
+}
+
+// A provider whose user info does not work must not lock out everybody. It does stop signing in when
+// the app needs that answer to know who this is, or which rights they have.
+func TestUserInfoThatFails(t *testing.T) {
+	for missing, wantError := range map[string]bool{"email_verified": false, "email": true, "groups": true} {
+		p := newProvider(t)
+		p.userInfoStatus = http.StatusInternalServerError
+		p.idToken["email_verified"] = true
+		delete(p.idToken, missing)
+		identity, err := p.auth(nil).sso.finish(t.Context(), attempt{State: "s", Nonce: "n", Verifier: "v", Next: "/"}, "code")
+		if (err != nil) != wantError {
+			t.Errorf("without %s: got error %v, want error: %v", missing, err, wantError)
+		}
+		if !wantError && (identity.EmailVerified == nil || *identity.EmailVerified) {
+			t.Errorf("without %s: got %+v, want an address that is not checked", missing, identity)
+		}
 	}
 }
 

@@ -72,6 +72,17 @@ func Forget(ctx context.Context, tx db.Tx, attempts ...Attempt) error {
 	return nil
 }
 
+// TakeBack takes back one attempt that succeeded. Earlier ones go on counting, because somebody
+// with an account of their own could otherwise sign in between guesses to start again.
+func TakeBack(ctx context.Context, tx db.Tx, attempts ...Attempt) error {
+	for _, attempt := range attempts {
+		if err := queries.New(tx).TakeBackAttempt(ctx, attempt.key()); err != nil {
+			return fmt.Errorf("take back attempt: %w", err)
+		}
+	}
+	return nil
+}
+
 // Clean removes what no longer counts.
 func Clean(ctx context.Context, tx db.Tx) error {
 	return queries.New(tx).DeleteOldAttempts(ctx, db.Now())

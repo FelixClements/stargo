@@ -29,5 +29,6 @@ DELETE FROM email_links WHERE token_hash = @token_hash AND expires_at > @now RET
 -- name: DeleteEmailLinks :exec
 DELETE FROM email_links WHERE email = @email;
 
+-- Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
 -- name: DeleteExpiredEmailLinks :exec
-DELETE FROM email_links WHERE expires_at <= @now;
+DELETE FROM email_links WHERE id IN (SELECT old.id FROM email_links AS old WHERE old.expires_at <= @now FOR UPDATE SKIP LOCKED);

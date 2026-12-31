@@ -13,9 +13,10 @@ import (
 )
 
 const deleteExpiredInvitations = `-- name: DeleteExpiredInvitations :exec
-DELETE FROM invitations WHERE expires_at <= $1
+DELETE FROM invitations WHERE id IN (SELECT old.id FROM invitations AS old WHERE old.expires_at <= $1 FOR UPDATE SKIP LOCKED)
 `
 
+// Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
 func (q *Queries) DeleteExpiredInvitations(ctx context.Context, now time.Time) error {
 	_, err := q.db.Exec(ctx, deleteExpiredInvitations, now)
 	return err

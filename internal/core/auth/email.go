@@ -62,8 +62,8 @@ func (a *Auth) SignInApiWithPassword(ctx context.Context, request api.SignInApiW
 	if err != nil {
 		return nil, err
 	}
-	err = limits.Count(ctx, a.database,
-		passwordsFromSite.By(from.site+"\n"+email), passwordsFromNetwork.By(from.network), passwordsForAccount.By(email))
+	mine, ofNetwork, ofAccount := passwordsFromSite.By(from.site+"\n"+email), passwordsFromNetwork.By(from.network), passwordsForAccount.By(email)
+	err = limits.Count(ctx, a.database, mine, ofNetwork, ofAccount)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +93,11 @@ func (a *Auth) SignInApiWithPassword(ctx context.Context, request api.SignInApiW
 		} else if err != nil {
 			return nil, err
 		}
-		if err := limits.Forget(ctx, tx, passwordsFromSite.By(from.site+"\n"+email)); err != nil {
+		// In the order of Count, so that these cannot wait for each other.
+		if err := limits.Forget(ctx, tx, mine); err != nil {
+			return nil, err
+		}
+		if err := limits.TakeBack(ctx, tx, ofNetwork, ofAccount); err != nil {
 			return nil, err
 		}
 		return a.newSession(ctx, tx, from, account.UserID, a.config.EmailSession)

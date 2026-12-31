@@ -37,5 +37,6 @@ WHERE token_hash = @token_hash AND expires_at > @now;
 -- name: UseInvitation :one
 DELETE FROM invitations WHERE token_hash = @token_hash AND expires_at > @now RETURNING role;
 
+-- Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
 -- name: DeleteExpiredInvitations :exec
-DELETE FROM invitations WHERE expires_at <= @now;
+DELETE FROM invitations WHERE id IN (SELECT old.id FROM invitations AS old WHERE old.expires_at <= @now FOR UPDATE SKIP LOCKED);

@@ -51,11 +51,19 @@ export async function signOut() {
 /** Returns `next` when it is a page of this app, and the start page otherwise. A link can have any text there. */
 export function safePath(next: string): string {
   const url = URL.canParse(next, window.location.origin) ? new URL(next, window.location.origin) : undefined;
-  // "/.//other.example" is a page of this app, but its path "//other.example" is another website.
-  if (!next.startsWith("/") || url?.origin !== window.location.origin || /^\/(\/|auth\/)/.test(url.pathname)) {
+  if (!next.startsWith("/") || url?.origin !== window.location.origin || !isPage(url.pathname)) {
     return "/";
   }
   return url.pathname + url.search;
+}
+
+/** "/.//other.example" is a page of this app, but its path "//other.example" is another website. It can also be in codes: "/%2F". */
+function isPage(path: string): boolean {
+  try {
+    return !/\/\/|\\|\p{Cc}|\/\.\.?(\/|$)|^\/auth(\/|$)/u.test(decodeURIComponent(path));
+  } catch {
+    return false;
+  }
 }
 
 // The secret of a link in an email is after the # of its address. Browsers do not send that part to

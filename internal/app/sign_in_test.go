@@ -298,6 +298,24 @@ func TestOneComputerLocksNobodyOut(t *testing.T) {
 	other.Enter(signIn, body("email", "nora@example.com", "password", "another long password"))
 }
 
+// Everybody in an office has the same network address. Those who sign in do not use up its limit,
+// and do not give more guesses to somebody there.
+func TestSigningInDoesNotCount(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	register(app, "nora@example.com")
+	office := app.Visitor.From("192.0.2.1")
+	right := body("email", "nora@example.com", "password", password)
+	office.Enter(signIn, right)
+	change(t, app, "UPDATE attempts SET count = 99 WHERE count < 99")
+	for range 3 {
+		office.Enter(signIn, right)
+	}
+	office.Want(http.StatusForbidden, "POST", signIn, body("email", "nobody@example.com", "password", "wrong"), nil)
+	office.Want(http.StatusTooManyRequests, "POST", signIn, body("email", "nobody@example.com", "password", "wrong"), nil)
+	office.Want(http.StatusTooManyRequests, "POST", signIn, right, nil)
+}
+
 // Nobody can find out who has an account: not from the answer, and not from how long it takes.
 func TestAnswersDoNotTellWhoHasAnAccount(t *testing.T) {
 	app := apptest.New(t)

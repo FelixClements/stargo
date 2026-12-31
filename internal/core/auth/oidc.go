@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -198,58 +200,86 @@ func (s sso) finish(ctx context.Context, started attempt, code string) (users.Id
 	}
 
 	// Some providers put only part of the claims in the ID token.
-	if claims["email"] == nil || claims["email_verified"] == nil || s.config.AdminValue != "" && claims[s.config.AdminClaim] == nil {
-		if err := addUserInfo(ctx, provider, token, idToken.Subject, claims); err != nil {
+	hasAddress, hasRights := claims["email"] != nil, s.config.AdminValue == "" || claims[s.config.AdminClaim] != nil
+	info := map[string]any{}
+	if !hasAddress || !hasRights || claims["email_verified"] == nil {
+		info, err = s.userInfo(ctx, provider, token, idToken.Subject)
+		switch {
+		case err != nil && hasAddress && hasRights:
+			// Signing in works without this answer. The address does not count as checked.
+			slog.WarnContext(ctx, "sign-in service did not tell whether it checked the address", "request_id", server.RequestID(ctx), "cause", err)
+			claims["email_verified"] = false
+		case err != nil:
 			return users.Identity{}, err
 		}
 	}
-	email, _ := claims["email"].(string)
-	name, _ := claims["name"].(string)
+	first, second := claims, info
+	if !hasAddress {
+		first, second = info, claims
+	}
+	email, _ := first["email"].(string)
+	name, _ := cmp.Or(claims["name"], info["name"]).(string)
 	if name == "" {
 		name = email
 	}
 	return users.Identity{
 		Issuer: idToken.Issuer, Subject: idToken.Subject, Email: email, Name: name,
-		EmailVerified: isVerified(claims),
-		IsAdmin:       s.config.AdminValue != "" && hasValue(claims[s.config.AdminClaim], s.config.AdminValue),
+		EmailVerified: isVerified(email, first, second),
+		IsAdmin:       s.config.AdminValue != "" && hasValue(cmp.Or(claims[s.config.AdminClaim], info[s.config.AdminClaim]), s.config.AdminValue),
 	}, nil
 }
 
-func addUserInfo(ctx context.Context, provider *oidc.Provider, token *oauth2.Token, subject string, claims map[string]any) error {
+// userInfo asks the provider for more claims. UserInfo of the library refuses the whole answer
+// when it does not understand email_verified.
+func (s sso) userInfo(ctx context.Context, provider *oidc.Provider, token *oauth2.Token, subject string) (map[string]any, error) {
 	if provider.UserInfoEndpoint() == "" {
-		return nil
+		return nil, nil
 	}
-	info, err := provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, provider.UserInfoEndpoint(), nil)
 	if err != nil {
-		return fmt.Errorf("get user info: %w", err)
+		return nil, fmt.Errorf("get user info: %w", err)
 	}
-	if info.Subject != subject {
-		return errors.New("get user info: answer is about another user")
+	token.SetAuthHeader(r)
+	answer, err := s.client.Do(r)
+	if err != nil {
+		return nil, fmt.Errorf("get user info: %w", err)
 	}
-	extra := map[string]any{}
-	if err := info.Claims(&extra); err != nil {
-		return fmt.Errorf("read user info: %w", err)
+	defer answer.Body.Close()
+	if answer.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("get user info: provider answered with status %d", answer.StatusCode)
 	}
-	// What this says about an address is not about another one in the ID token.
-	if claims["email"] != nil && extra["email"] != nil && claims["email"] != extra["email"] {
-		extra["email_verified"] = false
+	claims := map[string]any{}
+	if err := json.NewDecoder(io.LimitReader(answer.Body, 1<<20)).Decode(&claims); err != nil {
+		return nil, fmt.Errorf("read user info: %w", err)
 	}
-	for name, value := range extra {
-		if claims[name] == nil {
-			claims[name] = value
-		}
+	if claims["sub"] != subject {
+		return nil, errors.New("get user info: answer is about another user")
 	}
-	return nil
+	return claims, nil
 }
 
 // isVerified tells what the provider says about the address: true, false or nothing. Many
-// providers of companies say nothing, because they gave out the address themselves.
-func isVerified(claims map[string]any) *bool {
-	claim, present := claims["email_verified"]
-	if !present {
-		return nil
+// providers of companies say nothing, because they gave out the address themselves. The first
+// source that says something decides. It can only say yes about the address that it has itself.
+func isVerified(email string, sources ...map[string]any) *bool {
+	var verified *bool
+	for _, source := range sources {
+		said, present := source["email_verified"]
+		if present {
+			verified = new((said == true || said == "true") && isSameAddress(source["email"], email))
+		}
+		if said != nil {
+			break
+		}
 	}
-	return new(claim == true || claim == "true")
+	return verified
+}
+
+func isSameAddress(claim any, email string) bool {
+	text, _ := claim.(string)
+	one, err := users.CleanEmail(text)
+	other, otherErr := users.CleanEmail(email)
+	return err == nil && otherErr == nil && one == other
 }
 
 // hasValue accepts a claim that is one text or a list of texts.

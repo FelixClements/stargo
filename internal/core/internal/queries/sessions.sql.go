@@ -37,7 +37,9 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 }
 
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
-DELETE FROM sessions WHERE expires_at <= $1 OR seen_at <= $2
+DELETE FROM sessions WHERE token_hash IN (
+    SELECT old.token_hash FROM sessions AS old WHERE old.expires_at <= $1 OR old.seen_at <= $2 FOR UPDATE SKIP LOCKED
+)
 `
 
 type DeleteExpiredSessionsParams struct {
@@ -45,6 +47,7 @@ type DeleteExpiredSessionsParams struct {
 	UsedAfter time.Time
 }
 
+// Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
 func (q *Queries) DeleteExpiredSessions(ctx context.Context, arg DeleteExpiredSessionsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredSessions, arg.Now, arg.UsedAfter)
 	if err != nil {
