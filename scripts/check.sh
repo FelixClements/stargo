@@ -26,16 +26,17 @@ go_lint() { go tool -modfile=tools.mod golangci-lint run --allow-parallel-runner
 # exhaustruct also reports types of other packages. Only the answers of the API matter here.
 response_fields() {
   local missing
-  missing=$(go_lint --no-config --default=none --enable=exhaustruct --tests=false --output.text.print-issued-lines=false --max-issues-per-linter=0 --max-same-issues=0 2>&1 | grep -E ': gen\.' | grep -vE 'gen\.(StdHTTPServerOptions|StrictHTTPServerOptions)' || true)
+  missing=$(go_lint --no-config --default=none --enable=exhaustruct --tests=false --output.text.print-issued-lines=false --max-issues-per-linter=0 --max-same-issues=0 2>&1 | grep -E ': api\.' | grep -vE 'api\.(StdHTTPServerOptions|StrictHTTPServerOptions)' || true)
   [[ -z $missing ]] || { echo "set every field, also when it is nil or empty:"; echo "$missing"; return 1; }
 }
 
-# Functions that no program reaches, also public ones. A function counts only when neither the
-# Linux nor the Windows version uses it. Email and paging stay, also when no feature uses them yet.
+# Functions and queries that no program reaches, also public ones. A function counts only when neither the
+# Linux nor the Windows version uses it. Jobs, email and paging stay,
+# also when no feature uses them yet.
 unused_go() {
   local tool linux windows unused
-  tool=$(go tool -modfile=tools.mod -n deadcode) && linux=$(GOOS=linux "$tool" ./...) && windows=$(GOOS=windows "$tool" ./...) || return 1
-  unused=$(comm -12 <(sort <<<"$linux") <(sort <<<"$windows") | grep -vE '^$|^internal/testdb/|: (Mailer\.(Send|connect)|oneLine|encodeCursor|decodeCursor)$' || true)
+  tool=$(go tool -modfile=tools.mod -n deadcode) && linux=$(GOOS=linux "$tool" -generated ./...) && windows=$(GOOS=windows "$tool" -generated ./...) || return 1
+  unused=$(comm -12 <(sort <<<"$linux") <(sort <<<"$windows") | grep -vE '^$|^internal/(core/testdb|gen)/|: (Queries\.WithTx|Mailer\.(Send|connect)|Queue\.Enqueue|oneLine|EncodeCursor|DecodeCursor)$' || true)
   [[ -z $unused ]] || { echo "remove what nothing uses:"; echo "$unused"; return 1; }
 }
 
@@ -54,7 +55,8 @@ step "API answers complete" response_fields
 step "Unused Go code" unused_go
 step "Go tests" go test ${RACE:+-race} ./...
 step "TypeScript types" web tsc -b --noEmit
-step "TypeScript lint" web oxlint --type-aware --deny-warnings --report-unused-disable-directives src
+# On GitHub, the standard format leaves out what to do.
+step "TypeScript lint" web oxlint --format=default --type-aware --deny-warnings --report-unused-disable-directives src
 step "Unused frontend code" web knip --no-progress --include files,exports,dependencies
 step "Frontend tests" web vitest run --passWithNoTests
 step "Old migrations" old_migrations

@@ -2,7 +2,7 @@
 version: "2"
 linters:
   default: none
-  enable: [govet, staticcheck, unused, ineffassign, errcheck, gosec, noctx, nilerr, errorlint]
+  enable: [govet, staticcheck, unused, ineffassign, errcheck, gosec, noctx, nilerr, errorlint, depguard, forbidigo]
   settings:
     staticcheck: { checks: ["all", "-ST1000", "-ST1003", "-ST1020", "-ST1021", "-ST1022", "-QF*"] }
     # An answer to a browser that is gone cannot be repaired.
@@ -10,9 +10,40 @@ linters:
     # G104 repeats errcheck. The others report safe patterns here: small numbers, cookie
     # settings from a variable, and file names that do not come from users.
     gosec: { excludes: [G104, G115, G122, G124, G301, G304, G306] }
+    # The borders between the parts of the app. A feature's own queries are in a folder
+    # `internal`, which Go itself closes for the others.
+    depguard:
+      rules:
+        everywhere:
+          deny:
+            - { pkg: log$, desc: use log/slog }
+            - { pkg: math/rand, desc: use crypto/rand }
+        core:
+          files: ["**/internal/core/**"]
+          deny:
+            - { pkg: example.com/myapp/internal/features, desc: core never uses a feature }
+            - { pkg: example.com/myapp/internal/app, desc: core never uses the app around it }
+        features:
+          files: ["**/internal/features/**"]
+          deny:
+            - { pkg: example.com/myapp/internal/app, desc: a feature knows only core and other features }
+        database:
+          files: ["!**/internal/core/db/*", "!**/internal/core/jobs/*", "!**/internal/core/testdb/*"]
+          deny:
+            - { pkg: github.com/jackc/pgx, desc: write the query in the .sql file of the feature and use db.InTx }
+            - { pkg: database/sql, desc: write the query in the .sql file of the feature and use db.InTx }
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - { pattern: ^db\.Tx\., pkg: internal/core/db$, msg: write the query in the .sql file of the feature }
+        - { pattern: ^queries\.DBTX\., pkg: /internal/queries$, msg: write the query in the .sql file of the feature }
+        - { pattern: ^db\.Database\.JobDriver$, pkg: internal/core/db$, msg: only the job queue uses this }
+        - { pattern: ^users\.Get$, pkg: internal/core/users$, msg: "a request already has its user: users.Current" }
   exclusions:
     rules:
+      - { linters: [forbidigo], path: internal/core/(db|jobs|users)/ }
+      - { linters: [forbidigo], path: /jobs\.go$, text: users.Get }
       - { linters: [noctx, errorlint], path: _test\.go }
       - { linters: [errcheck], text: "Close" }
-      - { linters: [nilerr], path: internal/auth/session.go } # no cookie means not signed in
+      - { linters: [nilerr], path: internal/core/auth/auth.go } # no cookie means not signed in
 issues: { max-issues-per-linter: 0, max-same-issues: 0 }

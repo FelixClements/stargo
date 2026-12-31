@@ -5,7 +5,7 @@ SHELL := /bin/bash
 
 GO_TOOL := go tool -modfile=tools.mod
 DEV := docker compose -f compose.dev.yaml
-GENERATED := spec/openapi.yaml internal/api/gen/api.gen.go internal/store/gen web/src/api/schema.gen.ts web/src/routeTree.gen.ts
+GENERATED := spec/openapi.yaml internal/gen/api/api.gen.go internal/core/internal/queries $(wildcard internal/features/*/internal/queries) web/src/core/schema.gen.ts web/src/routeTree.gen.ts
 
 # Windows sets NAME to the name of the computer, also in WSL. Only `make ... NAME=` counts.
 ifneq ($(origin NAME),command line)
@@ -38,8 +38,8 @@ stop: ## Stop those services (the data is kept)
 generate: spec/node_modules web/node_modules ## Regenerate all generated code
 	npm --prefix spec run --silent build
 	npm --prefix spec run --silent types
-	$(GO_TOOL) oapi-codegen -config internal/api/gen/oapi-codegen.yaml spec/openapi.yaml
-	rm -f internal/store/gen/*.go && $(GO_TOOL) sqlc generate
+	$(GO_TOOL) oapi-codegen -config internal/gen/api/oapi-codegen.yaml spec/openapi.yaml
+	rm -rf internal/core/internal/queries internal/features/*/internal/queries && $(GO_TOOL) sqlc generate
 	npm --prefix web run --silent routes
 
 check: check-generated ## Checks with a real database: run after every change

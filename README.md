@@ -19,7 +19,7 @@ The [design](template/DESIGN.md) has the plan and the reason behind each choice.
 
 You need Git, Go 1.27 or newer, Node 24 or newer, Docker with Compose, and `make`, on Linux, macOS or WSL2.
 
-1. Copy the files of this repository to a new repository of your own. When the button **Use this template** is at the top of this page, it does that for you. So does this command: `gh repo create my-app --private --clone --template FelixClements/stargo`
+1. Copy the files of this repository to a new repository of your own, with the button **Use this template** at the top of this page. This command does the same: `gh repo create my-app --private --clone --template FelixClements/stargo`
 2. In the new folder, run `make setup`. It asks for the name of your app, puts that name everywhere, removes what is only for the template, checks the result and saves it in a commit. It can also protect the main branch on GitHub. A coding agent uses `make setup NAME=my-app`, which asks nothing.
 3. Run `make dev`, and open http://localhost:5173.
 

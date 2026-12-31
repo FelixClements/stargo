@@ -4,7 +4,7 @@ using Http;
 
 namespace App;
 
-/** The one error format of the API (RFC 9457). Handlers return a Go error; internal/api turns it into this. */
+/** The one error format of the API (RFC 9457). Handlers return a Go error; internal/core/contract turns it into this. */
 @error
 model Problem {
   @header contentType: "application/problem+json";

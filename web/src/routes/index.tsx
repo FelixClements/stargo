@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { meQuery } from "@/api/queries";
+import { meQuery } from "@/core/queries";
 
 export const Route = createFileRoute("/")({ component: HomePage });
 

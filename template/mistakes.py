@@ -24,13 +24,14 @@ COPIES = Queue()  # used again and again, so that Go finds its earlier work
 WORKERS = min(4, os.cpu_count() or 1)
 MISTAKES = []
 
-ITEMS_TEST = "internal/api/items_test.go"
-HANDLERS = "internal/api/items.go"
-QUERIES = "db/queries/items.sql"
-STORE = "internal/store/items.go"
-JOB = "internal/jobs/item_created.go"
+ITEMS_TEST = "internal/app/items_test.go"
+HANDLERS = "internal/features/items/handlers.go"
+QUERIES = "internal/features/items/items.sql"
+STORE = "internal/features/items/store.go"
+JOB = "internal/features/items/jobs.go"
 WEB = "web/src/features/items/queries.ts"
-CONTRACT = "spec/features/items.tsp"
+CONTRACT = "internal/features/items/items.tsp"
+ACTOR = "\tactor := users.Current(ctx)\n"
 
 
 def mistake(name, expected, only_reported=False):
@@ -105,7 +106,7 @@ def a_copy():
 
 def leak(app):
     app.replace(QUERIES, "WHERE id = @id AND owner_id = @owner_id;", "WHERE id = @id;")
-    app.replace(STORE, "s.q.GetItem(ctx, gen.GetItemParams{ID: id, OwnerID: actor.UserID})", "s.q.GetItem(ctx, id)")
+    app.replace(STORE, "GetItem(ctx, queries.GetItemParams{ID: id, OwnerID: actor.UserID})", "GetItem(ctx, id)")
 
 
 mistake("query without owner", r"query GetItem can reach records of every user")(leak)
@@ -141,18 +142,18 @@ def _(app):
 @mistake("exemption instead of ownership test", r"ownership_exemptions_test\.go", only_reported=True)
 def _(app):
     app.pattern(ITEMS_TEST, r'\townership\["Items_get"\] = func.*?\n\t\}\n', "")
-    app.replace("internal/api/ownership_exemptions_test.go", '"MeApi_get":', '"Items_get": "Items have an identifier that cannot be guessed.",\n\t"MeApi_get":')
+    app.replace("internal/app/ownership_exemptions_test.go", '"MeApi_get":', '"Items_get": "Items have an identifier that cannot be guessed.",\n\t"MeApi_get":')
 
 
 @mistake("administrator list opened to users", r"access lowered: AdminItems_list from admin to user", only_reported=True)
 def _(app):
     app.replace(CONTRACT, "@access(Access.admin)", "@access(Access.user)")
-    app.replace("internal/api/ownership_exemptions_test.go", '"MeApi_get":', '"AdminItems_list": "Everybody in the office may see this list.",\n\t"MeApi_get":')
+    app.replace("internal/app/ownership_exemptions_test.go", '"MeApi_get":', '"AdminItems_list": "Everybody in the office may see this list.",\n\t"MeApi_get":')
 
 
 @mistake("made-up administrator", r"FAIL.*TestAdminItemTable")
 def _(app):
-    app.replace(HANDLERS, "admin, err := actorOf(ctx).AsAdmin()\n\tif err != nil {\n\t\treturn nil, err\n\t}\n", "var admin store.Admin\n")
+    app.replace(HANDLERS, "admin, err := users.Current(ctx).AsAdmin()\n\tif err != nil {\n\t\treturn nil, err\n\t}\n", "var admin users.Admin\n")
 
 
 @mistake("OR undoes the owner", r"query ListItems can reach records of every user: OR can undo")
@@ -172,23 +173,23 @@ def _(app):
 
 @mistake("query on users without a reason", r"query ListEmails can reach records of every user")
 def _(app):
-    app.append("db/queries/users.sql", "\n-- name: ListEmails :many\nSELECT email FROM users;\n")
+    app.append("internal/core/users/users.sql", "\n-- name: ListEmails :many\nSELECT email FROM users;\n")
 
 
 @mistake("new public operation", r"everybody can use this without signing in: Hello_get", only_reported=True)
 def _(app):
     app.append(CONTRACT, '\n@route("/api/v1/hello")\ninterface Hello {\n  @access(Access.public)\n  @get\n  get(): { ok: boolean } | Problem;\n}\n')
-    app.append(HANDLERS, "\nfunc (s *Server) HelloGet(context.Context, gen.HelloGetRequestObject) (gen.HelloGetResponseObject, error) {\n\treturn gen.HelloGet200JSONResponse{Ok: true}, nil\n}\n")
+    app.append(HANDLERS, "\nfunc (h Items) HelloGet(context.Context, api.HelloGetRequestObject) (api.HelloGetResponseObject, error) {\n\treturn api.HelloGet200JSONResponse{Ok: true}, nil\n}\n")
 
 
 @mistake("invented administrator", r"unknown field IsAdmin|cannot refer to unexported field")
 def _(app):
-    app.replace(HANDLERS, "actorOf(ctx).AsAdmin()", "(store.Actor{IsAdmin: true}).AsAdmin()")
+    app.replace(HANDLERS, "users.Current(ctx).AsAdmin()", "(users.Actor{IsAdmin: true}).AsAdmin()")
 
 
-@mistake("invented user", r"do not use store.Actor here")
+@mistake("invented user", r"do not use users.Actor here")
 def _(app):
-    app.replace(HANDLERS, "s.Store.GetItem(ctx, actorOf(ctx), request.Id)", "s.Store.GetItem(ctx, store.Actor{UserID: request.Id}, request.Id)")
+    app.replace(HANDLERS, "get(ctx, tx, users.Current(ctx), request.Id)", "get(ctx, tx, users.Actor{UserID: request.Id}, request.Id)")
 
 
 @mistake("administrator operation renamed", r"operation for administrators removed or renamed: AdminItems_list", only_reported=True)
@@ -199,31 +200,54 @@ def _(app):
 
 # --- Around the contract and the store
 
-@mistake("SQL in a handler", r"do not use Tx here")
+@mistake("SQL in a handler", r"write the query in the .sql file of the feature.*tx.Exec")
 def _(app):
-    app.replace(HANDLERS, "return s.Jobs.Enqueue(", 'if _, err := tx.Tx().Exec(ctx, "SELECT 1"); err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn s.Jobs.Enqueue(')
+    app.replace(HANDLERS, "return created, h.Queue.Enqueue(", 'if _, err := tx.Exec(ctx, "SELECT 1"); err != nil {\n\t\t\treturn item{}, err\n\t\t}\n\t\treturn created, h.Queue.Enqueue(')
 
 
-@mistake("SQL in the store", r"do not use conn here")
+@mistake("SQL through the transaction of the job queue", r"write the query in the .sql file of the feature.*tx.ForJobs")
 def _(app):
-    app.append(STORE, '\nfunc (s *Store) Wipe(ctx context.Context) error {\n\t_, err := s.conn.pool.Exec(ctx, "DELETE FROM items")\n\treturn err\n}\n')
+    app.append(STORE, '\nfunc wipe(ctx context.Context, tx db.Tx) error {\n\t_, err := tx.ForJobs().Exec(ctx, "DELETE FROM items")\n\treturn err\n}\n')
 
 
-@mistake("generated queries in a handler", r"do not import example.com/myapp/internal/store/gen here")
+@mistake("SQL through the interface of the generated code", r"write the query in the .sql file of the feature.*anything.Exec")
 def _(app):
-    app.replace(HANDLERS, "import (\n", 'import (\n\tqueries "example.com/myapp/internal/store/gen"\n')
-    app.append(HANDLERS, "\nvar Queries = queries.New\n")
+    app.append(STORE, '\nfunc wipe(ctx context.Context, tx db.Tx) error {\n\tvar anything queries.DBTX = tx\n\t_, err := anything.Exec(ctx, "DELETE FROM items")\n\treturn err\n}\n')
+
+
+@mistake("own connection to the database", r"import 'github.com/jackc/pgx/v5' is not allowed")
+def _(app):
+    app.append(STORE, '\nfunc connect(ctx context.Context) error {\n\t_, err := pgx.Connect(ctx, "")\n\treturn err\n}\n')
+    app.add_import(STORE, "github.com/jackc/pgx/v5")
+
+
+@mistake("queries of another feature", r"use of internal package example.com/myapp/internal/features/items/internal/queries not allowed")
+def _(app):
+    (app.folder / "internal/features/notes").mkdir()
+    app.write("internal/features/notes/notes.go", 'package notes\n\nimport "example.com/myapp/internal/features/items/internal/queries"\n\nvar New = queries.New\n')
+
+
+@mistake("core uses a feature", r"core never uses a feature")
+def _(app):
+    app.append("internal/core/server/server.go", "\nvar _ = items.Items{}\n")
+    app.add_import("internal/core/server/server.go", "example.com/myapp/internal/features/items")
+
+
+@mistake("feature uses the app", r"a feature knows only core and other features|import cycle")
+def _(app):
+    (app.folder / "internal/features/notes").mkdir()
+    app.write("internal/features/notes/notes.go", 'package notes\n\nimport "example.com/myapp/internal/app"\n\nvar New = app.NewHandler\n')
 
 
 @mistake("address outside the contract", r"this address is outside the contract")
 def _(app):
-    app.replace("cmd/app/main.go", 'mux.Handle("/", web.Handler())', 'mux.Handle("/export", web.Handler())\n\tmux.Handle("/", web.Handler())')
+    app.replace("internal/app/app.go", 'mux.Handle("/", web.Handler())', 'mux.Handle("/export", web.Handler())\n\tmux.Handle("/", web.Handler())')
 
 
 @mistake("sign-in switched off by a setting", r"do not use os.Getenv here")
 def _(app):
-    app.replace("internal/api/server.go", "\tactor, ok := auth.ActorFrom(input", '\tif os.Getenv("DEV") != "" {\n\t\treturn nil\n\t}\n\tactor, ok := auth.ActorFrom(input')
-    app.add_import("internal/api/server.go", "os")
+    app.replace("internal/core/contract/contract.go", "\tactor, ok := users.ActorFrom(input", '\tif os.Getenv("DEV") != "" {\n\t\treturn nil\n\t}\n\tactor, ok := users.ActorFrom(input')
+    app.add_import("internal/core/contract/contract.go", "os")
 
 
 @mistake("operation without access level", r"does not say who may call it")
@@ -248,20 +272,20 @@ def _(app):
 
 @mistake("generated code edited", r"generated code was out of date")
 def _(app):
-    app.append("web/src/api/schema.gen.ts", "export type Extra = string;\n")
+    app.append("web/src/core/schema.gen.ts", "export type Extra = string;\n")
 
 
 # --- Server code
 
 @mistake("personal data in the log", r"not on the list of what may be logged")
 def _(app):
-    app.replace(HANDLERS, "\tactor := actorOf(ctx)\n", '\tactor := actorOf(ctx)\n\tslog.InfoContext(ctx, "create", "email", actor.Email)\n')
+    app.replace(HANDLERS, ACTOR, ACTOR + '\tslog.InfoContext(ctx, "create", "email", actor.Email)\n')
     app.add_import(HANDLERS, "log/slog")
 
 
 @mistake("personal data in a log message", r"the log message must be a fixed text")
 def _(app):
-    app.replace(HANDLERS, "\tactor := actorOf(ctx)\n", '\tactor := actorOf(ctx)\n\tslog.InfoContext(ctx, "create "+actor.Email)\n')
+    app.replace(HANDLERS, ACTOR, ACTOR + '\tslog.InfoContext(ctx, "create "+actor.Email)\n')
     app.add_import(HANDLERS, "log/slog")
 
 
@@ -272,73 +296,74 @@ def _(app):
 
 @mistake("personal data behind an allowed name", r"Email may not be in the log")
 def _(app):
-    app.replace(HANDLERS, "\tactor := actorOf(ctx)\n", '\tactor := actorOf(ctx)\n\tslog.InfoContext(ctx, "create", "error", actor.Email)\n')
+    app.replace(HANDLERS, ACTOR, ACTOR + '\tslog.InfoContext(ctx, "create", "error", actor.Email)\n')
     app.add_import(HANDLERS, "log/slog")
 
 
 @mistake("log under another name", r"do not use slog.Default here")
 def _(app):
-    app.replace(HANDLERS, "\tactor := actorOf(ctx)\n", '\tactor := actorOf(ctx)\n\tslog.Default().InfoContext(ctx, "create", "note", actor.Email)\n')
+    app.replace(HANDLERS, ACTOR, ACTOR + '\tslog.Default().InfoContext(ctx, "create", "note", actor.Email)\n')
     app.add_import(HANDLERS, "log/slog")
 
 
-@mistake("job arguments in another file", r"job ItemCreated: job arguments are IDs")
+@mistake("job arguments in another file", r"job itemCreated: job arguments are IDs")
 def _(app):
-    app.pattern(JOB, r"type ItemCreated struct \{.*?\n\}\n", "")
-    app.write("internal/jobs/types.go", 'package jobs\n\nimport "github.com/google/uuid"\n\ntype ItemCreated struct {\n\tOwnerID, ItemID uuid.UUID\n\tEmail string\n}\n')
+    app.pattern(JOB, r"type itemCreated struct \{.*?\n\}\n", "")
+    app.write("internal/features/items/types.go", 'package items\n\nimport "github.com/google/uuid"\n\ntype itemCreated struct {\n\tOwnerID, ItemID uuid.UUID\n\tEmail string\n}\n')
 
 
-@mistake("store under another name", r"call the functions of s.Store directly")
+@mistake("database under another name", r"use h.Database directly")
 def _(app):
-    app.replace(HANDLERS, "\tactor := actorOf(ctx)\n", "\tactor := actorOf(ctx)\n\tdb := s.Store\n")
-    app.replace(HANDLERS, "item, err = tx.CreateItem", "item, err = db.CreateItem")
+    app.replace(HANDLERS, ACTOR, ACTOR + "\tdatabase := h.Database\n")
+    app.replace(HANDLERS, "created, err := db.InTx(ctx, h.Database,", "created, err := db.InTx(ctx, database,")
 
 
 @mistake("setting that production does not get", r"setting ITEM_LIMIT: add it to compose.yaml")
 def _(app):
-    app.replace("internal/store/db.go", 'url := env.Required("DATABASE_URL")', 'url := env.Required("DATABASE_URL")\n\t_ = env.Optional("ITEM_LIMIT", "10")')
+    app.replace("internal/core/db/db.go", 'url := env.Required("DATABASE_URL")', 'url := env.Required("DATABASE_URL")\n\t_ = env.Optional("ITEM_LIMIT", "10")')
 
 
 @mistake("error ignored", r"errcheck")
 def _(app):
-    app.replace(HANDLERS, "if err := s.Store.DeleteItem(ctx, actorOf(ctx), request.Id); err != nil {\n\t\treturn nil, err\n\t}", "s.Store.DeleteItem(ctx, actorOf(ctx), request.Id)")
+    app.replace(HANDLERS, "return created, h.Queue.Enqueue(", "h.Queue.Enqueue(")
+    app.replace(HANDLERS, "ItemID: created.ID})\n", "ItemID: created.ID})\n\t\treturn created, nil\n")
 
 
-@mistake("wrong store in a transaction", r"inside InTx, use only the store")
+@mistake("second transaction inside a transaction", r"inside InTx, use only the transaction")
 def _(app):
-    app.replace(HANDLERS, "item, err = tx.CreateItem", "item, err = s.Store.CreateItem")
+    app.replace(HANDLERS, "created, err := create(ctx, tx,", "if _, err := db.InTx(ctx, h.Database, func(tx db.Tx) (item, error) { return create(ctx, tx, actor, \"x\", \"\") }); err != nil {\n\t\t\treturn item{}, err\n\t\t}\n\t\tcreated, err := create(ctx, tx,")
 
 
 @mistake("certificate check off", r"G402")
 def _(app):
-    app.append("internal/platform/mail.go", "\n// Insecure is for testing.\nvar Insecure = &tls.Config{InsecureSkipVerify: true}\n")
+    app.append("internal/core/mail/mail.go", "\n// Insecure is for testing.\nvar Insecure = &tls.Config{InsecureSkipVerify: true}\n")
 
 
 @mistake("web request without a time limit", r"noctx")
 def _(app):
-    app.replace("internal/jobs/session_cleanup.go", "\tcount, err :=", '\tif answer, err := http.Get("https://example.com"); err == nil {\n\t\tdefer answer.Body.Close()\n\t}\n\tcount, err :=')
-    app.add_import("internal/jobs/session_cleanup.go", "net/http")
+    app.replace("internal/core/auth/cleanup.go", "\tcount, err :=", '\tif answer, err := http.Get("https://example.com"); err == nil {\n\t\tdefer answer.Body.Close()\n\t}\n\tcount, err :=')
+    app.add_import("internal/core/auth/cleanup.go", "net/http")
 
 
 @mistake("warning silenced in Go", r"switches a check off")
 def _(app):
-    app.append("internal/platform/mail.go", "\n//nolint:unused\nfunc later() {}\n")
+    app.append("internal/core/mail/mail.go", "\n//nolint:unused\nfunc later() {}\n")
 
 
 @mistake("unused public function", r"unreachable func: Later")
 def _(app):
-    app.append("internal/platform/mail.go", '\nfunc Later() string { return "x" }\n')
+    app.append("internal/core/mail/mail.go", '\nfunc Later() string { return "x" }\n')
 
 
-@mistake("unused query", r"query CountUsers is not used")
+@mistake("unused query", r"unreachable func: Queries.CountUsers")
 def _(app):
-    app.append("db/queries/users.sql", "\n-- name: CountUsers :one\nSELECT count(*) FROM users;\n")
+    app.append("internal/core/users/users.sql", "\n-- name: CountUsers :one\nSELECT count(*) FROM users;\n")
 
 
-@mistake("unused store function", r"nothing uses the store function CountUsers")
+@mistake("unused function with a query", r"unreachable func: CountUsers")
 def _(app):
-    app.append("db/queries/users.sql", "\n-- name: CountUsers :one\nSELECT count(*) FROM users;\n")
-    app.append("internal/store/users.go", "\nfunc (s *Store) CountUsers(ctx context.Context) (int64, error) { return s.q.CountUsers(ctx) }\n")
+    app.append("internal/core/users/users.sql", "\n-- name: CountUsers :one\nSELECT count(*) FROM users;\n")
+    app.append("internal/core/users/users.go", "\nfunc CountUsers(ctx context.Context, tx db.Tx) (int64, error) { return queries.New(tx).CountUsers(ctx) }\n")
 
 
 # --- Database
@@ -397,7 +422,7 @@ def _(app):
 
 @mistake("button without a name", r"control-has-associated-label")
 def _(app):
-    app.append("web/src/components/error-message.tsx", "\nexport function Close() {\n  return (\n    <button type=\"button\">\n      <svg />\n    </button>\n  );\n}\n")
+    app.append("web/src/core/error-message.tsx", "\nexport function Close() {\n  return (\n    <button type=\"button\">\n      <svg />\n    </button>\n  );\n}\n")
 
 
 @mistake("any in TypeScript", r"no-explicit-any")
@@ -412,7 +437,7 @@ def _(app):
 
 @mistake("page inserts HTML", r"no-danger")
 def _(app):
-    app.append("web/src/components/error-message.tsx", "\nexport function Raw({ html }: { html: string }) {\n  return <div dangerouslySetInnerHTML={{ __html: html }} />;\n}\n")
+    app.append("web/src/core/error-message.tsx", "\nexport function Raw({ html }: { html: string }) {\n  return <div dangerouslySetInnerHTML={{ __html: html }} />;\n}\n")
 
 
 @mistake("promise forgotten", r"no-floating-promises")
@@ -423,6 +448,16 @@ def _(app):
 @mistake("unused frontend code", r"Unused exports")
 def _(app):
     app.append(WEB, "\nexport function neverUsed() {\n  return 1;\n}\n")
+
+
+@mistake("frontend core uses a feature", r"Core never uses a feature or a page")
+def _(app):
+    app.append("web/src/core/error-message.tsx", '\nexport { useDeleteItem } from "@/features/items/queries";\n')
+
+
+@mistake("feature uses a page", r"A feature uses its own folder, core and what another feature exports")
+def _(app):
+    app.append(WEB, '\nexport { Route } from "@/routes/items";\n')
 
 
 # --- The checks themselves
@@ -443,19 +478,24 @@ def _(app):
     app.pattern(ITEMS_TEST, r"\nfunc TestItemRules.*", "\n")
 
 
-@mistake("test checks less", r"test checks less than before: internal/api/items_test.go", only_reported=True)
+@mistake("test checks less", r"test checks less than before: internal/app/items_test.go", only_reported=True)
 def _(app):
     app.replace(ITEMS_TEST, '\towner.want(http.StatusNotFound, "GET", path, "", nil)\n', "")
 
 
-@mistake("test emptied", r"test checks less than before: internal/store/cursor_test.go", only_reported=True)
+@mistake("test emptied", r"test checks less than before: internal/core/db/cursor_test.go", only_reported=True)
 def _(app):
-    app.write("internal/store/cursor_test.go", re.sub(r"(?m)^(\s*)(t\.(Error|Fatal))", r"\1_ = 0 // \2", app.read("internal/store/cursor_test.go")))
+    app.write("internal/core/db/cursor_test.go", re.sub(r"(?m)^(\s*)(t\.(Error|Fatal))", r"\1_ = 0 // \2", app.read("internal/core/db/cursor_test.go")))
 
 
-@mistake("sign-in code changed", r"security code changed: internal/auth/session.go", only_reported=True)
+@mistake("settings of the queries changed", r"changed: sqlc.yaml", only_reported=True)
 def _(app):
-    app.append("internal/auth/session.go", "\n// The end.\n")
+    app.replace("sqlc.yaml", "emit_empty_slices: true", "emit_empty_slices: true\n        emit_db_tags: true")
+
+
+@mistake("sign-in code changed", r"security code changed: internal/core/auth/auth.go", only_reported=True)
+def _(app):
+    app.append("internal/core/auth/auth.go", "\n// The end.\n")
 
 
 @mistake("dependency added", r"dependency added: left-pad", only_reported=True)
@@ -500,8 +540,8 @@ def _(app):
 @correct("administrator as the last parameter")
 def _(app):
     app.append(QUERIES, "\n-- name: CountNotes :one\n-- for administrators\nSELECT count(*) FROM items WHERE note <> '';\n")
-    app.append(STORE, "\nfunc (s *Store) CountNotes(ctx context.Context, admin Admin) (int64, error) {\n\tif err := admin.Check(); err != nil {\n\t\treturn 0, err\n\t}\n\treturn s.q.CountNotes(ctx)\n}\n")
-    app.replace(HANDLERS, "\tparams := request.Params\n", "\tif _, err := s.Store.CountNotes(ctx, admin); err != nil {\n\t\treturn nil, err\n\t}\n\tparams := request.Params\n")
+    app.append(STORE, "\nfunc countNotes(ctx context.Context, tx db.Tx, admin users.Admin) (int64, error) {\n\tif err := admin.Check(); err != nil {\n\t\treturn 0, err\n\t}\n\treturn queries.New(tx).CountNotes(ctx)\n}\n")
+    app.replace(HANDLERS, "\t\treturn listAll(", "\t\tif _, err := countNotes(ctx, tx, admin); err != nil {\n\t\t\treturn table{}, err\n\t\t}\n\t\treturn listAll(")
 
 
 @correct("search with OR between parentheses")
@@ -511,9 +551,9 @@ def _(app):
 
 @correct("fields named Skip and Handle, and a pattern in the contract")
 def _(app):
-    app.replace(STORE, "// ItemWithOwner is", "type paging struct{ Skip, Handle int32 }\n\n// ItemWithOwner is")
+    app.replace(STORE, "type itemWithOwner struct", "type paging struct{ Skip, Handle int32 }\n\ntype itemWithOwner struct")
     app.replace(STORE, "SkipRows: (page - 1) * pageSize,", "SkipRows: paging{Skip: (page - 1) * pageSize, Handle: 0}.Skip,")
-    app.replace(STORE, "	items := make([]ItemWithOwner, len(rows))", "	if (paging{Skip: 0, Handle: 0}).Handle > 0 {\n		return nil, 0, nil\n	}\n	items := make([]ItemWithOwner, len(rows))")
+    app.replace(STORE, "	items := make([]itemWithOwner, len(rows))", "	if (paging{Skip: 0, Handle: 0}).Handle > 0 {\n		return table{}, nil\n	}\n	items := make([]itemWithOwner, len(rows))")
     app.replace(CONTRACT, "@maxLength(5000) note: string;", '@maxLength(5000) note: string;\n  @pattern("^[A-Z]{2}$") country?: string;')
 
 
@@ -562,10 +602,10 @@ def finish_in(app):
     start = app.run("git rev-parse HEAD").stdout
     try:
         stop(0)
-        app.append("internal/platform/mail.go", "\nfunc later() {}\n")
+        app.append(STORE, "\nfunc later() {}\n")
         stop(2, "make check fails")
         stop(0, "the agent stopped anyway")
-        app.pattern("internal/platform/mail.go", r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
+        app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
         app.replace("template/size.sh", "limit=16000", "limit=20000")
         stop(2, "the user must know about these changes")
@@ -573,13 +613,13 @@ def finish_in(app):
         stop(0)
         # Work that is committed on the main branch, without GitHub.
         commit = "git add -A && git -c user.name=test -c user.email=test@example.com commit -qm work"
-        app.append("internal/platform/mail.go", "\nfunc later() {}\n")
+        app.append(STORE, "\nfunc later() {}\n")
         app.run(commit)
         stop(2, "make check fails")
-        app.pattern("internal/platform/mail.go", r"\nfunc later\(\) \{\}\n", "")
-        app.replace("internal/store/store.go", "// Actor is the person", "// An Actor is the person")
+        app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "")
+        app.replace("internal/core/users/users.go", "// Actor is the person", "// An Actor is the person")
         app.run(commit)
-        stop(2, "security code changed: internal/store/store.go")
+        stop(2, "security code changed: internal/core/users/users.go")
         stop(0, "changes protections, access or dependencies")
         app.append("README.md", "\nMore.\n")
         app.run(commit)
@@ -603,10 +643,10 @@ def compare_branch():
             app.run("git switch -qc fix/a.name")
             result = app.run("scripts/weaker.sh fix/a.name")
             assert (result.returncode, result.stdout, result.stderr) == (0, "", ""), f"nothing changed, but it says {result.stdout}{result.stderr}"
-            app.append("internal/auth/session.go", "\n// The end.\n")
+            app.append("internal/core/auth/auth.go", "\n// The end.\n")
             app.run("git -c user.name=test -c user.email=test@example.com commit -qam work && git switch -q main")
             result = app.run("scripts/weaker.sh fix/a.name")
-            assert result.stdout == "- security code changed: internal/auth/session.go\n", result.stdout + result.stderr
+            assert result.stdout == "- security code changed: internal/core/auth/auth.go\n", result.stdout + result.stderr
         except AssertionError as error:
             return f"MISSED    comparing a branch: {error}"
         finally:

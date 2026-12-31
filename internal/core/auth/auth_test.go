@@ -1,0 +1,256 @@
+package auth
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/go-jose/go-jose/v4"
+
+	"example.com/myapp/internal/core/config"
+	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/testdb"
+	"example.com/myapp/internal/core/users"
+)
+
+// provider is a small OIDC provider. Tests change the claims it returns.
+type provider struct {
+	*httptest.Server
+	idToken, userInfo map[string]any
+	verifier          string
+}
+
+func newProvider(t *testing.T) *provider {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &provider{}
+	mux := http.NewServeMux()
+	p.Server = httptest.NewServer(mux)
+	t.Cleanup(p.Close)
+	answer := func(path string, value func(*http.Request) any) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if err := json.NewEncoder(w).Encode(value(r)); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	answer("/.well-known/openid-configuration", func(*http.Request) any {
+		return map[string]any{
+			"issuer": p.URL, "authorization_endpoint": p.URL + "/authorize", "token_endpoint": p.URL + "/token",
+			"jwks_uri": p.URL + "/keys", "userinfo_endpoint": p.URL + "/userinfo",
+			"id_token_signing_alg_values_supported": []string{"RS256"},
+		}
+	})
+	answer("/keys", func(*http.Request) any {
+		return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key.Public(), Algorithm: "RS256", Use: "sig"}}}
+	})
+	answer("/userinfo", func(*http.Request) any { return p.userInfo })
+	answer("/token", func(r *http.Request) any {
+		p.verifier = r.FormValue("code_verifier")
+		payload, err := json.Marshal(p.idToken)
+		if err != nil {
+			t.Error(err)
+		}
+		signed, err := signer.Sign(payload)
+		if err != nil {
+			t.Error(err)
+		}
+		compact, err := signed.CompactSerialize()
+		if err != nil {
+			t.Error(err)
+		}
+		return map[string]any{"access_token": "a", "token_type": "Bearer", "id_token": compact}
+	})
+	p.idToken = map[string]any{
+		"iss": p.URL, "aud": "app", "sub": "s1", "exp": time.Now().Add(time.Hour).Unix(),
+		"email": "a@example.com", "name": "A", "groups": []string{"staff"}, "nonce": "n",
+	}
+	p.userInfo = map[string]any{"sub": "s1"}
+	return p
+}
+
+func (p *provider) auth(database *db.Database) *Auth {
+	return New(config.Config{PublicURL: "https://app.example.com"}, Config{
+		Issuer: p.URL, ClientID: "app", ClientSecret: "secret", Scopes: []string{"openid"},
+		AdminClaim: "groups", AdminValue: "admins", SessionLifetime: time.Hour,
+	}, database)
+}
+
+func TestIDTokenChecks(t *testing.T) {
+	for name, test := range map[string]struct {
+		change    func(p *provider)
+		wantError bool
+		wantAdmin bool
+	}{
+		"normal user":              {func(*provider) {}, false, false},
+		"admin in a list":          {func(p *provider) { p.idToken["groups"] = []string{"staff", "admins"} }, false, true},
+		"admin as one text":        {func(p *provider) { p.idToken["groups"] = "admins" }, false, true},
+		"only part of the text":    {func(p *provider) { p.idToken["groups"] = "admins-emea" }, false, false},
+		"admin only in user info":  {func(p *provider) { delete(p.idToken, "groups"); p.userInfo["groups"] = []string{"admins"} }, false, true},
+		"user info of someone":     {func(p *provider) { delete(p.idToken, "groups"); p.userInfo["sub"] = "s2" }, true, false},
+		"token for another app":    {func(p *provider) { p.idToken["aud"] = "other" }, true, false},
+		"token of another issuer":  {func(p *provider) { p.idToken["iss"] = "https://evil.example" }, true, false},
+		"expired token":            {func(p *provider) { p.idToken["exp"] = time.Now().Add(-time.Hour).Unix() }, true, false},
+		"token of another sign-in": {func(p *provider) { p.idToken["nonce"] = "other" }, true, false},
+		"token without nonce":      {func(p *provider) { delete(p.idToken, "nonce") }, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newProvider(t)
+			test.change(p)
+			identity, err := p.auth(nil).signIn.finish(t.Context(), attempt{State: "s", Nonce: "n", Verifier: "v", Next: "/"}, "code")
+			if (err != nil) != test.wantError {
+				t.Fatalf("got error %v, want error: %v", err, test.wantError)
+			}
+			if identity.IsAdmin != test.wantAdmin {
+				t.Errorf("got admin %v, want %v", identity.IsAdmin, test.wantAdmin)
+			}
+			if p.verifier != "v" {
+				t.Errorf("the PKCE verifier was not sent")
+			}
+		})
+	}
+}
+
+// visit sends a request with cookies and returns the answer.
+func visit(a *Auth, method, target string, cookies []*http.Cookie) *http.Response {
+	r := httptest.NewRequest(method, target, nil)
+	for _, cookie := range cookies {
+		r.AddCookie(cookie)
+	}
+	w := httptest.NewRecorder()
+	a.Routes().ServeHTTP(w, r)
+	return w.Result()
+}
+
+func TestCallbackNeedsTheBrowserThatStarted(t *testing.T) {
+	a := newProvider(t).auth(nil)
+	started := visit(a, "GET", "/auth/login", nil)
+	location, err := url.Parse(started.Header.Get("Location"))
+	if err != nil || location.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("got redirect to %v, want the provider with PKCE", location)
+	}
+	callback := "/auth/callback?code=c&state=" + location.Query().Get("state")
+	if got := visit(a, "GET", callback, nil).StatusCode; got != http.StatusBadRequest {
+		t.Errorf("without cookie: got status %d, want 400", got)
+	}
+	if got := visit(a, "GET", "/auth/callback?code=c&state=other", started.Cookies()).StatusCode; got != http.StatusBadRequest {
+		t.Errorf("with another state: got status %d, want 400", got)
+	}
+}
+
+func TestSignInAndOut(t *testing.T) {
+	p := newProvider(t)
+	database := testdb.New(t)
+	a := p.auth(database)
+
+	signIn := func(cookies []*http.Cookie) (*http.Cookie, string) {
+		t.Helper()
+		started := visit(a, "GET", "/auth/login?next=/items", cookies)
+		location, err := url.Parse(started.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.idToken["nonce"] = location.Query().Get("nonce")
+		done := visit(a, "GET", "/auth/callback?code=c&state="+location.Query().Get("state"), append(cookies, started.Cookies()...))
+		for _, cookie := range done.Cookies() {
+			if cookie.Name == "__Host-session" && cookie.Value != "" {
+				if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" {
+					t.Errorf("the session cookie is not protected: %v", cookie)
+				}
+				return cookie, done.Header.Get("Location")
+			}
+		}
+		t.Fatalf("no session cookie, status %d", done.StatusCode)
+		return nil, ""
+	}
+	user := func(cookie *http.Cookie) (users.Actor, bool) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.AddCookie(cookie)
+		ctx, err := a.Identify(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return users.ActorFrom(ctx)
+	}
+
+	p.idToken["groups"] = []string{"admins"}
+	first, next := signIn(nil)
+	if next != "/items" {
+		t.Errorf("got redirect to %q, want /items", next)
+	}
+	if actor, ok := user(first); !ok || !actor.IsAdmin() {
+		t.Errorf("got %+v, want a signed-in administrator", actor)
+	}
+
+	// The provider takes the admin group away. Older sessions lose the rights too.
+	p.idToken["groups"] = []string{"staff"}
+	second, _ := signIn(nil)
+	for _, cookie := range []*http.Cookie{first, second} {
+		if actor, ok := user(cookie); !ok || actor.IsAdmin() {
+			t.Errorf("got %+v, want a signed-in user without admin rights", actor)
+		}
+	}
+
+	third, _ := signIn([]*http.Cookie{second})
+	if _, ok := user(second); ok {
+		t.Error("signing in again did not end the previous session of this browser")
+	}
+	visit(a, "POST", "/auth/logout", []*http.Cookie{third})
+	if _, ok := user(third); ok {
+		t.Error("the session still works after signing out")
+	}
+	actor, _ := user(first)
+	revoke := func(tx db.Tx) (int64, error) { return DeleteUserSessions(t.Context(), tx, actor.UserID) }
+	if _, err := db.InTx(t.Context(), database, revoke); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := user(first); ok {
+		t.Error("the session still works after revoking all sessions")
+	}
+}
+
+func TestExpiredSession(t *testing.T) {
+	database := testdb.New(t)
+	user := testdb.NewUser(t, database, "user", false)
+	_, err := db.InTx(t.Context(), database, func(tx db.Tx) (struct{}, error) {
+		token, err := createSession(t.Context(), tx, user.UserID, 0)
+		if err != nil {
+			return struct{}{}, err
+		}
+		if _, err := sessionUser(t.Context(), tx, token); err != db.ErrNotFound {
+			t.Errorf("got error %v, want ErrNotFound", err)
+		}
+		if count, err := deleteExpiredSessions(t.Context(), tx); err != nil || count != 1 {
+			t.Errorf("got %d deleted sessions and error %v, want 1", count, err)
+		}
+		return struct{}{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSafePath(t *testing.T) {
+	for next, want := range map[string]string{
+		"/items?a=b": "/items?a=b", "": "/", "items": "/", "https://evil.example": "/", "//evil.example": "/",
+		"/\\evil.example": "/", "/\t/evil.example": "/", "javascript:alert(1)": "/", "/auth/login": "/",
+	} {
+		if got := safePath(next); got != want {
+			t.Errorf("safePath(%q) = %q, want %q", next, got, want)
+		}
+	}
+}

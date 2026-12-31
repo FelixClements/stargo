@@ -1,0 +1,74 @@
+// Package [[.Package]] has the [[.LabelOne]] records of each user.
+package [[.Package]]
+
+import (
+	"context"
+
+	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/users"
+	"example.com/myapp/internal/gen/api"
+)
+
+// [[.Types]] answers the operations of [[.Package]].tsp.
+type [[.Types]] struct{ Database *db.Database }
+
+func (h [[.Types]]) [[.Types]]List(ctx context.Context, request api.[[.Types]]ListRequestObject) (api.[[.Types]]ListResponseObject, error) {
+	cursor := ""
+	if request.Params.Cursor != nil {
+		cursor = *request.Params.Cursor
+	}
+	found, err := db.InTx(ctx, h.Database, func(tx db.Tx) (page, error) {
+		return list(ctx, tx, users.Current(ctx), cursor, *request.Params.Limit)
+	})
+	if err != nil {
+		return nil, err
+	}
+	response := api.[[.Types]]List200JSONResponse{Items: make([]api.[[.Type]], len(found.Records)), NextCursor: nil}
+	for i, record := range found.Records {
+		response.Items[i] = toResponse(record)
+	}
+	if found.Next != "" {
+		response.NextCursor = &found.Next
+	}
+	return response, nil
+}
+
+func (h [[.Types]]) [[.Types]]Create(ctx context.Context, request api.[[.Types]]CreateRequestObject) (api.[[.Types]]CreateResponseObject, error) {
+	created, err := db.InTx(ctx, h.Database, func(tx db.Tx) ([[.Var]], error) {
+		return create(ctx, tx, users.Current(ctx), request.Body.Name)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.[[.Types]]Create201JSONResponse(toResponse(created)), nil
+}
+
+func (h [[.Types]]) [[.Types]]Get(ctx context.Context, request api.[[.Types]]GetRequestObject) (api.[[.Types]]GetResponseObject, error) {
+	found, err := db.InTx(ctx, h.Database, func(tx db.Tx) ([[.Var]], error) {
+		return get(ctx, tx, users.Current(ctx), request.Id)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.[[.Types]]Get200JSONResponse(toResponse(found)), nil
+}
+
+func (h [[.Types]]) [[.Types]]Update(ctx context.Context, request api.[[.Types]]UpdateRequestObject) (api.[[.Types]]UpdateResponseObject, error) {
+	updated, err := db.InTx(ctx, h.Database, func(tx db.Tx) ([[.Var]], error) {
+		return update(ctx, tx, users.Current(ctx), request.Id, request.Body.Version, request.Body.Name)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.[[.Types]]Update200JSONResponse(toResponse(updated)), nil
+}
+
+func (h [[.Types]]) [[.Types]]Delete(ctx context.Context, request api.[[.Types]]DeleteRequestObject) (api.[[.Types]]DeleteResponseObject, error) {
+	return db.InTx(ctx, h.Database, func(tx db.Tx) (api.[[.Types]]Delete204Response, error) {
+		return api.[[.Types]]Delete204Response{}, remove(ctx, tx, users.Current(ctx), request.Id)
+	})
+}
+
+func toResponse(record [[.Var]]) api.[[.Type]] {
+	return api.[[.Type]]{Id: record.ID, Name: record.Name, Version: record.Version, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt}
+}
