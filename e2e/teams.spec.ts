@@ -51,7 +51,7 @@ test("an owner invites people, changes their role and removes them", async ({ br
   await nora.goto(team);
   await expect(nora.getByText("This team does not exist, or you are not in it.")).toBeVisible();
   await nora.goto("/");
-  await expect(nora.getByRole("heading", { name: "You are not in a team yet" })).toBeVisible();
+  await expect(nora.getByRole("heading", { name: "You are not in a team" })).toBeVisible();
   await expectToFit(nora);
 
   await ada.getByLabel("Name of this team").fill(`Orchard ${now}`);

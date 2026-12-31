@@ -27,10 +27,19 @@ enum Access {
 /** Required on every operation. The build fails without it. */
 extern dec access(target: TypeSpec.Reflection.Operation, level: Access);
 
-/** What an app can have switched off. See SIGN_IN, SIGN_UP and SMTP_HOST in .env.example. */
+/** What an app can have switched off. See SIGN_IN, SIGN_UP, NEW_USERS and SMTP_HOST in .env.example. */
 enum Needs {
   /** Signing in with an email address and a password. */
   email,
+
+  /** Single sign-on. */
+  sso,
+
+  /** Both of these, so somebody can connect them. */
+  both,
+
+  /** One team that everybody joins. */
+  sharedTeam,
 
   /** Everybody may make an account with an email address. */
   signUp,

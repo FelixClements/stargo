@@ -12,6 +12,7 @@ import (
 	"example.com/myapp/internal/core/mail"
 	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/testdb"
+	"example.com/myapp/internal/core/users"
 )
 
 type testJob struct {
@@ -125,10 +126,11 @@ func TestJobsWorkForTheirTeam(t *testing.T) {
 	}
 }
 
-// Somebody leaves the team while a job that they caused waits.
+// Somebody leaves the team, or is blocked, while a job that they caused waits.
 func TestJobOfSomebodyWhoLeft(t *testing.T) {
 	database := testdb.New(t)
 	owner, member := testdb.NewUser(t, database, "owner", false).UserID, testdb.NewUser(t, database, "member", false).UserID
+	blocked := testdb.NewUser(t, database, "blocked", false).UserID
 	queue, err := New(Deps{Database: database, Mail: mail.New(mail.Config{}, ""), PublicURL: ""})
 	if err != nil {
 		t.Fatal(err)
@@ -146,6 +148,9 @@ func TestJobOfSomebodyWhoLeft(t *testing.T) {
 		if err != nil {
 			return id, err
 		}
+		if err := teams.Add(t.Context(), tx, id, blocked, teams.RoleMember); err != nil {
+			return id, err
+		}
 		return id, teams.Add(t.Context(), tx, id, member, teams.RoleMember)
 	})
 	add := func(user uuid.UUID, number int) {
@@ -158,7 +163,9 @@ func TestJobOfSomebodyWhoLeft(t *testing.T) {
 	}
 	add(member, 1)
 	add(owner, 2)
+	add(blocked, 3)
 	inCore(func(tx db.Tx) (uuid.UUID, error) { return team, teams.Remove(t.Context(), tx, team, member) })
+	inCore(func(tx db.Tx) (uuid.UUID, error) { return team, users.Block(t.Context(), tx, blocked) })
 	if err := queue.Start(context.WithoutCancel(t.Context())); err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +179,7 @@ func TestJobOfSomebodyWhoLeft(t *testing.T) {
 			states["cancelled"], states["completed"] = cancelled, completed
 			return team, err
 		})
-		if states["cancelled"]+states["completed"] == 2 {
+		if states["cancelled"]+states["completed"] == 3 {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -180,7 +187,7 @@ func TestJobOfSomebodyWhoLeft(t *testing.T) {
 	if err := queue.Stop(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if states["cancelled"] != 1 || states["completed"] != 1 {
+	if states["cancelled"] != 2 || states["completed"] != 1 {
 		t.Errorf("got %v, want only the job of the owner to run", states)
 	}
 	for len(done) > 0 {

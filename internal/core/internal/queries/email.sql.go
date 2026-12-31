@@ -30,7 +30,7 @@ func (q *Queries) ChangePassword(ctx context.Context, arg ChangePasswordParams) 
 }
 
 const createEmailLink = `-- name: CreateEmailLink :exec
-INSERT INTO email_links (id, email, purpose, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)
+INSERT INTO email_links (id, email, purpose, token_hash, expires_at, user_id) VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type CreateEmailLinkParams struct {
@@ -39,6 +39,7 @@ type CreateEmailLinkParams struct {
 	Purpose   string
 	TokenHash []byte
 	ExpiresAt time.Time
+	UserID    *uuid.UUID
 }
 
 func (q *Queries) CreateEmailLink(ctx context.Context, arg CreateEmailLinkParams) error {
@@ -48,6 +49,7 @@ func (q *Queries) CreateEmailLink(ctx context.Context, arg CreateEmailLinkParams
 		arg.Purpose,
 		arg.TokenHash,
 		arg.ExpiresAt,
+		arg.UserID,
 	)
 	return err
 }
@@ -86,6 +88,16 @@ func (q *Queries) DeleteEmailLinks(ctx context.Context, email string) error {
 	return err
 }
 
+const deleteEmailLinksOf = `-- name: DeleteEmailLinksOf :exec
+DELETE FROM email_links WHERE email_links.user_id = $1 OR email IN (SELECT passwords.email FROM passwords WHERE passwords.user_id = $1)
+`
+
+// Those to choose another password, and those to confirm another address.
+func (q *Queries) DeleteEmailLinksOf(ctx context.Context, userID *uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteEmailLinksOf, userID)
+	return err
+}
+
 const deleteExpiredEmailLinks = `-- name: DeleteExpiredEmailLinks :exec
 DELETE FROM email_links WHERE id IN (SELECT old.id FROM email_links AS old WHERE old.expires_at <= $1 FOR UPDATE SKIP LOCKED)
 `
@@ -96,8 +108,17 @@ func (q *Queries) DeleteExpiredEmailLinks(ctx context.Context, now time.Time) er
 	return err
 }
 
+const deletePassword = `-- name: DeletePassword :exec
+DELETE FROM passwords WHERE user_id = $1
+`
+
+func (q *Queries) DeletePassword(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deletePassword, userID)
+	return err
+}
+
 const getEmailLink = `-- name: GetEmailLink :one
-SELECT email, purpose FROM email_links WHERE token_hash = $1 AND expires_at > $2
+SELECT email, purpose, user_id FROM email_links WHERE token_hash = $1 AND expires_at > $2
 `
 
 type GetEmailLinkParams struct {
@@ -108,12 +129,13 @@ type GetEmailLinkParams struct {
 type GetEmailLinkRow struct {
 	Email   string
 	Purpose string
+	UserID  *uuid.UUID
 }
 
 func (q *Queries) GetEmailLink(ctx context.Context, arg GetEmailLinkParams) (GetEmailLinkRow, error) {
 	row := q.db.QueryRow(ctx, getEmailLink, arg.TokenHash, arg.Now)
 	var i GetEmailLinkRow
-	err := row.Scan(&i.Email, &i.Purpose)
+	err := row.Scan(&i.Email, &i.Purpose, &i.UserID)
 	return i, err
 }
 
@@ -132,6 +154,22 @@ func (q *Queries) GetPassword(ctx context.Context, email string) (GetPasswordRow
 	row := q.db.QueryRow(ctx, getPassword, email)
 	var i GetPasswordRow
 	err := row.Scan(&i.UserID, &i.Hash)
+	return i, err
+}
+
+const getPasswordOf = `-- name: GetPasswordOf :one
+SELECT email, hash FROM passwords WHERE user_id = $1
+`
+
+type GetPasswordOfRow struct {
+	Email string
+	Hash  string
+}
+
+func (q *Queries) GetPasswordOf(ctx context.Context, userID uuid.UUID) (GetPasswordOfRow, error) {
+	row := q.db.QueryRow(ctx, getPasswordOf, userID)
+	var i GetPasswordOfRow
+	err := row.Scan(&i.Email, &i.Hash)
 	return i, err
 }
 
@@ -172,6 +210,35 @@ func (q *Queries) SetEmailLinkToken(ctx context.Context, arg SetEmailLinkTokenPa
 	var i SetEmailLinkTokenRow
 	err := row.Scan(&i.Email, &i.Purpose)
 	return i, err
+}
+
+const setPassword = `-- name: SetPassword :exec
+UPDATE passwords SET hash = $1, changed_at = $2 WHERE user_id = $3
+`
+
+type SetPasswordParams struct {
+	Hash   string
+	Now    time.Time
+	UserID uuid.UUID
+}
+
+func (q *Queries) SetPassword(ctx context.Context, arg SetPasswordParams) error {
+	_, err := q.db.Exec(ctx, setPassword, arg.Hash, arg.Now, arg.UserID)
+	return err
+}
+
+const setPasswordAddress = `-- name: SetPasswordAddress :exec
+UPDATE passwords SET email = $1 WHERE user_id = $2
+`
+
+type SetPasswordAddressParams struct {
+	Email  string
+	UserID uuid.UUID
+}
+
+func (q *Queries) SetPasswordAddress(ctx context.Context, arg SetPasswordAddressParams) error {
+	_, err := q.db.Exec(ctx, setPasswordAddress, arg.Email, arg.UserID)
+	return err
 }
 
 const useEmailLink = `-- name: UseEmailLink :one

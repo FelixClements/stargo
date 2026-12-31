@@ -51,11 +51,16 @@ func (op operation) address(team uuid.UUID) string {
 // reached is the answer of handlers that only tell that somebody reached them.
 const reached = http.StatusTeapot
 
+// offersAll has every operation, also those that never exist together.
+type offersAll struct{ contract.SignIn }
+
+func (offersAll) Offers(string) bool { return true }
+
 // onlyAccess returns the API with all its checks, but without the features.
 func onlyAccess(t *testing.T, app apptest.App) http.Handler {
 	t.Helper()
 	// The embedded interface is nil, so each handler panics.
-	checks, err := contract.NewHandler(struct{ api.StrictServerInterface }{}, app.Database, app.SignIn)
+	checks, err := contract.NewHandler(struct{ api.StrictServerInterface }{}, app.Database, offersAll{app.SignIn})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,6 +25,12 @@ DELETE FROM invitations WHERE team_id = @team_id AND id = @id;
 -- name: DeleteInvitationsOf :exec
 DELETE FROM invitations WHERE team_id = @team_id AND invited_by = @invited_by AND NOT role = ANY (@allowed_roles::text[]);
 
+-- name: DeleteInvitationsFrom :exec
+DELETE FROM invitations WHERE invited_by = @invited_by;
+
+-- name: DeleteInvitationsFor :exec
+DELETE FROM invitations WHERE email = @email;
+
 -- name: SetInvitationToken :one
 UPDATE invitations SET token_hash = @token_hash WHERE id = @id AND expires_at > @now RETURNING email;
 

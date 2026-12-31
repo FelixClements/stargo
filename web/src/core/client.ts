@@ -69,7 +69,7 @@ function isPage(path: string): boolean {
 // The secret of a link in an email is after the # of its address. Browsers do not send that part to
 // a server, but they do show it and remember it. So the app takes it out before it shows anything.
 
-const pages = ["/link", "/invitation"];
+const pages = ["/link", "/invitation", "/new-address"];
 const invitation = "invitation";
 
 let secret = "";
@@ -94,3 +94,18 @@ export const linkToken = () => secret;
 export const invitationToken = () => sessionStorage.getItem(invitation) ?? "";
 
 export const forgetInvitation = () => sessionStorage.removeItem(invitation);
+
+// Whether this browser shows the app light or dark. It is not about the account, so the browser keeps it.
+
+const appearances = ["system", "light", "dark"] as const;
+export type Appearance = (typeof appearances)[number];
+
+export function appearance(): Appearance {
+  const chosen = localStorage.getItem("appearance");
+  return appearances.find((one) => one === chosen) ?? "system";
+}
+
+export function setAppearance(chosen: Appearance) {
+  localStorage.setItem("appearance", chosen);
+  document.documentElement.dataset.appearance = chosen;
+}

@@ -1,8 +1,28 @@
 @import "tailwindcss";
 
+/* What somebody chose on the page of their account, and otherwise what their device asks for. */
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-appearance="light"]) *) {
+      @slot;
+    }
+  }
+  &:where([data-appearance="dark"] *) {
+    @slot;
+  }
+}
+[data-appearance="light"] {
+  color-scheme: light;
+}
+[data-appearance="dark"] {
+  color-scheme: dark;
+}
+
 /* Colours of shadcn/ui (zinc). Change them here for the whole app. */
-:root {
+:where(:root) {
   color-scheme: light dark;
+}
+:root {
   --radius: 0.625rem;
   --background: light-dark(oklch(1 0 0), oklch(0.141 0.005 285.8));
   --foreground: light-dark(oklch(0.141 0.005 285.8), oklch(0.985 0 0));

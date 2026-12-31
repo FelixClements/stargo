@@ -7,6 +7,9 @@ SELECT user_id, hash FROM passwords WHERE email = @email;
 -- name: KeepPassword :one
 SELECT user_id FROM passwords WHERE user_id = @user_id AND hash = @hash FOR SHARE;
 
+-- name: GetPasswordOf :one
+SELECT email, hash FROM passwords WHERE user_id = @user_id;
+
 -- name: CreatePassword :execrows
 INSERT INTO passwords (user_id, email, hash, changed_at) VALUES (@user_id, @email, @hash, @now)
 ON CONFLICT (email) DO NOTHING;
@@ -14,20 +17,33 @@ ON CONFLICT (email) DO NOTHING;
 -- name: ChangePassword :one
 UPDATE passwords SET hash = @hash, changed_at = @now WHERE email = @email RETURNING user_id;
 
+-- name: SetPassword :exec
+UPDATE passwords SET hash = @hash, changed_at = @now WHERE user_id = @user_id;
+
+-- name: SetPasswordAddress :exec
+UPDATE passwords SET email = @email WHERE user_id = @user_id;
+
+-- name: DeletePassword :exec
+DELETE FROM passwords WHERE user_id = @user_id;
+
 -- name: CreateEmailLink :exec
-INSERT INTO email_links (id, email, purpose, token_hash, expires_at) VALUES (@id, @email, @purpose, @token_hash, @expires_at);
+INSERT INTO email_links (id, email, purpose, token_hash, expires_at, user_id) VALUES (@id, @email, @purpose, @token_hash, @expires_at, @user_id);
 
 -- name: SetEmailLinkToken :one
 UPDATE email_links SET token_hash = @token_hash WHERE id = @id AND expires_at > @now RETURNING email, purpose;
 
 -- name: GetEmailLink :one
-SELECT email, purpose FROM email_links WHERE token_hash = @token_hash AND expires_at > @now;
+SELECT email, purpose, user_id FROM email_links WHERE token_hash = @token_hash AND expires_at > @now;
 
 -- name: UseEmailLink :one
 DELETE FROM email_links WHERE token_hash = @token_hash AND expires_at > @now RETURNING purpose;
 
 -- name: DeleteEmailLinks :exec
 DELETE FROM email_links WHERE email = @email;
+
+-- Those to choose another password, and those to confirm another address.
+-- name: DeleteEmailLinksOf :exec
+DELETE FROM email_links WHERE email_links.user_id = @user_id OR email IN (SELECT passwords.email FROM passwords WHERE passwords.user_id = @user_id);
 
 -- Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
 -- name: DeleteExpiredEmailLinks :exec

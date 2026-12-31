@@ -44,15 +44,24 @@ func (a *Auth) Offers(what string) bool {
 		return a.config.Email && a.config.SignUp
 	case "mail":
 		return a.config.Mail
+	case "sso":
+		return a.config.SSO
+	case "both":
+		return a.config.Email && a.config.SSO
+	case "sharedTeam":
+		return a.welcome.Shared()
 	}
 	return false
 }
+
+func (a *Auth) ways() users.Ways { return users.Ways{Password: a.config.Email, SSO: a.config.SSO} }
 
 // visitor is what signing in needs to know about a request.
 type visitor struct {
 	network string // for the limits
 	site    string // for the limits about one account
 	session string // of this browser, which a new sign-in replaces
+	device  string // to recognise the session later
 }
 
 type visitorKey struct{}
@@ -68,7 +77,7 @@ func (a *Auth) visitor(r *http.Request) visitor {
 		session = cookie.Value
 	}
 	ip := server.ClientIP(r, a.app.TrustedProxies)
-	return visitor{network: server.Network(ip), site: server.Site(ip), session: session}
+	return visitor{network: server.Network(ip), site: server.Site(ip), session: session, device: deviceOf(r.UserAgent())}
 }
 
 // Identify finds the signed-in user of a request. It is the only place that
@@ -92,13 +101,13 @@ func (a *Auth) Identify(r *http.Request) (context.Context, error) {
 
 // newSession starts a session in the transaction that decided that this person may come in. It
 // ends the old session of this browser, and returns the cookie.
-func (a *Auth) newSession(ctx context.Context, tx db.Tx, from visitor, userID uuid.UUID, lifetime time.Duration) (*http.Cookie, error) {
+func (a *Auth) newSession(ctx context.Context, tx db.Tx, from visitor, userID uuid.UUID, lifetime time.Duration, provenAt time.Time) (*http.Cookie, error) {
 	if from.session != "" {
 		if err := deleteSession(ctx, tx, from.session); err != nil {
 			return nil, fmt.Errorf("end old session: %w", err)
 		}
 	}
-	token, err := CreateSession(ctx, tx, userID, lifetime)
+	token, err := CreateSession(ctx, tx, userID, lifetime, provenAt, from.device)
 	return a.cookie("session", token, lifetime), err
 }
 

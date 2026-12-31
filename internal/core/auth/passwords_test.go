@@ -87,7 +87,7 @@ func TestNewPasswordWaitsForASignIn(t *testing.T) {
 			})
 		})
 		time.Sleep(300 * time.Millisecond)
-		_, err := CreateSession(ctx, tx, user, time.Hour)
+		_, err := CreateSession(ctx, tx, user, time.Hour, db.Now(), "")
 		return 0, err
 	})
 	reset.Wait()

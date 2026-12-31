@@ -10,10 +10,41 @@ import (
 	"github.com/google/uuid"
 )
 
+type Notice struct {
+	ID        uuid.UUID
+	Email     string
+	About     string
+	UserID    uuid.UUID
+	CreatedAt time.Time
+}
+
+type Session struct {
+	TokenHash []byte
+	UserID    uuid.UUID
+	CreatedAt time.Time
+	SeenAt    time.Time
+	ExpiresAt time.Time
+	ID        uuid.UUID
+	Device    string
+	ProvenAt  time.Time
+}
+
 type User struct {
 	ID        uuid.UUID
 	Email     string
 	Name      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	BlockedAt *time.Time
+}
+
+type WaitingIdentity struct {
+	SessionHash   []byte
+	Issuer        string
+	Subject       string
+	Email         *string
+	EmailVerified *bool
+	IsAdmin       bool
+	ShownAs       string
+	ExpiresAt     time.Time
 }

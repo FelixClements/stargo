@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { askForEmail, expectToFit, finishAccount, linkInEmail, signIn, signInAs } from "./sign-in";
+import { askForEmail, expectToFit, finishAccount, linkInEmail, signIn, signInAs, signInThere } from "./sign-in";
 
 /** Fails for example when the Content-Security-Policy refuses a script or a style. */
 function problemsOn(page: Page) {
@@ -74,9 +74,7 @@ test("single sign-on returns to the app", async ({ page }) => {
   const problems = problemsOn(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Continue with single sign-on" }).click();
-  await page.locator("#login").fill("user@example.com");
-  await page.locator("#password").fill("password");
-  await page.locator("#submit-login").click();
+  await signInThere(page, "user@example.com");
   await expect(page.getByRole("heading", { name: "Welcome, Uma User" })).toBeVisible();
   expect(problems).toEqual([]);
 });

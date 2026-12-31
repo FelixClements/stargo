@@ -17,6 +17,27 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
+// Defines values for AfterDeletion.
+const (
+	AfterDeletionGoes       AfterDeletion = "goes"
+	AfterDeletionNeedsOwner AfterDeletion = "needsOwner"
+	AfterDeletionStays      AfterDeletion = "stays"
+)
+
+// Valid indicates whether the value is a known member of the AfterDeletion enum.
+func (e AfterDeletion) Valid() bool {
+	switch e {
+	case AfterDeletionGoes:
+		return true
+	case AfterDeletionNeedsOwner:
+		return true
+	case AfterDeletionStays:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Role.
 const (
 	RoleManager Role = "manager"
@@ -95,6 +116,55 @@ func (e ItemsListParamsSort) Valid() bool {
 	}
 }
 
+// Account defines model for Account.
+type Account struct {
+	Email string `json:"email"`
+
+	// HasPassword Without a password, the sign-in service decides about the name and the address.
+	HasPassword bool `json:"hasPassword"`
+
+	// HasSso Whether an account of single sign-on belongs to this one.
+	HasSso bool `json:"hasSso"`
+
+	// IsProven Whether this session may now do what needs a recent sign-in.
+	IsProven bool   `json:"isProven"`
+	Name     string `json:"name"`
+
+	// Sessions The one that was used last comes first.
+	Sessions []Session     `json:"sessions"`
+	Teams    []AccountTeam `json:"teams"`
+
+	// Waiting An account of single sign-on that waits for a yes to connect it.
+	Waiting *string `json:"waiting,omitempty"`
+}
+
+// AccountDeletion defines model for AccountDeletion.
+type AccountDeletion struct {
+	// Teams The teams that the page said would go too.
+	Teams []Uuid `json:"teams"`
+}
+
+// AccountTeam defines model for AccountTeam.
+type AccountTeam struct {
+	// AfterDeletion What happens to a team when the account of this person is deleted.
+	AfterDeletion AfterDeletion      `json:"afterDeletion"`
+	Id            openapi_types.UUID `json:"id"`
+	Name          string             `json:"name"`
+
+	// Role What somebody may do in a team.
+	Role Role `json:"role"`
+}
+
+// AddressConfirmation defines model for AddressConfirmation.
+type AddressConfirmation struct {
+	// Password Long passwords are strong. Rules about capitals and signs only make them hard to remember.
+	Password *NewPassword `json:"password,omitempty"`
+	Token    string       `json:"token"`
+}
+
+// AfterDeletion What happens to a team when the account of this person is deleted.
+type AfterDeletion string
+
 // EmailAddress defines model for EmailAddress.
 type EmailAddress struct {
 	Email string `json:"email"`
@@ -106,6 +176,11 @@ type EmailLink struct {
 
 	// NewAccount A new account needs a name and a password, and a reset only a password.
 	NewAccount bool `json:"newAccount"`
+}
+
+// GoToSignIn Where to send the browser. The cookie lets only this browser come back.
+type GoToSignIn struct {
+	Url string `json:"url"`
 }
 
 // Invitation defines model for Invitation.
@@ -199,6 +274,9 @@ type Me struct {
 	MayMakeTeam bool   `json:"mayMakeTeam"`
 	Name        string `json:"name"`
 
+	// SharedTeam Everybody who is new joins the same team.
+	SharedTeam bool `json:"sharedTeam"`
+
 	// Teams Sorted by name.
 	Teams []MyTeam `json:"teams"`
 }
@@ -219,6 +297,14 @@ type NewAccount struct {
 	// Password Long passwords are strong. Rules about capitals and signs only make them hard to remember.
 	Password NewPassword `json:"password"`
 	Token    string      `json:"token"`
+}
+
+// NewAddress defines model for NewAddress.
+type NewAddress struct {
+	Email string `json:"email"`
+
+	// NeedsPassword An account without a password gets one, together with this address.
+	NeedsPassword bool `json:"needsPassword"`
 }
 
 // NewInvitation defines model for NewInvitation.
@@ -253,6 +339,12 @@ type OpenInvitation struct {
 	Team       string  `json:"team"`
 }
 
+// PasswordChange defines model for PasswordChange.
+type PasswordChange struct {
+	// Password Long passwords are strong. Rules about capitals and signs only make them hard to remember.
+	Password NewPassword `json:"password"`
+}
+
 // PasswordChoice defines model for PasswordChoice.
 type PasswordChoice struct {
 	// Password Long passwords are strong. Rules about capitals and signs only make them hard to remember.
@@ -264,6 +356,11 @@ type PasswordChoice struct {
 type PasswordSignIn struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
+}
+
+// PersonName defines model for PersonName.
+type PersonName struct {
+	Name string `json:"name"`
 }
 
 // Problem The one error format of the API (RFC 9457). Handlers return a Go error; internal/core/contract turns it into this.
@@ -285,6 +382,11 @@ type Problem struct {
 	Title string `json:"title"`
 }
 
+// Proof defines model for Proof.
+type Proof struct {
+	Password string `json:"password"`
+}
+
 // Role What somebody may do in a team.
 type Role string
 
@@ -292,6 +394,17 @@ type Role string
 type RoleChange struct {
 	// Role What somebody may do in a team.
 	Role Role `json:"role"`
+}
+
+// Session defines model for Session.
+type Session struct {
+	CreatedAt time.Time `json:"createdAt"`
+
+	// Device Such as "Firefox on Windows", or empty when it is unknown.
+	Device    string             `json:"device"`
+	Id        openapi_types.UUID `json:"id"`
+	IsCurrent bool               `json:"isCurrent"`
+	SeenAt    time.Time          `json:"seenAt"`
 }
 
 // SignInOptions Which ways to sign in this app has.
@@ -330,8 +443,74 @@ type TeamName struct {
 	Name string `json:"name"`
 }
 
+// TeamSummary defines model for TeamSummary.
+type TeamSummary struct {
+	CreatedAt time.Time          `json:"createdAt"`
+	Id        openapi_types.UUID `json:"id"`
+	Name      string             `json:"name"`
+	People    int32              `json:"people"`
+}
+
+// TeamTable defines model for TeamTable.
+type TeamTable struct {
+	// Count The number of teams on all pages together.
+	Count int32         `json:"count"`
+	Teams []TeamSummary `json:"teams"`
+}
+
+// UserDetails defines model for UserDetails.
+type UserDetails struct {
+	CreatedAt   time.Time          `json:"createdAt"`
+	Email       string             `json:"email"`
+	HasPassword bool               `json:"hasPassword"`
+	HasSso      bool               `json:"hasSso"`
+	Id          openapi_types.UUID `json:"id"`
+
+	// IsAddressChecked False when the sign-in service does not say that it checked the address. It can be of somebody else.
+	IsAddressChecked bool `json:"isAddressChecked"`
+	IsAdmin          bool `json:"isAdmin"`
+
+	// IsAdminBySso These rights can change only at the sign-in service.
+	IsAdminBySso bool   `json:"isAdminBySso"`
+	IsBlocked    bool   `json:"isBlocked"`
+	Name         string `json:"name"`
+
+	// Sessions The number of places where this user is signed in.
+	Sessions int32         `json:"sessions"`
+	Teams    []AccountTeam `json:"teams"`
+}
+
+// UserSummary defines model for UserSummary.
+type UserSummary struct {
+	CreatedAt time.Time          `json:"createdAt"`
+	Email     string             `json:"email"`
+	Id        openapi_types.UUID `json:"id"`
+	IsAdmin   bool               `json:"isAdmin"`
+	IsBlocked bool               `json:"isBlocked"`
+	Name      string             `json:"name"`
+}
+
+// UserTable defines model for UserTable.
+type UserTable struct {
+	// Count The number of users on all pages together.
+	Count int32         `json:"count"`
+	Users []UserSummary `json:"users"`
+}
+
+// Uuid defines model for Uuid.
+type Uuid = openapi_types.UUID
+
 // InTeam defines model for InTeam.
 type InTeam = openapi_types.UUID
+
+// SearchQueryPage defines model for SearchQuery.page.
+type SearchQueryPage = int32
+
+// SearchQueryPageSize defines model for SearchQuery.pageSize.
+type SearchQueryPageSize = int32
+
+// SearchQuerySearch defines model for SearchQuery.search.
+type SearchQuerySearch = string
 
 // TableQueryDirection defines model for TableQuery.direction.
 type TableQueryDirection string
@@ -341,6 +520,20 @@ type TableQueryPage = int32
 
 // TableQueryPageSize defines model for TableQuery.pageSize.
 type TableQueryPageSize = int32
+
+// OtherTeamsApiListParams defines parameters for OtherTeamsApiList.
+type OtherTeamsApiListParams struct {
+	Search   *SearchQuerySearch   `form:"search,omitempty" json:"search,omitempty"`
+	Page     *SearchQueryPage     `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *SearchQueryPageSize `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+}
+
+// UsersApiListParams defines parameters for UsersApiList.
+type UsersApiListParams struct {
+	Search   *SearchQuerySearch   `form:"search,omitempty" json:"search,omitempty"`
+	Page     *SearchQueryPage     `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *SearchQueryPageSize `form:"pageSize,omitempty" json:"pageSize,omitempty"`
+}
 
 // ItemsListParams defines parameters for ItemsList.
 type ItemsListParams struct {
@@ -356,6 +549,27 @@ type ItemsListParamsDirection string
 
 // ItemsListParamsSort defines parameters for ItemsList.
 type ItemsListParamsSort string
+
+// AccountApiChangeAddressJSONRequestBody defines body for AccountApiChangeAddress for application/json ContentType.
+type AccountApiChangeAddressJSONRequestBody = EmailAddress
+
+// AccountApiConfirmAddressJSONRequestBody defines body for AccountApiConfirmAddress for application/json ContentType.
+type AccountApiConfirmAddressJSONRequestBody = AddressConfirmation
+
+// AccountApiOpenAddressJSONRequestBody defines body for AccountApiOpenAddress for application/json ContentType.
+type AccountApiOpenAddressJSONRequestBody = LinkToken
+
+// AccountApiDeleteJSONRequestBody defines body for AccountApiDelete for application/json ContentType.
+type AccountApiDeleteJSONRequestBody = AccountDeletion
+
+// AccountApiRenameJSONRequestBody defines body for AccountApiRename for application/json ContentType.
+type AccountApiRenameJSONRequestBody = PersonName
+
+// AccountApiChangePasswordJSONRequestBody defines body for AccountApiChangePassword for application/json ContentType.
+type AccountApiChangePasswordJSONRequestBody = PasswordChange
+
+// AccountApiProveWithPasswordJSONRequestBody defines body for AccountApiProveWithPassword for application/json ContentType.
+type AccountApiProveWithPasswordJSONRequestBody = Proof
 
 // InvitationApiOpenJSONRequestBody defines body for InvitationApiOpen for application/json ContentType.
 type InvitationApiOpenJSONRequestBody = LinkToken
@@ -404,6 +618,78 @@ type MembersApiChangeRoleJSONRequestBody = RoleChange
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+
+	// (GET /api/v1/account)
+	AccountApiGet(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/account/address)
+	AccountApiChangeAddress(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /api/v1/account/address)
+	AccountApiConfirmAddress(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/account/address/link)
+	AccountApiOpenAddress(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/account/deletion)
+	AccountApiDelete(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /api/v1/account/name)
+	AccountApiRename(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /api/v1/account/password)
+	AccountApiRemovePassword(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /api/v1/account/password)
+	AccountApiChangePassword(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/account/proof/password)
+	AccountApiProveWithPassword(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/account/proof/sso)
+	AccountApiProveWithSso(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /api/v1/account/sessions)
+	AccountApiEndOtherSessions(w http.ResponseWriter, r *http.Request)
+
+	// (DELETE /api/v1/account/sessions/{id})
+	AccountApiEndSession(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+
+	// (DELETE /api/v1/account/sso)
+	AccountApiDisconnect(w http.ResponseWriter, r *http.Request)
+
+	// (POST /api/v1/account/sso)
+	AccountApiConnect(w http.ResponseWriter, r *http.Request)
+
+	// (PUT /api/v1/account/sso)
+	AccountApiConfirmConnection(w http.ResponseWriter, r *http.Request)
+
+	// (GET /api/v1/admin/teams)
+	OtherTeamsApiList(w http.ResponseWriter, r *http.Request, params OtherTeamsApiListParams)
+
+	// (DELETE /api/v1/admin/teams/{id})
+	OtherTeamsApiDelete(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+
+	// (GET /api/v1/admin/users)
+	UsersApiList(w http.ResponseWriter, r *http.Request, params UsersApiListParams)
+
+	// (GET /api/v1/admin/users/{id})
+	UsersApiGet(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+
+	// (DELETE /api/v1/admin/users/{id}/administrator)
+	UsersApiRemoveAdministrator(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+
+	// (PUT /api/v1/admin/users/{id}/administrator)
+	UsersApiMakeAdministrator(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+
+	// (DELETE /api/v1/admin/users/{id}/block)
+	UsersApiUnblock(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+
+	// (PUT /api/v1/admin/users/{id}/block)
+	UsersApiBlock(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+
+	// (DELETE /api/v1/admin/users/{id}/sessions)
+	UsersApiEndSessions(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 
 	// (POST /api/v1/invitation)
 	InvitationApiOpen(w http.ResponseWriter, r *http.Request)
@@ -489,6 +775,528 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// AccountApiGet operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiGet(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiGet(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiChangeAddress operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiChangeAddress(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiChangeAddress(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiConfirmAddress operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiConfirmAddress(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiConfirmAddress(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiOpenAddress operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiOpenAddress(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiOpenAddress(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiDelete operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiDelete(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiDelete(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiRename operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiRename(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiRename(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiRemovePassword operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiRemovePassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiRemovePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiChangePassword operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiChangePassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiChangePassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiProveWithPassword operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiProveWithPassword(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiProveWithPassword(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiProveWithSso operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiProveWithSso(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiProveWithSso(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiEndOtherSessions operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiEndOtherSessions(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiEndOtherSessions(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiEndSession operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiEndSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiEndSession(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiDisconnect operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiDisconnect(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiDisconnect(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiConnect operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiConnect(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiConnect(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AccountApiConfirmConnection operation middleware
+func (siw *ServerInterfaceWrapper) AccountApiConfirmConnection(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AccountApiConfirmConnection(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OtherTeamsApiList operation middleware
+func (siw *ServerInterfaceWrapper) OtherTeamsApiList(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params OtherTeamsApiListParams
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "pageSize" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageSize"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageSize", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OtherTeamsApiList(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OtherTeamsApiDelete operation middleware
+func (siw *ServerInterfaceWrapper) OtherTeamsApiDelete(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OtherTeamsApiDelete(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UsersApiList operation middleware
+func (siw *ServerInterfaceWrapper) UsersApiList(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UsersApiListParams
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "pageSize" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageSize"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageSize", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UsersApiList(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UsersApiGet operation middleware
+func (siw *ServerInterfaceWrapper) UsersApiGet(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UsersApiGet(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UsersApiRemoveAdministrator operation middleware
+func (siw *ServerInterfaceWrapper) UsersApiRemoveAdministrator(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UsersApiRemoveAdministrator(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UsersApiMakeAdministrator operation middleware
+func (siw *ServerInterfaceWrapper) UsersApiMakeAdministrator(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UsersApiMakeAdministrator(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UsersApiUnblock operation middleware
+func (siw *ServerInterfaceWrapper) UsersApiUnblock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UsersApiUnblock(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UsersApiBlock operation middleware
+func (siw *ServerInterfaceWrapper) UsersApiBlock(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UsersApiBlock(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UsersApiEndSessions operation middleware
+func (siw *ServerInterfaceWrapper) UsersApiEndSessions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UsersApiEndSessions(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // InvitationApiOpen operation middleware
 func (siw *ServerInterfaceWrapper) InvitationApiOpen(w http.ResponseWriter, r *http.Request) {
@@ -1238,6 +2046,30 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 		ErrorHandlerFunc:   options.ErrorHandlerFunc,
 	}
 
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/account", wrapper.AccountApiGet)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/address", wrapper.AccountApiChangeAddress)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/address", wrapper.AccountApiConfirmAddress)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/address/link", wrapper.AccountApiOpenAddress)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/deletion", wrapper.AccountApiDelete)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/name", wrapper.AccountApiRename)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/password", wrapper.AccountApiRemovePassword)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/password", wrapper.AccountApiChangePassword)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/proof/password", wrapper.AccountApiProveWithPassword)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/proof/sso", wrapper.AccountApiProveWithSso)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/sessions", wrapper.AccountApiEndOtherSessions)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/sessions/{id}", wrapper.AccountApiEndSession)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/sso", wrapper.AccountApiDisconnect)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/sso", wrapper.AccountApiConnect)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/sso", wrapper.AccountApiConfirmConnection)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/admin/teams", wrapper.OtherTeamsApiList)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/admin/teams/{id}", wrapper.OtherTeamsApiDelete)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/admin/users", wrapper.UsersApiList)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/admin/users/{id}", wrapper.UsersApiGet)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/admin/users/{id}/administrator", wrapper.UsersApiRemoveAdministrator)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/admin/users/{id}/administrator", wrapper.UsersApiMakeAdministrator)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/admin/users/{id}/block", wrapper.UsersApiUnblock)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/admin/users/{id}/block", wrapper.UsersApiBlock)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/admin/users/{id}/sessions", wrapper.UsersApiEndSessions)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/invitation", wrapper.InvitationApiOpen)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/invitation/accept", wrapper.InvitationApiAccept)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/invitation/new-account", wrapper.InvitationApiCreateAccount)
@@ -1265,6 +2097,873 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/teams/{teamId}/members/{id}", wrapper.MembersApiChangeRole)
 
 	return m
+}
+
+type AccountApiGetRequestObject struct {
+}
+
+type AccountApiGetResponseObject interface {
+	VisitAccountApiGetResponse(w http.ResponseWriter) error
+}
+
+type AccountApiGet200JSONResponse Account
+
+func (response AccountApiGet200JSONResponse) VisitAccountApiGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiGetdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiGetdefaultApplicationProblemPlusJSONResponse) VisitAccountApiGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiChangeAddressRequestObject struct {
+	Body *AccountApiChangeAddressJSONRequestBody
+}
+
+type AccountApiChangeAddressResponseObject interface {
+	VisitAccountApiChangeAddressResponse(w http.ResponseWriter) error
+}
+
+type AccountApiChangeAddress204Response struct {
+}
+
+func (response AccountApiChangeAddress204Response) VisitAccountApiChangeAddressResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiChangeAddressdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiChangeAddressdefaultApplicationProblemPlusJSONResponse) VisitAccountApiChangeAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiConfirmAddressRequestObject struct {
+	Body *AccountApiConfirmAddressJSONRequestBody
+}
+
+type AccountApiConfirmAddressResponseObject interface {
+	VisitAccountApiConfirmAddressResponse(w http.ResponseWriter) error
+}
+
+type AccountApiConfirmAddress204Response struct {
+}
+
+func (response AccountApiConfirmAddress204Response) VisitAccountApiConfirmAddressResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiConfirmAddressdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiConfirmAddressdefaultApplicationProblemPlusJSONResponse) VisitAccountApiConfirmAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiOpenAddressRequestObject struct {
+	Body *AccountApiOpenAddressJSONRequestBody
+}
+
+type AccountApiOpenAddressResponseObject interface {
+	VisitAccountApiOpenAddressResponse(w http.ResponseWriter) error
+}
+
+type AccountApiOpenAddress200JSONResponse NewAddress
+
+func (response AccountApiOpenAddress200JSONResponse) VisitAccountApiOpenAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiOpenAddressdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiOpenAddressdefaultApplicationProblemPlusJSONResponse) VisitAccountApiOpenAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiDeleteRequestObject struct {
+	Body *AccountApiDeleteJSONRequestBody
+}
+
+type AccountApiDeleteResponseObject interface {
+	VisitAccountApiDeleteResponse(w http.ResponseWriter) error
+}
+
+type AccountApiDelete204ResponseHeaders struct {
+	SetCookie string
+}
+
+type AccountApiDelete204Response struct {
+	Headers AccountApiDelete204ResponseHeaders
+}
+
+func (response AccountApiDelete204Response) VisitAccountApiDeleteResponse(w http.ResponseWriter) error {
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiDeletedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiDeletedefaultApplicationProblemPlusJSONResponse) VisitAccountApiDeleteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiRenameRequestObject struct {
+	Body *AccountApiRenameJSONRequestBody
+}
+
+type AccountApiRenameResponseObject interface {
+	VisitAccountApiRenameResponse(w http.ResponseWriter) error
+}
+
+type AccountApiRename204Response struct {
+}
+
+func (response AccountApiRename204Response) VisitAccountApiRenameResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiRenamedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiRenamedefaultApplicationProblemPlusJSONResponse) VisitAccountApiRenameResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiRemovePasswordRequestObject struct {
+}
+
+type AccountApiRemovePasswordResponseObject interface {
+	VisitAccountApiRemovePasswordResponse(w http.ResponseWriter) error
+}
+
+type AccountApiRemovePassword204Response struct {
+}
+
+func (response AccountApiRemovePassword204Response) VisitAccountApiRemovePasswordResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiRemovePassworddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiRemovePassworddefaultApplicationProblemPlusJSONResponse) VisitAccountApiRemovePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiChangePasswordRequestObject struct {
+	Body *AccountApiChangePasswordJSONRequestBody
+}
+
+type AccountApiChangePasswordResponseObject interface {
+	VisitAccountApiChangePasswordResponse(w http.ResponseWriter) error
+}
+
+type AccountApiChangePassword204Response struct {
+}
+
+func (response AccountApiChangePassword204Response) VisitAccountApiChangePasswordResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiChangePassworddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiChangePassworddefaultApplicationProblemPlusJSONResponse) VisitAccountApiChangePasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiProveWithPasswordRequestObject struct {
+	Body *AccountApiProveWithPasswordJSONRequestBody
+}
+
+type AccountApiProveWithPasswordResponseObject interface {
+	VisitAccountApiProveWithPasswordResponse(w http.ResponseWriter) error
+}
+
+type AccountApiProveWithPassword204Response struct {
+}
+
+func (response AccountApiProveWithPassword204Response) VisitAccountApiProveWithPasswordResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiProveWithPassworddefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiProveWithPassworddefaultApplicationProblemPlusJSONResponse) VisitAccountApiProveWithPasswordResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiProveWithSsoRequestObject struct {
+}
+
+type AccountApiProveWithSsoResponseObject interface {
+	VisitAccountApiProveWithSsoResponse(w http.ResponseWriter) error
+}
+
+type AccountApiProveWithSso200ResponseHeaders struct {
+	SetCookie string
+}
+
+type AccountApiProveWithSso200JSONResponse struct {
+	Body    GoToSignIn
+	Headers AccountApiProveWithSso200ResponseHeaders
+}
+
+func (response AccountApiProveWithSso200JSONResponse) VisitAccountApiProveWithSsoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiProveWithSsodefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiProveWithSsodefaultApplicationProblemPlusJSONResponse) VisitAccountApiProveWithSsoResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiEndOtherSessionsRequestObject struct {
+}
+
+type AccountApiEndOtherSessionsResponseObject interface {
+	VisitAccountApiEndOtherSessionsResponse(w http.ResponseWriter) error
+}
+
+type AccountApiEndOtherSessions204Response struct {
+}
+
+func (response AccountApiEndOtherSessions204Response) VisitAccountApiEndOtherSessionsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiEndOtherSessionsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiEndOtherSessionsdefaultApplicationProblemPlusJSONResponse) VisitAccountApiEndOtherSessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiEndSessionRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type AccountApiEndSessionResponseObject interface {
+	VisitAccountApiEndSessionResponse(w http.ResponseWriter) error
+}
+
+type AccountApiEndSession204Response struct {
+}
+
+func (response AccountApiEndSession204Response) VisitAccountApiEndSessionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiEndSessiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiEndSessiondefaultApplicationProblemPlusJSONResponse) VisitAccountApiEndSessionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiDisconnectRequestObject struct {
+}
+
+type AccountApiDisconnectResponseObject interface {
+	VisitAccountApiDisconnectResponse(w http.ResponseWriter) error
+}
+
+type AccountApiDisconnect204Response struct {
+}
+
+func (response AccountApiDisconnect204Response) VisitAccountApiDisconnectResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiDisconnectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiDisconnectdefaultApplicationProblemPlusJSONResponse) VisitAccountApiDisconnectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiConnectRequestObject struct {
+}
+
+type AccountApiConnectResponseObject interface {
+	VisitAccountApiConnectResponse(w http.ResponseWriter) error
+}
+
+type AccountApiConnect200ResponseHeaders struct {
+	SetCookie string
+}
+
+type AccountApiConnect200JSONResponse struct {
+	Body    GoToSignIn
+	Headers AccountApiConnect200ResponseHeaders
+}
+
+func (response AccountApiConnect200JSONResponse) VisitAccountApiConnectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
+		}
+		w.Header().Set("Set-Cookie", v)
+	}
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiConnectdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiConnectdefaultApplicationProblemPlusJSONResponse) VisitAccountApiConnectResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AccountApiConfirmConnectionRequestObject struct {
+}
+
+type AccountApiConfirmConnectionResponseObject interface {
+	VisitAccountApiConfirmConnectionResponse(w http.ResponseWriter) error
+}
+
+type AccountApiConfirmConnection204Response struct {
+}
+
+func (response AccountApiConfirmConnection204Response) VisitAccountApiConfirmConnectionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type AccountApiConfirmConnectiondefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AccountApiConfirmConnectiondefaultApplicationProblemPlusJSONResponse) VisitAccountApiConfirmConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OtherTeamsApiListRequestObject struct {
+	Params OtherTeamsApiListParams
+}
+
+type OtherTeamsApiListResponseObject interface {
+	VisitOtherTeamsApiListResponse(w http.ResponseWriter) error
+}
+
+type OtherTeamsApiList200JSONResponse TeamTable
+
+func (response OtherTeamsApiList200JSONResponse) VisitOtherTeamsApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OtherTeamsApiListdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response OtherTeamsApiListdefaultApplicationProblemPlusJSONResponse) VisitOtherTeamsApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OtherTeamsApiDeleteRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type OtherTeamsApiDeleteResponseObject interface {
+	VisitOtherTeamsApiDeleteResponse(w http.ResponseWriter) error
+}
+
+type OtherTeamsApiDelete204Response struct {
+}
+
+func (response OtherTeamsApiDelete204Response) VisitOtherTeamsApiDeleteResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type OtherTeamsApiDeletedefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response OtherTeamsApiDeletedefaultApplicationProblemPlusJSONResponse) VisitOtherTeamsApiDeleteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UsersApiListRequestObject struct {
+	Params UsersApiListParams
+}
+
+type UsersApiListResponseObject interface {
+	VisitUsersApiListResponse(w http.ResponseWriter) error
+}
+
+type UsersApiList200JSONResponse UserTable
+
+func (response UsersApiList200JSONResponse) VisitUsersApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UsersApiListdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UsersApiListdefaultApplicationProblemPlusJSONResponse) VisitUsersApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UsersApiGetRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type UsersApiGetResponseObject interface {
+	VisitUsersApiGetResponse(w http.ResponseWriter) error
+}
+
+type UsersApiGet200JSONResponse UserDetails
+
+func (response UsersApiGet200JSONResponse) VisitUsersApiGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UsersApiGetdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UsersApiGetdefaultApplicationProblemPlusJSONResponse) VisitUsersApiGetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UsersApiRemoveAdministratorRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type UsersApiRemoveAdministratorResponseObject interface {
+	VisitUsersApiRemoveAdministratorResponse(w http.ResponseWriter) error
+}
+
+type UsersApiRemoveAdministrator204Response struct {
+}
+
+func (response UsersApiRemoveAdministrator204Response) VisitUsersApiRemoveAdministratorResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UsersApiRemoveAdministratordefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UsersApiRemoveAdministratordefaultApplicationProblemPlusJSONResponse) VisitUsersApiRemoveAdministratorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UsersApiMakeAdministratorRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type UsersApiMakeAdministratorResponseObject interface {
+	VisitUsersApiMakeAdministratorResponse(w http.ResponseWriter) error
+}
+
+type UsersApiMakeAdministrator204Response struct {
+}
+
+func (response UsersApiMakeAdministrator204Response) VisitUsersApiMakeAdministratorResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UsersApiMakeAdministratordefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UsersApiMakeAdministratordefaultApplicationProblemPlusJSONResponse) VisitUsersApiMakeAdministratorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UsersApiUnblockRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type UsersApiUnblockResponseObject interface {
+	VisitUsersApiUnblockResponse(w http.ResponseWriter) error
+}
+
+type UsersApiUnblock204Response struct {
+}
+
+func (response UsersApiUnblock204Response) VisitUsersApiUnblockResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UsersApiUnblockdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UsersApiUnblockdefaultApplicationProblemPlusJSONResponse) VisitUsersApiUnblockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UsersApiBlockRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type UsersApiBlockResponseObject interface {
+	VisitUsersApiBlockResponse(w http.ResponseWriter) error
+}
+
+type UsersApiBlock204Response struct {
+}
+
+func (response UsersApiBlock204Response) VisitUsersApiBlockResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UsersApiBlockdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UsersApiBlockdefaultApplicationProblemPlusJSONResponse) VisitUsersApiBlockResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UsersApiEndSessionsRequestObject struct {
+	Id openapi_types.UUID `json:"id"`
+}
+
+type UsersApiEndSessionsResponseObject interface {
+	VisitUsersApiEndSessionsResponse(w http.ResponseWriter) error
+}
+
+type UsersApiEndSessions204Response struct {
+}
+
+func (response UsersApiEndSessions204Response) VisitUsersApiEndSessionsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type UsersApiEndSessionsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UsersApiEndSessionsdefaultApplicationProblemPlusJSONResponse) VisitUsersApiEndSessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type InvitationApiOpenRequestObject struct {
@@ -2225,6 +3924,78 @@ func (response MembersApiChangeRoledefaultApplicationProblemPlusJSONResponse) Vi
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 
+	// (GET /api/v1/account)
+	AccountApiGet(ctx context.Context, request AccountApiGetRequestObject) (AccountApiGetResponseObject, error)
+
+	// (POST /api/v1/account/address)
+	AccountApiChangeAddress(ctx context.Context, request AccountApiChangeAddressRequestObject) (AccountApiChangeAddressResponseObject, error)
+
+	// (PUT /api/v1/account/address)
+	AccountApiConfirmAddress(ctx context.Context, request AccountApiConfirmAddressRequestObject) (AccountApiConfirmAddressResponseObject, error)
+
+	// (POST /api/v1/account/address/link)
+	AccountApiOpenAddress(ctx context.Context, request AccountApiOpenAddressRequestObject) (AccountApiOpenAddressResponseObject, error)
+
+	// (POST /api/v1/account/deletion)
+	AccountApiDelete(ctx context.Context, request AccountApiDeleteRequestObject) (AccountApiDeleteResponseObject, error)
+
+	// (PUT /api/v1/account/name)
+	AccountApiRename(ctx context.Context, request AccountApiRenameRequestObject) (AccountApiRenameResponseObject, error)
+
+	// (DELETE /api/v1/account/password)
+	AccountApiRemovePassword(ctx context.Context, request AccountApiRemovePasswordRequestObject) (AccountApiRemovePasswordResponseObject, error)
+
+	// (PUT /api/v1/account/password)
+	AccountApiChangePassword(ctx context.Context, request AccountApiChangePasswordRequestObject) (AccountApiChangePasswordResponseObject, error)
+
+	// (POST /api/v1/account/proof/password)
+	AccountApiProveWithPassword(ctx context.Context, request AccountApiProveWithPasswordRequestObject) (AccountApiProveWithPasswordResponseObject, error)
+
+	// (POST /api/v1/account/proof/sso)
+	AccountApiProveWithSso(ctx context.Context, request AccountApiProveWithSsoRequestObject) (AccountApiProveWithSsoResponseObject, error)
+
+	// (DELETE /api/v1/account/sessions)
+	AccountApiEndOtherSessions(ctx context.Context, request AccountApiEndOtherSessionsRequestObject) (AccountApiEndOtherSessionsResponseObject, error)
+
+	// (DELETE /api/v1/account/sessions/{id})
+	AccountApiEndSession(ctx context.Context, request AccountApiEndSessionRequestObject) (AccountApiEndSessionResponseObject, error)
+
+	// (DELETE /api/v1/account/sso)
+	AccountApiDisconnect(ctx context.Context, request AccountApiDisconnectRequestObject) (AccountApiDisconnectResponseObject, error)
+
+	// (POST /api/v1/account/sso)
+	AccountApiConnect(ctx context.Context, request AccountApiConnectRequestObject) (AccountApiConnectResponseObject, error)
+
+	// (PUT /api/v1/account/sso)
+	AccountApiConfirmConnection(ctx context.Context, request AccountApiConfirmConnectionRequestObject) (AccountApiConfirmConnectionResponseObject, error)
+
+	// (GET /api/v1/admin/teams)
+	OtherTeamsApiList(ctx context.Context, request OtherTeamsApiListRequestObject) (OtherTeamsApiListResponseObject, error)
+
+	// (DELETE /api/v1/admin/teams/{id})
+	OtherTeamsApiDelete(ctx context.Context, request OtherTeamsApiDeleteRequestObject) (OtherTeamsApiDeleteResponseObject, error)
+
+	// (GET /api/v1/admin/users)
+	UsersApiList(ctx context.Context, request UsersApiListRequestObject) (UsersApiListResponseObject, error)
+
+	// (GET /api/v1/admin/users/{id})
+	UsersApiGet(ctx context.Context, request UsersApiGetRequestObject) (UsersApiGetResponseObject, error)
+
+	// (DELETE /api/v1/admin/users/{id}/administrator)
+	UsersApiRemoveAdministrator(ctx context.Context, request UsersApiRemoveAdministratorRequestObject) (UsersApiRemoveAdministratorResponseObject, error)
+
+	// (PUT /api/v1/admin/users/{id}/administrator)
+	UsersApiMakeAdministrator(ctx context.Context, request UsersApiMakeAdministratorRequestObject) (UsersApiMakeAdministratorResponseObject, error)
+
+	// (DELETE /api/v1/admin/users/{id}/block)
+	UsersApiUnblock(ctx context.Context, request UsersApiUnblockRequestObject) (UsersApiUnblockResponseObject, error)
+
+	// (PUT /api/v1/admin/users/{id}/block)
+	UsersApiBlock(ctx context.Context, request UsersApiBlockRequestObject) (UsersApiBlockResponseObject, error)
+
+	// (DELETE /api/v1/admin/users/{id}/sessions)
+	UsersApiEndSessions(ctx context.Context, request UsersApiEndSessionsRequestObject) (UsersApiEndSessionsResponseObject, error)
+
 	// (POST /api/v1/invitation)
 	InvitationApiOpen(ctx context.Context, request InvitationApiOpenRequestObject) (InvitationApiOpenResponseObject, error)
 
@@ -2341,6 +4112,651 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// AccountApiGet operation middleware
+func (sh *strictHandler) AccountApiGet(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiGetRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiGet(ctx, request.(AccountApiGetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiGet")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiGetResponseObject); ok {
+		if err := validResponse.VisitAccountApiGetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiChangeAddress operation middleware
+func (sh *strictHandler) AccountApiChangeAddress(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiChangeAddressRequestObject
+
+	var body AccountApiChangeAddressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiChangeAddress(ctx, request.(AccountApiChangeAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiChangeAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiChangeAddressResponseObject); ok {
+		if err := validResponse.VisitAccountApiChangeAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiConfirmAddress operation middleware
+func (sh *strictHandler) AccountApiConfirmAddress(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiConfirmAddressRequestObject
+
+	var body AccountApiConfirmAddressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiConfirmAddress(ctx, request.(AccountApiConfirmAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiConfirmAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiConfirmAddressResponseObject); ok {
+		if err := validResponse.VisitAccountApiConfirmAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiOpenAddress operation middleware
+func (sh *strictHandler) AccountApiOpenAddress(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiOpenAddressRequestObject
+
+	var body AccountApiOpenAddressJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiOpenAddress(ctx, request.(AccountApiOpenAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiOpenAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiOpenAddressResponseObject); ok {
+		if err := validResponse.VisitAccountApiOpenAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiDelete operation middleware
+func (sh *strictHandler) AccountApiDelete(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiDeleteRequestObject
+
+	var body AccountApiDeleteJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiDelete(ctx, request.(AccountApiDeleteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiDelete")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiDeleteResponseObject); ok {
+		if err := validResponse.VisitAccountApiDeleteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiRename operation middleware
+func (sh *strictHandler) AccountApiRename(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiRenameRequestObject
+
+	var body AccountApiRenameJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiRename(ctx, request.(AccountApiRenameRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiRename")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiRenameResponseObject); ok {
+		if err := validResponse.VisitAccountApiRenameResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiRemovePassword operation middleware
+func (sh *strictHandler) AccountApiRemovePassword(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiRemovePasswordRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiRemovePassword(ctx, request.(AccountApiRemovePasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiRemovePassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiRemovePasswordResponseObject); ok {
+		if err := validResponse.VisitAccountApiRemovePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiChangePassword operation middleware
+func (sh *strictHandler) AccountApiChangePassword(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiChangePasswordRequestObject
+
+	var body AccountApiChangePasswordJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiChangePassword(ctx, request.(AccountApiChangePasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiChangePassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiChangePasswordResponseObject); ok {
+		if err := validResponse.VisitAccountApiChangePasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiProveWithPassword operation middleware
+func (sh *strictHandler) AccountApiProveWithPassword(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiProveWithPasswordRequestObject
+
+	var body AccountApiProveWithPasswordJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiProveWithPassword(ctx, request.(AccountApiProveWithPasswordRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiProveWithPassword")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiProveWithPasswordResponseObject); ok {
+		if err := validResponse.VisitAccountApiProveWithPasswordResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiProveWithSso operation middleware
+func (sh *strictHandler) AccountApiProveWithSso(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiProveWithSsoRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiProveWithSso(ctx, request.(AccountApiProveWithSsoRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiProveWithSso")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiProveWithSsoResponseObject); ok {
+		if err := validResponse.VisitAccountApiProveWithSsoResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiEndOtherSessions operation middleware
+func (sh *strictHandler) AccountApiEndOtherSessions(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiEndOtherSessionsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiEndOtherSessions(ctx, request.(AccountApiEndOtherSessionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiEndOtherSessions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiEndOtherSessionsResponseObject); ok {
+		if err := validResponse.VisitAccountApiEndOtherSessionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiEndSession operation middleware
+func (sh *strictHandler) AccountApiEndSession(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request AccountApiEndSessionRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiEndSession(ctx, request.(AccountApiEndSessionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiEndSession")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiEndSessionResponseObject); ok {
+		if err := validResponse.VisitAccountApiEndSessionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiDisconnect operation middleware
+func (sh *strictHandler) AccountApiDisconnect(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiDisconnectRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiDisconnect(ctx, request.(AccountApiDisconnectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiDisconnect")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiDisconnectResponseObject); ok {
+		if err := validResponse.VisitAccountApiDisconnectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiConnect operation middleware
+func (sh *strictHandler) AccountApiConnect(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiConnectRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiConnect(ctx, request.(AccountApiConnectRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiConnect")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiConnectResponseObject); ok {
+		if err := validResponse.VisitAccountApiConnectResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AccountApiConfirmConnection operation middleware
+func (sh *strictHandler) AccountApiConfirmConnection(w http.ResponseWriter, r *http.Request) {
+	var request AccountApiConfirmConnectionRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AccountApiConfirmConnection(ctx, request.(AccountApiConfirmConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AccountApiConfirmConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AccountApiConfirmConnectionResponseObject); ok {
+		if err := validResponse.VisitAccountApiConfirmConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OtherTeamsApiList operation middleware
+func (sh *strictHandler) OtherTeamsApiList(w http.ResponseWriter, r *http.Request, params OtherTeamsApiListParams) {
+	var request OtherTeamsApiListRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OtherTeamsApiList(ctx, request.(OtherTeamsApiListRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OtherTeamsApiList")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OtherTeamsApiListResponseObject); ok {
+		if err := validResponse.VisitOtherTeamsApiListResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OtherTeamsApiDelete operation middleware
+func (sh *strictHandler) OtherTeamsApiDelete(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request OtherTeamsApiDeleteRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OtherTeamsApiDelete(ctx, request.(OtherTeamsApiDeleteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OtherTeamsApiDelete")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OtherTeamsApiDeleteResponseObject); ok {
+		if err := validResponse.VisitOtherTeamsApiDeleteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UsersApiList operation middleware
+func (sh *strictHandler) UsersApiList(w http.ResponseWriter, r *http.Request, params UsersApiListParams) {
+	var request UsersApiListRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UsersApiList(ctx, request.(UsersApiListRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UsersApiList")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UsersApiListResponseObject); ok {
+		if err := validResponse.VisitUsersApiListResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UsersApiGet operation middleware
+func (sh *strictHandler) UsersApiGet(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UsersApiGetRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UsersApiGet(ctx, request.(UsersApiGetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UsersApiGet")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UsersApiGetResponseObject); ok {
+		if err := validResponse.VisitUsersApiGetResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UsersApiRemoveAdministrator operation middleware
+func (sh *strictHandler) UsersApiRemoveAdministrator(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UsersApiRemoveAdministratorRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UsersApiRemoveAdministrator(ctx, request.(UsersApiRemoveAdministratorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UsersApiRemoveAdministrator")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UsersApiRemoveAdministratorResponseObject); ok {
+		if err := validResponse.VisitUsersApiRemoveAdministratorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UsersApiMakeAdministrator operation middleware
+func (sh *strictHandler) UsersApiMakeAdministrator(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UsersApiMakeAdministratorRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UsersApiMakeAdministrator(ctx, request.(UsersApiMakeAdministratorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UsersApiMakeAdministrator")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UsersApiMakeAdministratorResponseObject); ok {
+		if err := validResponse.VisitUsersApiMakeAdministratorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UsersApiUnblock operation middleware
+func (sh *strictHandler) UsersApiUnblock(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UsersApiUnblockRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UsersApiUnblock(ctx, request.(UsersApiUnblockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UsersApiUnblock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UsersApiUnblockResponseObject); ok {
+		if err := validResponse.VisitUsersApiUnblockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UsersApiBlock operation middleware
+func (sh *strictHandler) UsersApiBlock(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UsersApiBlockRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UsersApiBlock(ctx, request.(UsersApiBlockRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UsersApiBlock")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UsersApiBlockResponseObject); ok {
+		if err := validResponse.VisitUsersApiBlockResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UsersApiEndSessions operation middleware
+func (sh *strictHandler) UsersApiEndSessions(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
+	var request UsersApiEndSessionsRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UsersApiEndSessions(ctx, request.(UsersApiEndSessionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UsersApiEndSessions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UsersApiEndSessionsResponseObject); ok {
+		if err := validResponse.VisitUsersApiEndSessionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // InvitationApiOpen operation middleware

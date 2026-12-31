@@ -10,12 +10,17 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AccountRouteImport } from './routes/account'
 import { Route as ForgottenPasswordRouteImport } from './routes/forgotten-password'
 import { Route as InvitationRouteImport } from './routes/invitation'
 import { Route as LinkRouteImport } from './routes/link'
 import { Route as NewAccountRouteImport } from './routes/new-account'
+import { Route as NewAddressRouteImport } from './routes/new-address'
 import { Route as SignInRouteImport } from './routes/sign-in'
+import { Route as TeamsRouteImport } from './routes/teams'
 import { Route as TTeamIdRouteImport } from './routes/t/$teamId'
+import { Route as UsersIndexRouteImport } from './routes/users.index'
+import { Route as UsersUserIdRouteImport } from './routes/users.$userId'
 import { Route as TTeamIdIndexRouteImport } from './routes/t/$teamId/index'
 import { Route as TTeamIdItemsRouteImport } from './routes/t/$teamId/items'
 import { Route as TTeamIdTeamRouteImport } from './routes/t/$teamId/team'
@@ -23,6 +28,11 @@ import { Route as TTeamIdTeamRouteImport } from './routes/t/$teamId/team'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountRoute = AccountRouteImport.update({
+  id: '/account',
+  path: '/account',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ForgottenPasswordRoute = ForgottenPasswordRouteImport.update({
@@ -45,14 +55,34 @@ const NewAccountRoute = NewAccountRouteImport.update({
   path: '/new-account',
   getParentRoute: () => rootRouteImport,
 } as any)
+const NewAddressRoute = NewAddressRouteImport.update({
+  id: '/new-address',
+  path: '/new-address',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignInRoute = SignInRouteImport.update({
   id: '/sign-in',
   path: '/sign-in',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TeamsRoute = TeamsRouteImport.update({
+  id: '/teams',
+  path: '/teams',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TTeamIdRoute = TTeamIdRouteImport.update({
   id: '/t/$teamId',
   path: '/t/$teamId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UsersIndexRoute = UsersIndexRouteImport.update({
+  id: '/users/',
+  path: '/users/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const UsersUserIdRoute = UsersUserIdRouteImport.update({
+  id: '/users/$userId',
+  path: '/users/$userId',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TTeamIdIndexRoute = TTeamIdIndexRouteImport.update({
@@ -73,23 +103,33 @@ const TTeamIdTeamRoute = TTeamIdTeamRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
   '/forgotten-password': typeof ForgottenPasswordRoute
   '/invitation': typeof InvitationRoute
   '/link': typeof LinkRoute
   '/new-account': typeof NewAccountRoute
+  '/new-address': typeof NewAddressRoute
   '/sign-in': typeof SignInRoute
+  '/teams': typeof TeamsRoute
   '/t/$teamId': typeof TTeamIdRouteWithChildren
+  '/users/$userId': typeof UsersUserIdRoute
+  '/users/': typeof UsersIndexRoute
   '/t/$teamId/items': typeof TTeamIdItemsRoute
   '/t/$teamId/team': typeof TTeamIdTeamRoute
   '/t/$teamId/': typeof TTeamIdIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
   '/forgotten-password': typeof ForgottenPasswordRoute
   '/invitation': typeof InvitationRoute
   '/link': typeof LinkRoute
   '/new-account': typeof NewAccountRoute
+  '/new-address': typeof NewAddressRoute
   '/sign-in': typeof SignInRoute
+  '/teams': typeof TeamsRoute
+  '/users/$userId': typeof UsersUserIdRoute
+  '/users': typeof UsersIndexRoute
   '/t/$teamId/items': typeof TTeamIdItemsRoute
   '/t/$teamId/team': typeof TTeamIdTeamRoute
   '/t/$teamId': typeof TTeamIdIndexRoute
@@ -97,12 +137,17 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
   '/forgotten-password': typeof ForgottenPasswordRoute
   '/invitation': typeof InvitationRoute
   '/link': typeof LinkRoute
   '/new-account': typeof NewAccountRoute
+  '/new-address': typeof NewAddressRoute
   '/sign-in': typeof SignInRoute
+  '/teams': typeof TeamsRoute
   '/t/$teamId': typeof TTeamIdRouteWithChildren
+  '/users/$userId': typeof UsersUserIdRoute
+  '/users/': typeof UsersIndexRoute
   '/t/$teamId/items': typeof TTeamIdItemsRoute
   '/t/$teamId/team': typeof TTeamIdTeamRoute
   '/t/$teamId/': typeof TTeamIdIndexRoute
@@ -111,35 +156,50 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/account'
     | '/forgotten-password'
     | '/invitation'
     | '/link'
     | '/new-account'
+    | '/new-address'
     | '/sign-in'
+    | '/teams'
     | '/t/$teamId'
+    | '/users/$userId'
+    | '/users/'
     | '/t/$teamId/items'
     | '/t/$teamId/team'
     | '/t/$teamId/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/account'
     | '/forgotten-password'
     | '/invitation'
     | '/link'
     | '/new-account'
+    | '/new-address'
     | '/sign-in'
+    | '/teams'
+    | '/users/$userId'
+    | '/users'
     | '/t/$teamId/items'
     | '/t/$teamId/team'
     | '/t/$teamId'
   id:
     | '__root__'
     | '/'
+    | '/account'
     | '/forgotten-password'
     | '/invitation'
     | '/link'
     | '/new-account'
+    | '/new-address'
     | '/sign-in'
+    | '/teams'
     | '/t/$teamId'
+    | '/users/$userId'
+    | '/users/'
     | '/t/$teamId/items'
     | '/t/$teamId/team'
     | '/t/$teamId/'
@@ -147,12 +207,17 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AccountRoute: typeof AccountRoute
   ForgottenPasswordRoute: typeof ForgottenPasswordRoute
   InvitationRoute: typeof InvitationRoute
   LinkRoute: typeof LinkRoute
   NewAccountRoute: typeof NewAccountRoute
+  NewAddressRoute: typeof NewAddressRoute
   SignInRoute: typeof SignInRoute
+  TeamsRoute: typeof TeamsRoute
   TTeamIdRoute: typeof TTeamIdRouteWithChildren
+  UsersUserIdRoute: typeof UsersUserIdRoute
+  UsersIndexRoute: typeof UsersIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -162,6 +227,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/account': {
+      id: '/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AccountRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/forgotten-password': {
@@ -192,6 +264,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof NewAccountRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/new-address': {
+      id: '/new-address'
+      path: '/new-address'
+      fullPath: '/new-address'
+      preLoaderRoute: typeof NewAddressRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/sign-in': {
       id: '/sign-in'
       path: '/sign-in'
@@ -199,11 +278,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignInRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/teams': {
+      id: '/teams'
+      path: '/teams'
+      fullPath: '/teams'
+      preLoaderRoute: typeof TeamsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/t/$teamId': {
       id: '/t/$teamId'
       path: '/t/$teamId'
       fullPath: '/t/$teamId'
       preLoaderRoute: typeof TTeamIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/users/': {
+      id: '/users/'
+      path: '/users'
+      fullPath: '/users/'
+      preLoaderRoute: typeof UsersIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/users/$userId': {
+      id: '/users/$userId'
+      path: '/users/$userId'
+      fullPath: '/users/$userId'
+      preLoaderRoute: typeof UsersUserIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/t/$teamId/': {
@@ -247,12 +347,17 @@ const TTeamIdRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AccountRoute: AccountRoute,
   ForgottenPasswordRoute: ForgottenPasswordRoute,
   InvitationRoute: InvitationRoute,
   LinkRoute: LinkRoute,
   NewAccountRoute: NewAccountRoute,
+  NewAddressRoute: NewAddressRoute,
   SignInRoute: SignInRoute,
+  TeamsRoute: TeamsRoute,
   TTeamIdRoute: TTeamIdRouteWithChildren,
+  UsersUserIdRoute: UsersUserIdRoute,
+  UsersIndexRoute: UsersIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

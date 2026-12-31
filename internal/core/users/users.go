@@ -2,6 +2,7 @@
 package users
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -63,6 +64,25 @@ type Identity struct {
 	IsAdmin       bool
 }
 
+// ForDatabase returns the record of an identity, still without a user. An address in another form
+// than the app uses never matches anything. This looks at what the provider really sent, because
+// without its hidden signs it can be the address of somebody else.
+func ForDatabase(identity Identity) queries.CreateIdentityParams {
+	var address *string
+	if clean, err := CleanEmail(identity.Email); err == nil {
+		address = &clean
+	}
+	return queries.CreateIdentityParams{
+		Issuer: identity.Issuer, Subject: identity.Subject, UserID: uuid.Nil,
+		Email: address, EmailVerified: identity.EmailVerified, IsAdmin: identity.IsAdmin,
+	}
+}
+
+// Describe returns how somebody recognises their account at the provider.
+func Describe(identity Identity) string {
+	return withoutControls(cmp.Or(identity.Email, identity.Name, identity.Subject))
+}
+
 // SaveSignIn creates or updates the user of an identity. Admin rights of the provider always
 // follow the identity, so they are also removed here. A new user gets a team.
 func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity, welcome teams.Welcome) (Actor, error) {
@@ -70,29 +90,31 @@ func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity, welcome teams.
 	if err := Lock(ctx, tx, identity.Issuer+"\n"+identity.Subject); err != nil {
 		return Actor{}, err
 	}
-	// An address in another form than the app uses never matches anything. This looks at what the
-	// provider really sent, because without its hidden signs it can be the address of somebody else.
-	var address *string
-	if clean, err := CleanEmail(identity.Email); err == nil {
-		address = &clean
-	}
+	saved := ForDatabase(identity)
 	identity.Email, identity.Name = withoutControls(identity.Email), withoutControls(identity.Name)
 	q := queries.New(tx)
-	userID, err := q.UpdateIdentity(ctx, queries.UpdateIdentityParams{
-		Issuer: identity.Issuer, Subject: identity.Subject,
-		Email: address, EmailVerified: identity.EmailVerified, IsAdmin: identity.IsAdmin,
-	})
-	switch err := db.Found(err, "update identity"); {
+	userID, err := OwnerOfIdentity(ctx, tx, identity.Issuer, identity.Subject)
+	if err == nil {
+		err = HoldForChange(ctx, tx, userID)
+	}
+	if err == nil {
+		var count int64
+		count, err = q.UpdateIdentity(ctx, queries.UpdateIdentityParams{
+			Issuer: identity.Issuer, Subject: identity.Subject, UserID: userID,
+			Email: saved.Email, EmailVerified: saved.EmailVerified, IsAdmin: saved.IsAdmin,
+		})
+		if err == nil && count == 0 {
+			err = db.ErrNotFound // disconnected at this moment
+		}
+	}
+	switch {
 	case errors.Is(err, db.ErrNotFound):
 		if userID, err = Create(ctx, tx, identity.Email, identity.Name); err != nil {
 			return Actor{}, err
 		}
-		err := q.CreateIdentity(ctx, queries.CreateIdentityParams{
-			Issuer: identity.Issuer, Subject: identity.Subject, UserID: userID,
-			Email: address, EmailVerified: identity.EmailVerified, IsAdmin: identity.IsAdmin,
-		})
-		if err != nil {
-			return Actor{}, fmt.Errorf("create identity: %w", err)
+		saved.UserID = userID
+		if err := Connect(ctx, tx, saved); err != nil {
+			return Actor{}, err
 		}
 		if err := welcome.NewUser(ctx, tx, userID, identity.Name); err != nil {
 			return Actor{}, err
@@ -108,8 +130,15 @@ func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity, welcome teams.
 	return FindActor(ctx, tx, userID)
 }
 
-// Create saves a new user, who cannot sign in yet and is in no team.
+// Create saves a new user, who cannot sign in yet and is in no team. It refuses the address of
+// somebody who is blocked.
 func Create(ctx context.Context, tx db.Tx, email, name string) (uuid.UUID, error) {
+	clean, _ := CleanEmail(email) // empty finds nobody
+	if isBlocked, err := queries.New(tx).IsAddressBlocked(ctx, clean); err != nil {
+		return uuid.Nil, fmt.Errorf("find blocked address: %w", err)
+	} else if isBlocked {
+		return uuid.Nil, ErrBlocked
+	}
 	id := db.NewID()
 	if err := queries.New(tx).CreateUser(ctx, queries.CreateUserParams{ID: id, Email: email, Name: name, Now: db.Now()}); err != nil {
 		return uuid.Nil, fmt.Errorf("create user: %w", err)
@@ -131,19 +160,8 @@ func FindActor(ctx context.Context, tx db.Tx, id uuid.UUID) (Actor, error) {
 	if err != nil {
 		return Actor{}, err
 	}
-	isAdmin, err := queries.New(tx).IsAdministrator(ctx, id)
-	if err != nil {
-		return Actor{}, fmt.Errorf("get rights: %w", err)
-	}
-	return Actor{Person: person, isAdmin: isAdmin}, nil
-}
-
-// MakeAdministrator gives somebody the rights of an administrator of the app.
-func MakeAdministrator(ctx context.Context, tx db.Tx, id uuid.UUID) error {
-	if err := queries.New(tx).AddAdministrator(ctx, queries.AddAdministratorParams{UserID: id, Now: db.Now()}); err != nil {
-		return fmt.Errorf("add administrator: %w", err)
-	}
-	return nil
+	rights, err := RightsOf(ctx, tx, id)
+	return Actor{Person: person, isAdmin: rights != Rights{}}, err
 }
 
 // WithAddress returns the users to whom an address of CleanEmail belongs. The provider of single

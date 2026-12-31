@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
+import { newPassword } from "@/core/account/new-password";
 import { api, linkToken, unwrap } from "@/core/client";
 import { ErrorMessage } from "@/core/error-message";
 import { Field, onSubmit } from "@/core/field";
@@ -69,16 +70,7 @@ export function PasswordForm(props: {
       {/* Password managers store it with the password. */}
       <Field label="Email address" name="email" type="email" autoComplete="username" value={props.email} readOnly />
       {props.withName && <Field label="Your name" name="name" autoComplete="name" maxLength={100} required />}
-      <Field
-        label="Password"
-        name="password"
-        type="password"
-        autoComplete="new-password"
-        minLength={12}
-        maxLength={128}
-        hint="At least 12 characters. A few words that only you would put together work well."
-        required
-      />
+      <Field label="Password" {...newPassword} />
       <ErrorMessage error={save.error} />
       <Button type="submit" className="w-full" disabled={save.isPending}>
         {props.button}

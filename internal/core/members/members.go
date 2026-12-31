@@ -26,10 +26,13 @@ type Api struct {
 type none struct{}
 
 // change runs fn when nobody else changes the people in the team. It gives fn the role that the
-// person who asks has at that moment, because somebody may just have taken it away.
+// person who asks has at that moment, because somebody may just have taken it away or blocked them.
 func change(ctx context.Context, database *db.Database, fn func(tx db.Tx, team uuid.UUID, own teams.Role) error) error {
 	member := teams.Current(ctx)
 	_, err := db.InCore(ctx, database, func(tx db.Tx) (none, error) {
+		if err := users.Hold(ctx, tx, member.UserID); err != nil {
+			return none{}, err
+		}
 		if err := teams.Lock(ctx, tx, member.Team.ID()); err != nil {
 			return none{}, err
 		}
@@ -54,6 +57,9 @@ func (h Api) TeamsApiCreate(ctx context.Context, request api.TeamsApiCreateReque
 		return nil, err
 	}
 	id, err := db.InCore(ctx, h.Database, func(tx db.Tx) (uuid.UUID, error) {
+		if err := users.Hold(ctx, tx, user.UserID); err != nil {
+			return uuid.Nil, err
+		}
 		if err := limits.CountIn(ctx, tx, newTeams.By(user.UserID.String())); err != nil {
 			return uuid.Nil, err
 		}

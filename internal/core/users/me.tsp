@@ -11,6 +11,9 @@ model Me {
   /** Whether this user may make another team. */
   mayMakeTeam: boolean;
 
+  /** Everybody who is new joins the same team. */
+  sharedTeam: boolean;
+
   /** Sorted by name. */
   teams: MyTeam[];
 }

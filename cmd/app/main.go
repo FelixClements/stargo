@@ -32,6 +32,8 @@ const usage = `Usage: app <command>
   health                         Exit with 0 when the server is ready
   admin create <email address>   Print a link to make the account of an administrator
   admin grant <user>             Make a user administrator (user ID or email address)
+  admin revoke <user>            Take that away again, also from the last administrator
+  admin unblock <user>           Let a user who is blocked in again
   admin revoke-sessions <user>   Sign a user out everywhere (user ID or email address)`
 
 func main() {
@@ -69,6 +71,21 @@ func run(ctx context.Context, args []string) error {
 	case command == "admin" && len(args) == 3 && args[1] == "grant":
 		return changeUser(ctx, args[2], users.FindForRights, func(tx db.Tx, user users.Person) (string, error) {
 			return fmt.Sprintf("%s (%s) is administrator now.", user.Name, user.UserID), users.MakeAdministrator(ctx, tx, user.UserID)
+		})
+	case command == "admin" && len(args) == 3 && args[1] == "revoke":
+		return changeUser(ctx, args[2], users.Find, func(tx db.Tx, user users.Person) (string, error) {
+			if err := users.RemoveAdministrator(ctx, tx, user.UserID); err != nil {
+				return "", err
+			}
+			rights, err := users.RightsOf(ctx, tx, user.UserID)
+			if rights.OfSSO {
+				return fmt.Sprintf("%s (%s) is still administrator, because single sign-on says so. Change it there.", user.Name, user.UserID), err
+			}
+			return fmt.Sprintf("%s (%s) is not administrator any more.", user.Name, user.UserID), err
+		})
+	case command == "admin" && len(args) == 3 && args[1] == "unblock":
+		return changeUser(ctx, args[2], users.Find, func(tx db.Tx, user users.Person) (string, error) {
+			return fmt.Sprintf("%s (%s) can sign in again.", user.Name, user.UserID), users.Unblock(ctx, tx, user.UserID)
 		})
 	case command == "admin" && len(args) == 3 && args[1] == "revoke-sessions":
 		return changeUser(ctx, args[2], users.Find, func(tx db.Tx, user users.Person) (string, error) {
@@ -182,6 +199,9 @@ func changeUser(ctx context.Context, idOrEmail string, find func(context.Context
 	}
 	defer database.Close()
 	result, err := db.InCore(ctx, database, func(tx db.Tx) (string, error) {
+		if err := users.LockAccounts(ctx, tx); err != nil {
+			return "", err
+		}
 		user, err := find(ctx, tx, idOrEmail)
 		if err != nil {
 			return "", fmt.Errorf("find user: %w", err)

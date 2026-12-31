@@ -14,8 +14,8 @@ import (
 
 const createSession = `-- name: CreateSession :exec
 
-INSERT INTO sessions (token_hash, user_id, created_at, seen_at, expires_at)
-VALUES ($1, $2, $3, $3, $4)
+INSERT INTO sessions (token_hash, user_id, created_at, seen_at, expires_at, proven_at, device)
+VALUES ($1, $2, $3, $3, $4, $5, $6)
 `
 
 type CreateSessionParams struct {
@@ -23,6 +23,8 @@ type CreateSessionParams struct {
 	UserID    uuid.UUID
 	Now       time.Time
 	ExpiresAt time.Time
+	ProvenAt  time.Time
+	Device    string
 }
 
 // owns: sessions
@@ -32,6 +34,8 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.UserID,
 		arg.Now,
 		arg.ExpiresAt,
+		arg.ProvenAt,
+		arg.Device,
 	)
 	return err
 }
@@ -65,12 +69,34 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	return err
 }
 
-const deleteUserSessions = `-- name: DeleteUserSessions :execrows
-DELETE FROM sessions WHERE user_id = $1
+const deleteSessionByID = `-- name: DeleteSessionByID :execrows
+DELETE FROM sessions WHERE id = $1 AND user_id = $2
 `
 
-func (q *Queries) DeleteUserSessions(ctx context.Context, userID uuid.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteUserSessions, userID)
+type DeleteSessionByIDParams struct {
+	ID     uuid.UUID
+	UserID uuid.UUID
+}
+
+func (q *Queries) DeleteSessionByID(ctx context.Context, arg DeleteSessionByIDParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSessionByID, arg.ID, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteUserSessions = `-- name: DeleteUserSessions :execrows
+DELETE FROM sessions WHERE user_id = $1 AND token_hash IS DISTINCT FROM $2::bytea
+`
+
+type DeleteUserSessionsParams struct {
+	UserID uuid.UUID
+	Except []byte
+}
+
+func (q *Queries) DeleteUserSessions(ctx context.Context, arg DeleteUserSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUserSessions, arg.UserID, arg.Except)
 	if err != nil {
 		return 0, err
 	}
@@ -78,8 +104,8 @@ func (q *Queries) DeleteUserSessions(ctx context.Context, userID uuid.UUID) (int
 }
 
 const getSession = `-- name: GetSession :one
-SELECT user_id, seen_at FROM sessions
-WHERE token_hash = $1 AND expires_at > $2 AND seen_at > $3
+SELECT sessions.token_hash, sessions.user_id, sessions.created_at, sessions.seen_at, sessions.expires_at, sessions.id, sessions.device, sessions.proven_at FROM sessions JOIN users ON users.id = sessions.user_id
+WHERE token_hash = $1 AND expires_at > $2 AND seen_at > $3 AND blocked_at IS NULL
 `
 
 type GetSessionParams struct {
@@ -88,16 +114,77 @@ type GetSessionParams struct {
 	UsedAfter time.Time
 }
 
-type GetSessionRow struct {
-	UserID uuid.UUID
-	SeenAt time.Time
+func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (Session, error) {
+	row := q.db.QueryRow(ctx, getSession, arg.TokenHash, arg.Now, arg.UsedAfter)
+	var i Session
+	err := row.Scan(
+		&i.TokenHash,
+		&i.UserID,
+		&i.CreatedAt,
+		&i.SeenAt,
+		&i.ExpiresAt,
+		&i.ID,
+		&i.Device,
+		&i.ProvenAt,
+	)
+	return i, err
 }
 
-func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (GetSessionRow, error) {
-	row := q.db.QueryRow(ctx, getSession, arg.TokenHash, arg.Now, arg.UsedAfter)
-	var i GetSessionRow
-	err := row.Scan(&i.UserID, &i.SeenAt)
-	return i, err
+const listSessions = `-- name: ListSessions :many
+SELECT token_hash, user_id, created_at, seen_at, expires_at, id, device, proven_at FROM sessions WHERE user_id = $1 AND expires_at > $2 AND seen_at > $3 ORDER BY seen_at DESC, id
+`
+
+type ListSessionsParams struct {
+	UserID    uuid.UUID
+	Now       time.Time
+	UsedAfter time.Time
+}
+
+func (q *Queries) ListSessions(ctx context.Context, arg ListSessionsParams) ([]Session, error) {
+	rows, err := q.db.Query(ctx, listSessions, arg.UserID, arg.Now, arg.UsedAfter)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Session{}
+	for rows.Next() {
+		var i Session
+		if err := rows.Scan(
+			&i.TokenHash,
+			&i.UserID,
+			&i.CreatedAt,
+			&i.SeenAt,
+			&i.ExpiresAt,
+			&i.ID,
+			&i.Device,
+			&i.ProvenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const proveSession = `-- name: ProveSession :execrows
+UPDATE sessions SET proven_at = $1 WHERE token_hash = $2 AND user_id = $3
+`
+
+type ProveSessionParams struct {
+	ProvenAt  time.Time
+	TokenHash []byte
+	UserID    uuid.UUID
+}
+
+func (q *Queries) ProveSession(ctx context.Context, arg ProveSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, proveSession, arg.ProvenAt, arg.TokenHash, arg.UserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const seeSession = `-- name: SeeSession :exec

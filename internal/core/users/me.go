@@ -25,6 +25,7 @@ func (h MeApi) MeApiGet(ctx context.Context, _ api.MeApiGetRequestObject) (api.M
 	response := api.MeApiGet200JSONResponse{
 		Id: actor.UserID, Email: actor.Email, Name: actor.Name, IsAdmin: actor.IsAdmin(),
 		MayMakeTeam: h.Welcome.MayCreate(actor.IsAdmin()),
+		SharedTeam:  h.Welcome.Shared(),
 		Teams:       make([]api.MyTeam, len(memberships)),
 	}
 	for i, team := range memberships {

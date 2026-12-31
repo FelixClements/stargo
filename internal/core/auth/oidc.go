@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/google/uuid"
 	"golang.org/x/oauth2"
 
 	"example.com/myapp/internal/core/config"
@@ -66,11 +67,18 @@ func (s sso) connect(ctx context.Context) (*oidc.Provider, *oauth2.Config, error
 }
 
 // attempt ties a sign-in to the browser that started it. It is kept in a cookie.
-type attempt struct{ State, Nonce, Verifier, Next string }
+type attempt struct {
+	State, Nonce, Verifier, Next string
+
+	// Empty for signing in. Otherwise somebody is signed in, and this is why they go there again.
+	For  string    `json:",omitempty"`
+	User uuid.UUID `json:",omitzero"`
+}
 
 const attemptLifetime = 10 * time.Minute
 
-var ssoRequests = limits.Limit{Name: "single sign-on", Max: 60, Per: time.Minute}
+// It only stops a flood, so an office never notices it.
+var ssoRequests = limits.Limit{Name: "single sign-on", Max: 300, Per: time.Minute}
 
 // Routes returns the handler for everything under /auth/. A provider sends the browser here, so
 // these are not in the contract.
@@ -86,33 +94,43 @@ func (a *Auth) Routes() http.Handler {
 
 func (a *Auth) limited(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		err := limits.Count(r.Context(), a.database, ssoRequests.By(a.visitor(r).network))
-		var tooMany problem.Error
-		switch {
-		case errors.As(err, &tooMany):
-			a.fail(w, r, tooMany.Status, tooMany.Title, err)
-		case err != nil:
-			a.fail(w, r, http.StatusInternalServerError, "Signing in failed.", err)
-		default:
-			next(w, r)
+		if err := limits.Count(r.Context(), a.database, ssoRequests.By(a.visitor(r).network)); err != nil {
+			a.refuse(w, r, err)
+			return
 		}
+		next(w, r)
 	}
 }
 
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
-	_, client, err := a.sso.connect(r.Context())
+	cookie, address, err := a.start(r.Context(), attempt{Next: safePath(r.URL.Query().Get("next"))})
 	if err != nil {
-		a.fail(w, r, http.StatusBadGateway, "The sign-in service cannot be reached. Try again in a minute.", err)
+		a.fail(w, r, http.StatusBadGateway, errUnreachable.Title, err)
 		return
 	}
-	started := attempt{State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier(), Next: safePath(r.URL.Query().Get("next"))}
+	http.SetCookie(w, cookie)
+	http.Redirect(w, r, address, http.StatusSeeOther)
+}
+
+var errUnreachable = problem.New(http.StatusBadGateway, "sso_unreachable", "The sign-in service cannot be reached. Try again in a minute.")
+
+// start returns the address of the provider, and the cookie with which this browser can come back.
+func (a *Auth) start(ctx context.Context, started attempt) (*http.Cookie, string, error) {
+	_, client, err := a.sso.connect(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	started.State, started.Nonce, started.Verifier = rand.Text(), rand.Text(), oauth2.GenerateVerifier()
+	options := []oauth2.AuthCodeOption{oidc.Nonce(started.Nonce), oauth2.S256ChallengeOption(started.Verifier)}
+	if started.For != "" {
+		// Somebody who finds a browser where the provider is still open must not get through.
+		options = append(options, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
+	}
 	encoded, err := json.Marshal(started)
 	if err != nil {
-		a.fail(w, r, http.StatusInternalServerError, "Signing in failed.", err)
-		return
+		return nil, "", err
 	}
-	http.SetCookie(w, a.cookie("signin", base64.RawURLEncoding.EncodeToString(encoded), attemptLifetime))
-	http.Redirect(w, r, client.AuthCodeURL(started.State, oidc.Nonce(started.Nonce), oauth2.S256ChallengeOption(started.Verifier)), http.StatusSeeOther)
+	return a.cookie("signin", base64.RawURLEncoding.EncodeToString(encoded), attemptLifetime), client.AuthCodeURL(started.State, options...), nil
 }
 
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
@@ -126,9 +144,17 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, http.StatusForbidden, "The sign-in service refused the sign-in.", errors.New(problem))
 		return
 	}
-	identity, err := a.sso.finish(r.Context(), started, r.URL.Query().Get("code"))
+	identity, provenAt, err := a.sso.finish(r.Context(), started, r.URL.Query().Get("code"))
 	if err != nil {
 		a.fail(w, r, http.StatusBadGateway, "The sign-in could not be verified.", err)
+		return
+	}
+	if started.For != "" {
+		if err := a.returned(r, started, identity, provenAt); err != nil {
+			a.refuse(w, r, err)
+			return
+		}
+		http.Redirect(w, r, safePath(started.Next), http.StatusSeeOther)
 		return
 	}
 	cookie, err := db.InCore(r.Context(), a.database, func(tx db.Tx) (*http.Cookie, error) {
@@ -137,10 +163,10 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		slog.InfoContext(r.Context(), "signed in", "user_id", user.UserID, "admin", user.IsAdmin())
-		return a.newSession(r.Context(), tx, a.visitor(r), user.UserID, a.config.SSOSession)
+		return a.newSession(r.Context(), tx, a.visitor(r), user.UserID, a.config.SSOSession, provenAt)
 	})
 	if err != nil {
-		a.fail(w, r, http.StatusInternalServerError, "Signing in failed.", err)
+		a.refuse(w, r, err)
 		return
 	}
 	http.SetCookie(w, cookie)
@@ -169,11 +195,23 @@ func (a *Auth) readAttempt(r *http.Request) (attempt, error) {
 	return started, nil
 }
 
-// finish exchanges the code and checks the ID token.
-func (s sso) finish(ctx context.Context, started attempt, code string) (users.Identity, error) {
+// finish exchanges the code and checks the ID token. It also returns when this person showed who
+// they are. A provider can leave that out, and then this moment counts.
+func (s sso) finish(ctx context.Context, started attempt, code string) (users.Identity, time.Time, error) {
+	claims, identity, err := s.identity(ctx, started, code)
+	provenAt := db.Now()
+	if seconds, told := claims["auth_time"].(float64); told {
+		if earlier := time.Unix(int64(seconds), 0); earlier.Before(provenAt) {
+			provenAt = earlier
+		}
+	}
+	return identity, provenAt, err
+}
+
+func (s sso) identity(ctx context.Context, started attempt, code string) (map[string]any, users.Identity, error) {
 	provider, client, err := s.connect(ctx)
 	if err != nil {
-		return users.Identity{}, err
+		return nil, users.Identity{}, err
 	}
 	ctx = oidc.ClientContext(ctx, s.client)
 	token, err := client.Exchange(ctx, code, oauth2.VerifierOption(started.Verifier))
@@ -181,22 +219,22 @@ func (s sso) finish(ctx context.Context, started attempt, code string) (users.Id
 		// The error of the library can contain the answer of the provider, which may hold secrets.
 		var refused *oauth2.RetrieveError
 		if errors.As(err, &refused) {
-			return users.Identity{}, fmt.Errorf("exchange code: provider answered %q", refused.ErrorCode)
+			return nil, users.Identity{}, fmt.Errorf("exchange code: provider answered %q", refused.ErrorCode)
 		}
-		return users.Identity{}, fmt.Errorf("exchange code: %w", err)
+		return nil, users.Identity{}, fmt.Errorf("exchange code: %w", err)
 	}
 	rawIDToken, _ := token.Extra("id_token").(string)
 	// Verify checks the signature, issuer, audience and expiry.
 	idToken, err := provider.Verifier(&oidc.Config{ClientID: s.config.ClientID}).Verify(ctx, rawIDToken)
 	if err != nil {
-		return users.Identity{}, fmt.Errorf("verify ID token: %w", err)
+		return nil, users.Identity{}, fmt.Errorf("verify ID token: %w", err)
 	}
 	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(started.Nonce)) != 1 {
-		return users.Identity{}, errors.New("verify ID token: nonce does not match")
+		return nil, users.Identity{}, errors.New("verify ID token: nonce does not match")
 	}
 	claims := map[string]any{}
 	if err := idToken.Claims(&claims); err != nil {
-		return users.Identity{}, fmt.Errorf("read ID token: %w", err)
+		return nil, users.Identity{}, fmt.Errorf("read ID token: %w", err)
 	}
 
 	// Some providers put only part of the claims in the ID token.
@@ -210,7 +248,7 @@ func (s sso) finish(ctx context.Context, started attempt, code string) (users.Id
 			slog.WarnContext(ctx, "sign-in service did not tell whether it checked the address", "request_id", server.RequestID(ctx), "cause", err)
 			claims["email_verified"] = false
 		case err != nil:
-			return users.Identity{}, err
+			return nil, users.Identity{}, err
 		}
 	}
 	first, second := claims, info
@@ -222,7 +260,7 @@ func (s sso) finish(ctx context.Context, started attempt, code string) (users.Id
 	if name == "" {
 		name = email
 	}
-	return users.Identity{
+	return claims, users.Identity{
 		Issuer: idToken.Issuer, Subject: idToken.Subject, Email: email, Name: name,
 		EmailVerified: isVerified(email, first, second),
 		IsAdmin:       s.config.AdminValue != "" && hasValue(cmp.Or(claims[s.config.AdminClaim], info[s.config.AdminClaim]), s.config.AdminValue),
@@ -293,11 +331,18 @@ func hasValue(claim any, value string) bool {
 	return false
 }
 
+// refuse shows a problem.Error to the person, and hides everything else.
+func (a *Auth) refuse(w http.ResponseWriter, r *http.Request, err error) {
+	refused := problem.New(http.StatusInternalServerError, "internal", "Signing in failed.")
+	errors.As(err, &refused)
+	a.fail(w, r, refused.Status, refused.Title, err)
+}
+
 // fail shows a short page. The cause goes only to the log.
 func (a *Auth) fail(w http.ResponseWriter, r *http.Request, status int, message string, cause error) {
 	slog.WarnContext(r.Context(), "sign-in problem", "request_id", server.RequestID(r.Context()), "status", status, "cause", cause)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	fmt.Fprintf(w, "<!doctype html><title>Sign-in</title><h1>Sign-in</h1><p>%s</p><p><a href=\"/sign-in\">Try again</a></p>", message)
+	fmt.Fprintf(w, "<!doctype html><title>Sign-in</title><h1>Sign-in</h1><p>%s</p><p><a href=\"/\">Go to the app</a></p>", message)
 }

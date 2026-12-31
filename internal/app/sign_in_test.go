@@ -449,6 +449,7 @@ func TestWhatIsOffDoesNotExist(t *testing.T) {
 	needs := map[string]string{
 		signIn: "email", forgotten: "email", openLink: "email", useNew: "email", useReset: "email", "/api/v1/invitation/new-account": "email",
 		newAccount: "sign-up", "invitations": "mail", "/auth/login": "sso", "/auth/callback": "sso",
+		"/api/v1/account/proof/password": "email", "/api/v1/account/address": "email", "/api/v1/account/address/link": "email",
 	}
 	for name, test := range map[string]struct {
 		config auth.Config
@@ -473,7 +474,7 @@ func TestWhatIsOffDoesNotExist(t *testing.T) {
 				}
 			}
 			for _, path := range []string{"/auth/login", "/auth/callback"} {
-				if got := app.Owner.Status("GET", path); (got != http.StatusNotFound) != test.config.SSO {
+				if got := app.Owner.Visit("GET", path).StatusCode; (got != http.StatusNotFound) != test.config.SSO {
 					t.Errorf("%s: got status %d", path, got)
 				}
 			}
