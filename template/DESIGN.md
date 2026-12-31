@@ -99,10 +99,11 @@ my-app/
 │   │   ├── teams/  users/  # Teams, members, invitations, administration
 │   │   ├── files/  export/  history/
 │   │   ├── jobs/  mail/  alerts/
-│   │   └── db/  http/  config/  log/
+│   │   └── db/  contract/  server/  config/  logfile/
 │   ├── features/           # What the app is about, one folder per feature
 │   │   └── items/          # The example
-│   └── gen/                # Generated: api/ and db/
+│   ├── app/                # Puts core and the features together
+│   └── gen/                # Generated from the contract: api/
 ├── spec/                   # main.tsp and the rules for contracts
 ├── db/migrations/
 ├── web/src/
@@ -122,8 +123,8 @@ The template itself runs as an app, from the top folder. There are no placeholde
 
 ### Core and features
 
-- **Features use core. Core never uses features.** `cmd/app` connects them.
-- **A feature uses another feature only through its exported functions**, never through its queries.
+- **Features use core. Core never uses features.** `internal/app` connects them.
+- **A feature uses another feature only through its exported functions**, never through its queries. The generated Go code of its queries is in `internal/queries` in the folder of the feature, which Go itself closes for the others.
 - The linter guards both borders (`depguard` for Go, and its counterpart for TypeScript). Go itself refuses circular imports.
 - An app may change core. `make check` then tells the user, because core contains the security of the app.
 

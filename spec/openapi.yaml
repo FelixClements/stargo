@@ -401,4 +401,4 @@ components:
           format: int32
           description: 'With code version_conflict: the version the record has now.'
       additionalProperties: false
-      description: The one error format of the API (RFC 9457). Handlers return a Go error; internal/api turns it into this.
+      description: The one error format of the API (RFC 9457). Handlers return a Go error; internal/core/contract turns it into this.

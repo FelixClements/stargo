@@ -8,7 +8,7 @@ enum Access {
   /** Everyone, also without signing in. */
   public,
 
-  /** Every signed-in user. Ownership is checked in internal/store. */
+  /** Every signed-in user. The queries of the feature check the owner. */
   user,
 
   /** Administrators only. */

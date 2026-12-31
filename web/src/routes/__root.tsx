@@ -1,6 +1,6 @@
 import { createRootRoute } from "@tanstack/react-router";
-import { ErrorMessage } from "@/components/error-message";
-import { Layout } from "@/components/layout";
+import { ErrorMessage } from "@/core/error-message";
+import { Layout } from "@/core/layout";
 
 export const Route = createRootRoute({
   component: Layout,

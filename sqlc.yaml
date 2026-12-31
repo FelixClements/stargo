@@ -1,16 +1,19 @@
+# Each feature gets its own Go code for its queries, in a folder that Go keeps private to
+# that feature. `make feature` adds a line.
 version: "2"
 sql:
-  - engine: postgresql
+  - &package
+    engine: postgresql
     schema: db/migrations
-    queries: db/queries
+    queries: internal/core/*/*.sql
     gen:
-      go:
-        package: gen
-        out: internal/store/gen
+      go: &go
+        package: queries
+        out: internal/core/internal/queries
         sql_package: pgx/v5
         emit_empty_slices: true
+        omit_unused_structs: true
         overrides:
-          - db_type: uuid
-            go_type: github.com/google/uuid.UUID
-          - db_type: timestamptz
-            go_type: time.Time
+          - { db_type: uuid, go_type: github.com/google/uuid.UUID }
+          - { db_type: timestamptz, go_type: time.Time }
+  - { <<: *package, queries: internal/features/items, gen: { go: { <<: *go, out: internal/features/items/internal/queries } } }

@@ -7,6 +7,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"go/format"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +23,7 @@ var files embed.FS
 type feature struct {
 	Table      string // invoice_lines
 	Path       string // invoice-lines
+	Package    string // invoicelines
 	Type       string // InvoiceLine
 	Types      string // InvoiceLines
 	Var        string // invoiceLine
@@ -51,17 +53,18 @@ func create(name string) error {
 	if err != nil {
 		return err
 	}
+	folder := "internal/features/" + f.Package + "/"
 	targets := map[string]string{
-		"spec.tsp":       "spec/features/" + f.Path + ".tsp",
-		"migration.sql":  "db/migrations/" + f.Migration + "_" + f.Table + ".sql",
-		"queries.sql":    "db/queries/" + f.Table + ".sql",
-		"store.go.txt":   "internal/store/" + f.Table + ".go",
-		"api.go.txt":     "internal/api/" + f.Table + ".go",
-		"test.go.txt":    "internal/api/" + f.Table + "_test.go",
-		"queries.ts.txt": "web/src/features/" + f.Path + "/queries.ts",
-		"page.tsx.txt":   "web/src/features/" + f.Path + "/" + f.Path + "-page.tsx",
-		"route.tsx.txt":  "web/src/routes/" + f.Path + ".tsx",
-		"e2e.ts.txt":     "e2e/" + f.Path + ".spec.ts",
+		"contract.tsp":    folder + f.Package + ".tsp",
+		"queries.sql":     folder + f.Package + ".sql",
+		"store.go.txt":    folder + "store.go",
+		"handlers.go.txt": folder + "handlers.go",
+		"test.go.txt":     "internal/app/" + f.Package + "_test.go",
+		"migration.sql":   "db/migrations/" + f.Migration + "_" + f.Table + ".sql",
+		"queries.ts.txt":  "web/src/features/" + f.Path + "/queries.ts",
+		"page.tsx.txt":    "web/src/features/" + f.Path + "/" + f.Path + "-page.tsx",
+		"route.tsx.txt":   "web/src/routes/" + f.Path + ".tsx",
+		"e2e.ts.txt":      "e2e/" + f.Path + ".spec.ts",
 	}
 	// Check everything before writing anything.
 	written := map[string][]byte{}
@@ -80,8 +83,7 @@ func create(name string) error {
 		}
 		written[target] = content.Bytes()
 	}
-	main, err := withImport("spec/main.tsp", `import "./features/`+f.Path+`.tsp";`)
-	if err != nil {
+	if err := connect(f, written); err != nil {
 		return err
 	}
 
@@ -95,11 +97,8 @@ func create(name string) error {
 		}
 		paths = append(paths, path)
 	}
-	if err := os.WriteFile("spec/main.tsp", main, 0o644); err != nil {
-		return err
-	}
 	slices.Sort(paths)
-	fmt.Println("Created:\n  " + strings.Join(paths, "\n  "))
+	fmt.Println("Created or changed:\n  " + strings.Join(paths, "\n  "))
 	return nil
 }
 
@@ -122,7 +121,7 @@ func describe(name string) (feature, error) {
 	}
 	label := strings.ReplaceAll(name, "-", " ")
 	return feature{
-		Table: strings.ReplaceAll(name, "-", "_"), Path: name,
+		Table: strings.ReplaceAll(name, "-", "_"), Path: name, Package: strings.ReplaceAll(name, "-", ""),
 		Type: camel(one), Types: camel(name), Var: lowerFirst(camel(one)), Vars: lowerFirst(camel(name)),
 		Label: strings.ToUpper(label[:1]) + label[1:], LabelOne: strings.ReplaceAll(one, "-", " "),
 		Migration: fmt.Sprintf("%05d", last+1), NavigateAt: (last + 1) * 10,
@@ -153,18 +152,36 @@ func camel(name string) string {
 
 func lowerFirst(name string) string { return strings.ToLower(name[:1]) + name[1:] }
 
-// withImport adds a line after the last import.
-func withImport(path, line string) ([]byte, error) {
-	content, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	lines := strings.Split(string(content), "\n")
-	last := -1
-	for i, existing := range lines {
-		if strings.HasPrefix(existing, "import ") {
-			last = i
+// connect adds the feature to the files that name every feature.
+func connect(f feature, written map[string][]byte) error {
+	const app = "internal/app/features.go"
+	for _, change := range []struct{ path, before, line string }{
+		{"spec/main.tsp", "\n\nusing Http;", `import "../internal/features/` + f.Package + "/" + f.Package + `.tsp";`},
+		{app, "\n)\n", "\t\"example.com/myapp/internal/features/" + f.Package + `"`},
+		{app, "\n}\n\nfunc newFeatures", "\t" + f.Package + "." + f.Types},
+		{app, "\n\t}\n}", "\t\t" + f.Types + ": " + f.Package + "." + f.Types + "{Database: database},"},
+	} {
+		content := written[change.path]
+		if content == nil {
+			var err error
+			if content, err = os.ReadFile(change.path); err != nil {
+				return err
+			}
 		}
+		if !bytes.Contains(content, []byte(change.before)) {
+			return fmt.Errorf("%s has another form than this command knows: undo your changes there, or add the feature by hand", change.path)
+		}
+		written[change.path] = bytes.Replace(content, []byte(change.before), []byte("\n"+change.line+change.before), 1)
 	}
-	return []byte(strings.Join(slices.Insert(lines, last+1, line), "\n")), nil
+	var err error
+	if written[app], err = format.Source(written[app]); err != nil {
+		return err
+	}
+	queries, err := os.ReadFile("sqlc.yaml")
+	if err != nil {
+		return err
+	}
+	line := fmt.Sprintf("  - { <<: *package, queries: internal/features/%[1]s, gen: { go: { <<: *go, out: internal/features/%[1]s/internal/queries } } }\n", f.Package)
+	written["sqlc.yaml"] = append(queries, line...)
+	return nil
 }

@@ -8,7 +8,7 @@ import (
 
 	"golang.org/x/sys/windows/svc"
 
-	"example.com/myapp/internal/platform"
+	"example.com/myapp/internal/core/logfile"
 )
 
 // runAsService reports whether Windows started this program as a service, and
@@ -20,7 +20,7 @@ func runAsService() bool {
 	}
 	// A service has no window, so the log goes to a file.
 	if program, err := os.Executable(); err == nil {
-		if file, err := platform.OpenLogFile(filepath.Join(filepath.Dir(program), "logs", "app.log")); err == nil {
+		if file, err := logfile.Open(filepath.Join(filepath.Dir(program), "logs", "app.log")); err == nil {
 			slog.SetDefault(slog.New(slog.NewJSONHandler(file, nil)))
 		}
 	}

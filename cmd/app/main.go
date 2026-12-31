@@ -15,12 +15,13 @@ import (
 
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
-	"example.com/myapp/internal/api"
-	"example.com/myapp/internal/auth"
-	"example.com/myapp/internal/jobs"
-	"example.com/myapp/internal/platform"
-	"example.com/myapp/internal/store"
-	"example.com/myapp/web"
+	"example.com/myapp/internal/app"
+	"example.com/myapp/internal/core/auth"
+	"example.com/myapp/internal/core/config"
+	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/jobs"
+	"example.com/myapp/internal/core/mail"
+	"example.com/myapp/internal/core/users"
 )
 
 const usage = `Usage: app <command>
@@ -52,12 +53,12 @@ func run(ctx context.Context, args []string) error {
 	case command == "serve" && len(args) == 1:
 		return serve(ctx)
 	case command == "migrate" && len(args) == 1:
-		env := platform.NewEnv()
-		config := store.LoadConfig(env)
+		env := config.NewEnv()
+		settings := db.LoadConfig(env)
 		if err := env.Err(); err != nil {
 			return err
 		}
-		return store.Migrate(ctx, config)
+		return db.Migrate(ctx, settings)
 	case command == "health" && len(args) == 1:
 		return health(ctx)
 	case command == "admin" && len(args) == 3 && args[1] == "revoke-sessions":
@@ -68,25 +69,26 @@ func run(ctx context.Context, args []string) error {
 }
 
 func serve(ctx context.Context) error {
-	env := platform.NewEnv()
-	config, authConfig, dbConfig := platform.LoadConfig(env), auth.LoadConfig(env), store.LoadConfig(env)
+	env := config.NewEnv()
+	settings, mailConfig := config.LoadConfig(env), mail.LoadConfig(env)
+	authConfig, dbConfig := auth.LoadConfig(env), db.LoadConfig(env)
 	if err := env.Err(); err != nil {
 		return fmt.Errorf("settings:\n%w", err)
 	}
 
-	db, err := store.Open(ctx, dbConfig.URL)
+	database, err := db.Open(ctx, dbConfig.URL)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	if err := db.CheckSchema(ctx); err != nil {
+	defer database.Close()
+	if err := database.CheckSchema(ctx); err != nil {
 		return err
 	}
-	queue, err := jobs.New(jobs.Deps{Store: db, Mail: platform.NewMailer(config.Mail), PublicURL: config.PublicURL})
+	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailConfig), PublicURL: settings.PublicURL})
 	if err != nil {
 		return err
 	}
-	handler, err := newHandler(config, db, auth.New(config, authConfig, db), queue)
+	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, database), queue)
 	if err != nil {
 		return err
 	}
@@ -95,9 +97,9 @@ func serve(ctx context.Context) error {
 		return fmt.Errorf("start jobs: %w", err)
 	}
 
-	servers := []*http.Server{newServer(config.Addr, handler)}
-	if config.MetricsAddr != "" {
-		servers = append(servers, newServer(config.MetricsAddr, promhttp.Handler()))
+	servers := []*http.Server{newServer(settings.Addr, handler)}
+	if settings.MetricsAddr != "" {
+		servers = append(servers, newServer(settings.MetricsAddr, promhttp.Handler()))
 	}
 	failed := make(chan error, len(servers))
 	for _, server := range servers {
@@ -128,39 +130,9 @@ func newServer(addr string, handler http.Handler) *http.Server {
 	}
 }
 
-// newHandler puts all routes together.
-func newHandler(config platform.Config, db *store.Store, signIn *auth.Auth, queue *jobs.Queue) (http.Handler, error) {
-	apiHandler, err := api.NewHandler(&api.Server{Store: db, Jobs: queue}, signIn.Identify)
-	if err != nil {
-		return nil, err
-	}
-	mux := http.NewServeMux()
-	mux.Handle("/api/", apiHandler)
-	mux.Handle("/auth/", signIn.Routes())
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if err := db.Ping(ctx); err != nil {
-			slog.WarnContext(ctx, "not ready", "error", err)
-			http.Error(w, "database not reachable", http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.Handle("/", web.Handler())
-
-	sameSite := http.NewCrossOriginProtection()
-	if err := sameSite.AddTrustedOrigin(config.PublicURL); err != nil {
-		return nil, fmt.Errorf("PUBLIC_URL: %w", err)
-	}
-	sameSite.SetDenyHandler(http.HandlerFunc(api.RefuseCrossSite))
-	return platform.Observe(config.TrustedProxies, platform.SecurityHeaders(config.Secure(), sameSite.Handler(mux))), nil
-}
-
 // health asks the running server. The container image has no curl.
 func health(ctx context.Context) error {
-	_, port, err := net.SplitHostPort(platform.NewEnv().Optional("ADDR", ":8080"))
+	_, port, err := net.SplitHostPort(config.NewEnv().Optional("ADDR", ":8080"))
 	if err != nil {
 		return err
 	}
@@ -182,21 +154,24 @@ func health(ctx context.Context) error {
 }
 
 func revokeSessions(ctx context.Context, idOrEmail string) error {
-	env := platform.NewEnv()
-	config := store.LoadConfig(env)
+	env := config.NewEnv()
+	settings := db.LoadConfig(env)
 	if err := env.Err(); err != nil {
 		return err
 	}
-	db, err := store.Open(ctx, config.URL)
+	database, err := db.Open(ctx, settings.URL)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	user, err := db.FindUser(ctx, idOrEmail)
-	if err != nil {
-		return fmt.Errorf("find user: %w", err)
-	}
-	count, err := db.DeleteUserSessions(ctx, user.UserID)
+	defer database.Close()
+	var user users.Actor
+	count, err := db.InTx(ctx, database, func(tx db.Tx) (int64, error) {
+		user, err = users.Find(ctx, tx, idOrEmail)
+		if err != nil {
+			return 0, fmt.Errorf("find user: %w", err)
+		}
+		return auth.DeleteUserSessions(ctx, tx, user.UserID)
+	})
 	if err != nil {
 		return fmt.Errorf("revoke sessions: %w", err)
 	}

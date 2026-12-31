@@ -71,9 +71,9 @@ check "the app has its own licence" [ ! -e LICENSE ]
 check "the version of the template is known" grep -q '"version"' template.json
 
 # The setup itself is no news, but what comes after it is.
-echo "// The end." >>internal/auth/session.go
-check "a later change is reported" [ "$(scripts/weaker.sh)" = "- security code changed: internal/auth/session.go" ]
-git checkout -q internal/auth/session.go
+echo "// The end." >>internal/core/auth/auth.go
+check "a later change is reported" [ "$(scripts/weaker.sh)" = "- security code changed: internal/core/auth/auth.go" ]
+git checkout -q internal/core/auth/auth.go
 
 echo "Now make check-full, in the new app:"
 make check-full

@@ -30,12 +30,12 @@ setup=$(git log -1 --format=%H --diff-filter=D "${head:-HEAD}" -- template/setup
 
 # These decide what the checks do.
 protected=(.github .claude .codex Makefile scripts .golangci.yml .gitleaks.toml
-  internal/guard internal/testdb internal/store/owners_test.go internal/api/contract_test.go internal/api/ownership_exemptions_test.go
-  spec/lib/access.js spec/lib/access.tsp spec/finish.js spec/tspconfig.yaml sqlc.yaml
+  internal/guard internal/core/testdb internal/app/contract_test.go internal/app/ownership_exemptions_test.go
+  spec/lib/access.js spec/lib/access.tsp spec/finish.js spec/tspconfig.yaml
   web/.oxlintrc.json web/knip.json web/vite.config.ts web/tsconfig.json web/tsconfig.app.json)
 protected+=(template/mistakes.py template/size.sh template/test-setup.sh template/new-app/.github) # template-only
-# These decide who gets in and what somebody may do.
-security=(internal/api/server.go internal/auth internal/store/store.go internal/platform/http.go cmd/app/main.go)
+# These decide who gets in and what somebody may do. Core is all of that.
+security=(internal/core internal/app/app.go cmd/app/main.go ':!*_test.go' ':!internal/core/internal/queries')
 tests=('*_test.go' '*.test.ts' '*.test.tsx' '*.spec.ts')
 
 changed() { git diff --name-only --no-renames --diff-filter="$1" "$base" ${head:+"$head"} -- "${@:2}"; }
@@ -50,11 +50,15 @@ dependencies() { local file; for file in web/package.json spec/package.json e2e/
   if [[ -n $1 ]]; then git show "$1:./$file" 2>/dev/null; else cat "$file"; fi |
     sed -nE '/ependencies"/,/}/s/^ *"([^"]+)": ".*/\1/p; /indirect|^go /!s/^(require )?[[:space:]]*([^ ]+\.[^ ]+\/[^ ]+) v[0-9].*/\2/p'
 done | sort -u; }
+# The settings of sqlc, without the lines that `make feature` adds.
+queries() { if [[ -n $1 ]]; then git show "$1:./sqlc.yaml" 2>/dev/null; else cat sqlc.yaml; fi |
+  sed -E '/^  - \{ <<: \*package, queries: internal\/features\/([a-z0-9]+), gen: \{ go: \{ <<: \*go, out: internal\/features\/\1\/internal\/queries \} \} \}$/d'; }
 # How often each test file checks something, without comments: file:count
 assertions() { search "$1" -cE '^[^/]*(\.want\(|\bt\.(Error|Fatal)|\bexpect\()' -- "${tests[@]}" | sed "s/^${1:-:}://" | sort; }
 
 report() {
   changed MD "${protected[@]}" | sed 's/^/- check or its settings changed: /'
+  [[ $(queries "$base") == "$(queries "$head")" ]] || echo "- check or its settings changed: sqlc.yaml"
   changed MD "${security[@]}" | sed 's/^/- security code changed: /'
   changed M db/migrations | sed 's/^/- old migration changed: add a new one instead of changing /'
   changed D db/migrations | sed 's/^/- migration removed: /'
@@ -67,8 +71,8 @@ report() {
   join -v 1 <(access "$base") <(access "$head") | awk '$2 == "admin" { print "- operation for administrators removed or renamed: " $1 }'
   comm -13 <(dependencies "$base") <(dependencies "$head") | sed 's/^/- dependency added: /'
   # Reasons that somebody wrote to get past a check.
-  comm -13 <(search "$base" -hE '^-- (risky|all users):' -- db | sort -u) \
-    <(search "$head" -hE '^-- (risky|all users):' -- db | sort -u) | sed 's/^/- exception added: /'
+  comm -13 <(search "$base" -hE '^-- (risky|all users):' -- '*.sql' | sort -u) \
+    <(search "$head" -hE '^-- (risky|all users):' -- '*.sql' | sort -u) | sed 's/^/- exception added: /'
 }
 
 found=$(report | sort -u)

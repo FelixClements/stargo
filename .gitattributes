@@ -2,5 +2,5 @@
 * text=auto eol=lf
 *.gen.go linguist-generated
 *.gen.ts linguist-generated
-internal/store/gen/* linguist-generated
+internal/**/internal/queries/* linguist-generated
 spec/openapi.yaml linguist-generated

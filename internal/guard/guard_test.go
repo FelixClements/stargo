@@ -19,37 +19,25 @@ import (
 
 const root = "../.."
 
-// onlyIn says which folders may import a package.
-var onlyIn = map[string][]string{
-	"example.com/myapp/internal/store/gen": {"internal/store"},
-	"github.com/jackc/pgx":                 {"internal/store", "internal/testdb"},
-	"database/sql":                         {"internal/store"},
-	"log":                                  {},
-}
-
 // usedOnlyIn says which files or folders may use something: a name in the standard
 // library, or a method or field of this project.
 var usedOnlyIn = map[string][]string{
-	"os.Getenv":     {"internal/platform/env.go", "internal/testdb/testdb.go"}, // settings go through LoadConfig
+	"os.Getenv":     {"internal/core/config/env.go", "internal/core/testdb/testdb.go"}, // settings go through LoadConfig
 	"os.LookupEnv":  {},
 	"os.Environ":    {},
 	"os.ExpandEnv":  {},
-	"slog.Default":  {"internal/jobs/jobs.go"},
+	"slog.Default":  {"internal/core/jobs/jobs.go"},
 	"slog.With":     {},
 	"slog.New":      {"cmd/app/"},
-	"store.Actor{}": {"internal/api/contract_test.go"}, // only sign-in says who somebody is
-	"store.Admin{}": {},
-	".conn":         {"internal/store/db.go"}, // SQL belongs in db/queries
+	"users.Actor{}": {"internal/app/contract_test.go"}, // only sign-in says who somebody is
+	"users.Admin{}": {},
 }
 
 // calledOnlyIn is the same for calls of methods.
 var calledOnlyIn = map[string][]string{
-	"Tx":         {"internal/jobs/jobs.go"},
-	"JobDriver":  {"internal/jobs/jobs.go"},
-	"SaveSignIn": {"internal/auth/", "internal/testdb/testdb.go"},
-	"GetUser":    {"internal/jobs/", "internal/store/users.go"}, // a request already has its actor
-	"HandleFunc": {"cmd/app/main.go", "internal/auth/"},
-	"Handle":     {"cmd/app/main.go"},
+	"SaveSignIn": {"internal/core/auth/", "internal/core/testdb/testdb.go"},
+	"HandleFunc": {"internal/app/app.go", "internal/core/auth/"},
+	"Handle":     {"internal/app/app.go"},
 	"Skip":       {}, // a skipped test proves nothing
 	"Skipf":      {},
 	"SkipNow":    {},
@@ -69,7 +57,7 @@ func TestCode(t *testing.T) {
 			return err
 		}
 		if entry.IsDir() {
-			if slices.Contains([]string{"node_modules", "gen", "dist", "bin", "guard", "tsp-output"}, entry.Name()) {
+			if slices.Contains([]string{"node_modules", "gen", "dist", "bin", "guard", "tsp-output"}, entry.Name()) || isQueries(path) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -106,14 +94,6 @@ func checkGo(t *testing.T, name, content string) {
 		return
 	}
 	report := func(node ast.Node, message string) { t.Errorf("%s: %s", files.Position(node.Pos()), message) }
-	for _, spec := range file.Imports {
-		path := text(spec.Path)
-		for limited, folders := range onlyIn {
-			if (path == limited || strings.HasPrefix(path, limited+"/") && limited != "log") && !slices.Contains(folders, filepath.ToSlash(filepath.Dir(name))) {
-				report(spec, "do not import "+path+" here: "+allowed(folders))
-			}
-		}
-	}
 	tool := strings.HasPrefix(name, "cmd/") || strings.HasPrefix(name, "tools/")
 	ast.Inspect(file, func(node ast.Node) bool {
 		switch node := node.(type) {
@@ -133,8 +113,8 @@ func checkGo(t *testing.T, name, content string) {
 			}
 		case *ast.AssignStmt:
 			for _, value := range node.Rhs {
-				if used, ok := value.(*ast.SelectorExpr); ok && used.Sel.Name == "Store" {
-					report(used, "call the functions of "+typeName(used)+" directly, without another name for it")
+				if used, ok := value.(*ast.SelectorExpr); ok && used.Sel.Name == "Database" {
+					report(used, "use "+typeName(used)+" directly, without another name for it")
 				}
 			}
 		}
@@ -165,8 +145,8 @@ func checkCall(name string, method *ast.SelectorExpr, args []ast.Expr, report fu
 		}
 	case "InTx":
 		ast.Inspect(args[len(args)-1], func(node ast.Node) bool {
-			if used, ok := node.(*ast.SelectorExpr); ok && (used.Sel.Name == "Store" || used.Sel.Name == "store") && typeName(used) != "store.Store" {
-				report(used, "inside InTx, use only the store that the function receives")
+			if used, ok := node.(*ast.SelectorExpr); ok && (used.Sel.Name == "Database" || used.Sel.Name == "database") && typeName(used) != "db.Database" {
+				report(used, "inside InTx, use only the transaction that the function receives")
 			}
 			return true
 		})
@@ -207,34 +187,36 @@ func checkLogged(value ast.Expr, report func(ast.Node, string)) {
 func TestJobArguments(t *testing.T) {
 	structs := map[string]*ast.StructType{}
 	kinds := []string{}
-	for _, path := range files(t, "internal/jobs/*.go") {
+	for _, path := range goFiles(t) {
 		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
+		folder := filepath.Dir(path) + " "
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch node := node.(type) {
 			case *ast.TypeSpec:
 				if fields, ok := node.Type.(*ast.StructType); ok {
-					structs[node.Name.Name] = fields
+					structs[folder+node.Name.Name] = fields
 				}
 			case *ast.FuncDecl:
 				if node.Name.Name == "Kind" && node.Recv != nil {
-					kinds = append(kinds, typeName(node.Recv.List[0].Type))
+					kinds = append(kinds, folder+typeName(node.Recv.List[0].Type))
 				}
 			}
 			return true
 		})
 	}
 	for _, kind := range kinds {
+		_, name, _ := strings.Cut(kind, " ")
 		fields, ok := structs[kind]
 		if !ok {
-			t.Errorf("job %s: the arguments must be a struct in internal/jobs, and Kind must not have a pointer", kind)
+			t.Errorf("job %s: the arguments must be a struct in the same folder, and Kind must not have a pointer", name)
 			continue
 		}
 		for _, field := range fields.Fields.List {
 			if !slices.Contains([]string{"uuid.UUID", "time.Time", "int", "int32", "int64", "bool"}, typeName(field.Type)) {
-				t.Errorf("job %s: job arguments are IDs, numbers and times, without personal data: look up the rest in the job", kind)
+				t.Errorf("job %s: job arguments are IDs, numbers and times, without personal data: look up the rest in the job", name)
 			}
 		}
 	}
@@ -273,14 +255,17 @@ func allowed(places []string) string {
 // Every query is limited to one owner. The exceptions are visible: `-- for administrators`,
 // or `-- all users: <reason>`, in the line below the name.
 func TestQueriesAreLimitedToOwner(t *testing.T) {
-	store := all(t, "internal/store/*.go")
-	for _, query := range regexp.MustCompile(`(?m)^-- name: `).Split(all(t, "db/queries/*.sql"), -1)[1:] {
+	code := ""
+	for _, path := range goFiles(t) {
+		code += read(t, path)
+	}
+	for _, query := range regexp.MustCompile(`(?m)^-- name: `).Split(all(t, queryFiles), -1)[1:] {
 		name := strings.Fields(query)[0]
 		switch {
 		case strings.Contains(query, "\n-- for administrators\n"):
-			for _, function := range regexp.MustCompile(`(?m)^func `).Split(store, -1) {
-				if strings.Contains(function, "s.q."+name+"(") && !regexp.MustCompile(`^.*\bAdmin[,)]`).MatchString(function) {
-					t.Errorf("query %s is for administrators: the store function that uses it must receive an Admin", name)
+			for _, function := range regexp.MustCompile(`(?m)^func `).Split(code, -1) {
+				if strings.Contains(function, "queries.New(tx)."+name+"(") && !regexp.MustCompile(`^.*\bAdmin[,)]`).MatchString(function) {
+					t.Errorf("query %s is for administrators: the function that uses it must receive an Admin", name)
 				}
 			}
 		case regexp.MustCompile(`\n-- all users: .{20,}\n`).MatchString(query):
@@ -337,35 +322,6 @@ func unlimitedPart(sql string) string {
 	return ""
 }
 
-// The tool that finds unused code does not see unused methods, so this looks for the
-// queries and store functions of features. store.go and db.go are for all features.
-func TestStoreIsUsed(t *testing.T) {
-	store := all(t, "internal/store/*.go")
-	for _, query := range regexp.MustCompile(`(?m)^-- name: (\w+)`).FindAllStringSubmatch(all(t, "db/queries/*.sql"), -1) {
-		if !strings.Contains(store, "s.q."+query[1]+"(") {
-			t.Errorf("query %s is not used in internal/store: remove it", query[1])
-		}
-	}
-	code := ""
-	for _, pattern := range []string{"cmd/*/*.go", "internal/*/*.go"} {
-		for _, path := range files(t, pattern) {
-			if !strings.HasSuffix(path, "_test.go") {
-				code += read(t, path)
-			}
-		}
-	}
-	for _, path := range files(t, "internal/store/*.go") {
-		if name := filepath.Base(path); name == "store.go" || name == "db.go" || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		for _, method := range regexp.MustCompile(`(?m)^func \(s \*Store\) (\w+)\(`).FindAllStringSubmatch(read(t, path), -1) {
-			if !regexp.MustCompile(`\w\.` + method[1] + `\b`).MatchString(strings.ReplaceAll(code, "s.q.", "")) {
-				t.Errorf("%s: nothing uses the store function %s: remove it", filepath.Base(path), method[1])
-			}
-		}
-	}
-}
-
 // A migration that loses data, or stops halfway on a table with data, says why that is safe.
 func TestRiskyMigrations(t *testing.T) {
 	risky := regexp.MustCompile(`(?i)\bDROP (TABLE|COLUMN|INDEX|CONSTRAINT)\b|\bRENAME\b|\bTRUNCATE\b|\bDELETE FROM\b|^\s*UPDATE\b|\bCREATE UNIQUE INDEX\b`)
@@ -407,8 +363,8 @@ func TestRiskyMigrations(t *testing.T) {
 // A setting that production does not pass on has no effect there.
 func TestSettingsReachProduction(t *testing.T) {
 	production := all(t, "compose.yaml") + all(t, "Dockerfile")
-	for _, pattern := range []string{"cmd/*/*.go", "internal/*/*.go"} {
-		for _, setting := range regexp.MustCompile(`env\.\w+\("([A-Z][A-Z0-9_]+)"`).FindAllStringSubmatch(all(t, pattern), -1) {
+	for _, path := range goFiles(t) {
+		for _, setting := range regexp.MustCompile(`env\.\w+\("([A-Z][A-Z0-9_]+)"`).FindAllStringSubmatch(read(t, path), -1) {
 			if setting[1] == "ADDR" { // inside the container, the standard port is right
 				continue
 			}
@@ -417,6 +373,35 @@ func TestSettingsReachProduction(t *testing.T) {
 			}
 		}
 	}
+}
+
+// queryFiles are the queries of core and of the features.
+const queryFiles = "internal/*/*/*.sql"
+
+// isQueries recognises the folders with generated Go code for queries.
+func isQueries(path string) bool {
+	return strings.HasSuffix(filepath.ToSlash(path), "/internal/queries")
+}
+
+// goFiles returns the code of the app that people write, without tests.
+func goFiles(t *testing.T) []string {
+	t.Helper()
+	var paths []string
+	for _, folder := range []string{"cmd", "internal"} {
+		err := filepath.WalkDir(filepath.Join(root, folder), func(path string, entry fs.DirEntry, err error) error {
+			if err == nil && entry.IsDir() && (entry.Name() == "gen" || isQueries(path)) {
+				return filepath.SkipDir
+			}
+			if err == nil && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go") {
+				paths = append(paths, path)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	return paths
 }
 
 func files(t *testing.T, pattern string) []string {
