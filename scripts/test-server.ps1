@@ -34,7 +34,7 @@ function Invoke-Sql([string]$Sql) {
   & "$bin\psql.exe" $url -v ON_ERROR_STOP=1 -Atqc $Sql
 }
 function Invoke-OwnerSql([string[]]$Arguments) {
-  $url = (Get-Content "$app\app.env") -match '^DATABASE_URL=' -replace '^DATABASE_URL=(.*)_app:[^@]*@', '$1_owner@'
+  $url = (Get-Content "$app\app.env") -match '^DATABASE_URL=' -replace '^DATABASE_URL=(.*)_app:[^@]*@', '${1}_owner@'
   $env:PGPASSFILE = "$app\pgpass"
   & "$bin\psql.exe" $url -v ON_ERROR_STOP=1 -Atq @Arguments
 }
