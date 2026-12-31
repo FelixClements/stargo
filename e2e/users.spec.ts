@@ -48,6 +48,9 @@ test("an administrator finds, blocks and unblocks somebody, and gives and takes 
 
   await page.getByRole("button", { name: "Take administrator rights away" }).click();
   await expect(page.getByText("Not an administrator.")).toBeVisible();
-  await pim.goto("/users");
+  await pim.reload();
+  await expect(pim.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await signIn(pim, addressOf(name), password);
   await expect(pim.getByText("You are not allowed to do this")).toBeVisible();
+  await expect(pim.getByRole("link", { name: "Users" })).toHaveCount(0);
 });

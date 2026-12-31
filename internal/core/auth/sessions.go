@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -53,7 +54,7 @@ func findSession(ctx context.Context, tx db.Tx, token string) (queries.Session, 
 
 // sessionUser returns the user of a session that still works, or ErrNotFound. It reads the
 // rights of the user each time, so a change works at once.
-func sessionUser(ctx context.Context, tx db.Tx, token string) (users.Actor, error) {
+func (a *Auth) sessionUser(ctx context.Context, tx db.Tx, token string) (users.Actor, error) {
 	session, err := findSession(ctx, tx, token)
 	if err != nil {
 		return users.Actor{}, err
@@ -64,7 +65,7 @@ func sessionUser(ctx context.Context, tx db.Tx, token string) (users.Actor, erro
 			return users.Actor{}, fmt.Errorf("update session: %w", err)
 		}
 	}
-	return users.FindActor(ctx, tx, session.UserID)
+	return users.FindActor(ctx, tx, session.UserID, a.ways())
 }
 
 func isProven(session queries.Session) bool {
@@ -75,8 +76,11 @@ func deleteSession(ctx context.Context, tx db.Tx, token string) error {
 	return queries.New(tx).DeleteSession(ctx, secret.Hash(token))
 }
 
-// DeleteUserSessions signs a user out everywhere.
+// DeleteUserSessions signs a user out everywhere, also in a sign-in that is almost done.
 func DeleteUserSessions(ctx context.Context, tx db.Tx, userID uuid.UUID) (int64, error) {
+	if err := users.HoldForChange(ctx, tx, userID); err != nil && !errors.Is(err, users.ErrBlocked) {
+		return 0, err
+	}
 	return queries.New(tx).DeleteUserSessions(ctx, queries.DeleteUserSessionsParams{UserID: userID, Except: nil})
 }
 

@@ -54,9 +54,8 @@ func (q *Queries) CreateEmailLink(ctx context.Context, arg CreateEmailLinkParams
 	return err
 }
 
-const createPassword = `-- name: CreatePassword :execrows
+const createPassword = `-- name: CreatePassword :exec
 INSERT INTO passwords (user_id, email, hash, changed_at) VALUES ($1, $2, $3, $4)
-ON CONFLICT (email) DO NOTHING
 `
 
 type CreatePasswordParams struct {
@@ -66,17 +65,14 @@ type CreatePasswordParams struct {
 	Now    time.Time
 }
 
-func (q *Queries) CreatePassword(ctx context.Context, arg CreatePasswordParams) (int64, error) {
-	result, err := q.db.Exec(ctx, createPassword,
+func (q *Queries) CreatePassword(ctx context.Context, arg CreatePasswordParams) error {
+	_, err := q.db.Exec(ctx, createPassword,
 		arg.UserID,
 		arg.Email,
 		arg.Hash,
 		arg.Now,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	return err
 }
 
 const deleteEmailLinks = `-- name: DeleteEmailLinks :exec
@@ -105,15 +101,6 @@ DELETE FROM email_links WHERE id IN (SELECT old.id FROM email_links AS old WHERE
 // Skips what somebody else is using, so it never waits and cannot be part of a deadlock.
 func (q *Queries) DeleteExpiredEmailLinks(ctx context.Context, now time.Time) error {
 	_, err := q.db.Exec(ctx, deleteExpiredEmailLinks, now)
-	return err
-}
-
-const deletePassword = `-- name: DeletePassword :exec
-DELETE FROM passwords WHERE user_id = $1
-`
-
-func (q *Queries) DeletePassword(ctx context.Context, userID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, deletePassword, userID)
 	return err
 }
 
@@ -191,7 +178,9 @@ func (q *Queries) KeepPassword(ctx context.Context, arg KeepPasswordParams) (uui
 }
 
 const setEmailLinkToken = `-- name: SetEmailLinkToken :one
-UPDATE email_links SET token_hash = $1 WHERE id = $2 AND expires_at > $3 RETURNING email, purpose
+UPDATE email_links SET token_hash = $1 WHERE email_links.id = $2 AND expires_at > $3
+    AND NOT EXISTS (SELECT FROM users WHERE users.id = email_links.user_id AND blocked_at IS NOT NULL)
+RETURNING email, purpose
 `
 
 type SetEmailLinkTokenParams struct {
@@ -205,6 +194,7 @@ type SetEmailLinkTokenRow struct {
 	Purpose string
 }
 
+// Finds nothing when the user who asked for the link is blocked.
 func (q *Queries) SetEmailLinkToken(ctx context.Context, arg SetEmailLinkTokenParams) (SetEmailLinkTokenRow, error) {
 	row := q.db.QueryRow(ctx, setEmailLinkToken, arg.TokenHash, arg.ID, arg.Now)
 	var i SetEmailLinkTokenRow

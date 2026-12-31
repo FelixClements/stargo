@@ -2,7 +2,6 @@
 package users
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,9 +26,16 @@ type Person struct {
 type Actor struct {
 	Person
 	isAdmin bool // only sign-in decides this
+	ways    Ways
 }
 
 func (a Actor) IsAdmin() bool { return a.isAdmin }
+
+// StillAdmin looks again, in the transaction that needs these rights. First use Hold.
+func (a Actor) StillAdmin(ctx context.Context, tx db.Tx) (bool, error) {
+	rights, err := RightsOf(ctx, tx, a.UserID, a.ways)
+	return rights != Rights{}, err
+}
 
 type actorKey struct{}
 
@@ -64,83 +70,82 @@ type Identity struct {
 	IsAdmin       bool
 }
 
-// ForDatabase returns the record of an identity, still without a user. An address in another form
-// than the app uses never matches anything. This looks at what the provider really sent, because
+// comparable returns the address in the form that the app uses, or nil when it cannot have that
+// form. Such an address never matches anything. This looks at what the provider really sent, because
 // without its hidden signs it can be the address of somebody else.
-func ForDatabase(identity Identity) queries.CreateIdentityParams {
-	var address *string
-	if clean, err := CleanEmail(identity.Email); err == nil {
-		address = &clean
+func (identity Identity) comparable() *string {
+	clean, err := CleanEmail(identity.Email)
+	if err != nil {
+		return nil
 	}
-	return queries.CreateIdentityParams{
-		Issuer: identity.Issuer, Subject: identity.Subject, UserID: uuid.Nil,
+	return &clean
+}
+
+// SaveSignIn creates or updates the user of an identity. A new user gets a team.
+func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity, welcome teams.Welcome) (uuid.UUID, error) {
+	userID, err := UpdateIdentity(ctx, tx, identity)
+	if !errors.Is(err, db.ErrNotFound) {
+		return userID, err
+	}
+	name, address := withoutControls(identity.Name), identity.comparable()
+	if userID, err = Create(ctx, tx, withoutControls(identity.Email), name, WithSSO); err != nil {
+		return uuid.Nil, err
+	}
+	err = queries.New(tx).CreateIdentity(ctx, queries.CreateIdentityParams{
+		Issuer: identity.Issuer, Subject: identity.Subject, UserID: userID,
 		Email: address, EmailVerified: identity.EmailVerified, IsAdmin: identity.IsAdmin,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("create identity: %w", err)
 	}
+	return userID, welcome.NewUser(ctx, tx, userID, name)
 }
 
-// Describe returns how somebody recognises their account at the provider.
-func Describe(identity Identity) string {
-	return withoutControls(cmp.Or(identity.Email, identity.Name, identity.Subject))
-}
-
-// SaveSignIn creates or updates the user of an identity. Admin rights of the provider always
-// follow the identity, so they are also removed here. A new user gets a team.
-func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity, welcome teams.Welcome) (Actor, error) {
+// UpdateIdentity saves what the provider says now about somebody who was here before, and returns
+// who that is. Admin rights of the provider always follow it, so they are also removed here. For
+// somebody new, it is ErrNotFound.
+func UpdateIdentity(ctx context.Context, tx db.Tx, identity Identity) (uuid.UUID, error) {
 	// Two sign-ins of a new person at the same moment take turns.
 	if err := Lock(ctx, tx, identity.Issuer+"\n"+identity.Subject); err != nil {
-		return Actor{}, err
+		return uuid.Nil, err
 	}
-	saved := ForDatabase(identity)
-	identity.Email, identity.Name = withoutControls(identity.Email), withoutControls(identity.Name)
-	q := queries.New(tx)
-	userID, err := OwnerOfIdentity(ctx, tx, identity.Issuer, identity.Subject)
-	if err == nil {
-		err = HoldForChange(ctx, tx, userID)
+	q, address := queries.New(tx), identity.comparable()
+	known, err := q.GetOwnerOfIdentity(ctx, queries.GetOwnerOfIdentityParams{Issuer: identity.Issuer, Subject: identity.Subject})
+	if err := db.Found(err, "find identity"); err != nil {
+		return uuid.Nil, err
 	}
-	if err == nil {
-		var count int64
-		count, err = q.UpdateIdentity(ctx, queries.UpdateIdentityParams{
-			Issuer: identity.Issuer, Subject: identity.Subject, UserID: userID,
-			Email: saved.Email, EmailVerified: saved.EmailVerified, IsAdmin: saved.IsAdmin,
-		})
-		if err == nil && count == 0 {
-			err = db.ErrNotFound // disconnected at this moment
+	if address != nil && (known.Email == nil || *known.Email != *address) {
+		if err := TakeAddress(ctx, tx, *address, WithSSO); err != nil {
+			return uuid.Nil, err
 		}
 	}
-	switch {
-	case errors.Is(err, db.ErrNotFound):
-		if userID, err = Create(ctx, tx, identity.Email, identity.Name); err != nil {
-			return Actor{}, err
-		}
-		saved.UserID = userID
-		if err := Connect(ctx, tx, saved); err != nil {
-			return Actor{}, err
-		}
-		if err := welcome.NewUser(ctx, tx, userID, identity.Name); err != nil {
-			return Actor{}, err
-		}
-	case err != nil:
-		return Actor{}, err
-	default:
-		err := q.UpdateUserFromIdentity(ctx, queries.UpdateUserFromIdentityParams{ID: userID, Email: identity.Email, Name: identity.Name, Now: db.Now()})
-		if err != nil {
-			return Actor{}, fmt.Errorf("update user: %w", err)
-		}
+	if err := HoldForChange(ctx, tx, known.UserID); err != nil {
+		return uuid.Nil, err
 	}
-	return FindActor(ctx, tx, userID)
+	err = q.UpdateIdentity(ctx, queries.UpdateIdentityParams{
+		UserID: known.UserID, Email: address, EmailVerified: identity.EmailVerified, IsAdmin: identity.IsAdmin,
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("update identity: %w", err)
+	}
+	err = q.UpdateUserFromIdentity(ctx, queries.UpdateUserFromIdentityParams{
+		ID: known.UserID, Email: withoutControls(identity.Email), Name: withoutControls(identity.Name), Now: db.Now(),
+	})
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("update user: %w", err)
+	}
+	return known.UserID, nil
 }
 
-// Create saves a new user, who cannot sign in yet and is in no team. It refuses the address of
-// somebody who is blocked.
-func Create(ctx context.Context, tx db.Tx, email, name string) (uuid.UUID, error) {
-	clean, _ := CleanEmail(email) // empty finds nobody
-	if isBlocked, err := queries.New(tx).IsAddressBlocked(ctx, clean); err != nil {
-		return uuid.Nil, fmt.Errorf("find blocked address: %w", err)
-	} else if isBlocked {
-		return uuid.Nil, ErrBlocked
+// Create saves a new user, who cannot sign in yet and is in no team.
+func Create(ctx context.Context, tx db.Tx, email, name, way string) (uuid.UUID, error) {
+	if address, err := CleanEmail(email); err == nil {
+		if err := TakeAddress(ctx, tx, address, way); err != nil {
+			return uuid.Nil, err
+		}
 	}
 	id := db.NewID()
-	if err := queries.New(tx).CreateUser(ctx, queries.CreateUserParams{ID: id, Email: email, Name: name, Now: db.Now()}); err != nil {
+	if err := queries.New(tx).CreateUser(ctx, queries.CreateUserParams{ID: id, Email: email, Name: name, SignsInWith: way, Now: db.Now()}); err != nil {
 		return uuid.Nil, fmt.Errorf("create user: %w", err)
 	}
 	return id, nil
@@ -155,13 +160,13 @@ func Lock(ctx context.Context, tx db.Tx, about string) error {
 }
 
 // FindActor returns a user with their rights in the app. Only signing in uses it.
-func FindActor(ctx context.Context, tx db.Tx, id uuid.UUID) (Actor, error) {
+func FindActor(ctx context.Context, tx db.Tx, id uuid.UUID, ways Ways) (Actor, error) {
 	person, err := Get(ctx, tx, id)
 	if err != nil {
 		return Actor{}, err
 	}
-	rights, err := RightsOf(ctx, tx, id)
-	return Actor{Person: person, isAdmin: rights != Rights{}}, err
+	rights, err := RightsOf(ctx, tx, id, ways)
+	return Actor{Person: person, isAdmin: rights != Rights{}, ways: ways}, err
 }
 
 // WithAddress returns the users to whom an address of CleanEmail belongs. The provider of single

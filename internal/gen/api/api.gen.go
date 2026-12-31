@@ -120,11 +120,8 @@ func (e ItemsListParamsSort) Valid() bool {
 type Account struct {
 	Email string `json:"email"`
 
-	// HasPassword Without a password, the sign-in service decides about the name and the address.
+	// HasPassword Otherwise with single sign-on. Then the sign-in service decides about the name and the address.
 	HasPassword bool `json:"hasPassword"`
-
-	// HasSso Whether an account of single sign-on belongs to this one.
-	HasSso bool `json:"hasSso"`
 
 	// IsProven Whether this session may now do what needs a recent sign-in.
 	IsProven bool   `json:"isProven"`
@@ -133,9 +130,6 @@ type Account struct {
 	// Sessions The one that was used last comes first.
 	Sessions []Session     `json:"sessions"`
 	Teams    []AccountTeam `json:"teams"`
-
-	// Waiting An account of single sign-on that waits for a yes to connect it.
-	Waiting *string `json:"waiting,omitempty"`
 }
 
 // AccountDeletion defines model for AccountDeletion.
@@ -153,13 +147,6 @@ type AccountTeam struct {
 
 	// Role What somebody may do in a team.
 	Role Role `json:"role"`
-}
-
-// AddressConfirmation defines model for AddressConfirmation.
-type AddressConfirmation struct {
-	// Password Long passwords are strong. Rules about capitals and signs only make them hard to remember.
-	Password *NewPassword `json:"password,omitempty"`
-	Token    string       `json:"token"`
 }
 
 // AfterDeletion What happens to a team when the account of this person is deleted.
@@ -302,9 +289,6 @@ type NewAccount struct {
 // NewAddress defines model for NewAddress.
 type NewAddress struct {
 	Email string `json:"email"`
-
-	// NeedsPassword An account without a password gets one, together with this address.
-	NeedsPassword bool `json:"needsPassword"`
 }
 
 // NewInvitation defines model for NewInvitation.
@@ -460,17 +444,18 @@ type TeamTable struct {
 
 // UserDetails defines model for UserDetails.
 type UserDetails struct {
-	CreatedAt   time.Time          `json:"createdAt"`
-	Email       string             `json:"email"`
+	CreatedAt time.Time `json:"createdAt"`
+	Email     string    `json:"email"`
+
+	// HasPassword Otherwise with single sign-on.
 	HasPassword bool               `json:"hasPassword"`
-	HasSso      bool               `json:"hasSso"`
 	Id          openapi_types.UUID `json:"id"`
 
 	// IsAddressChecked False when the sign-in service does not say that it checked the address. It can be of somebody else.
 	IsAddressChecked bool `json:"isAddressChecked"`
 	IsAdmin          bool `json:"isAdmin"`
 
-	// IsAdminBySso These rights can change only at the sign-in service.
+	// IsAdminBySso The sign-in service says so. When it still does at the next sign-in, these rights come back.
 	IsAdminBySso bool   `json:"isAdminBySso"`
 	IsBlocked    bool   `json:"isBlocked"`
 	Name         string `json:"name"`
@@ -554,7 +539,7 @@ type ItemsListParamsSort string
 type AccountApiChangeAddressJSONRequestBody = EmailAddress
 
 // AccountApiConfirmAddressJSONRequestBody defines body for AccountApiConfirmAddress for application/json ContentType.
-type AccountApiConfirmAddressJSONRequestBody = AddressConfirmation
+type AccountApiConfirmAddressJSONRequestBody = LinkToken
 
 // AccountApiOpenAddressJSONRequestBody defines body for AccountApiOpenAddress for application/json ContentType.
 type AccountApiOpenAddressJSONRequestBody = LinkToken
@@ -637,9 +622,6 @@ type ServerInterface interface {
 	// (PUT /api/v1/account/name)
 	AccountApiRename(w http.ResponseWriter, r *http.Request)
 
-	// (DELETE /api/v1/account/password)
-	AccountApiRemovePassword(w http.ResponseWriter, r *http.Request)
-
 	// (PUT /api/v1/account/password)
 	AccountApiChangePassword(w http.ResponseWriter, r *http.Request)
 
@@ -654,15 +636,6 @@ type ServerInterface interface {
 
 	// (DELETE /api/v1/account/sessions/{id})
 	AccountApiEndSession(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
-
-	// (DELETE /api/v1/account/sso)
-	AccountApiDisconnect(w http.ResponseWriter, r *http.Request)
-
-	// (POST /api/v1/account/sso)
-	AccountApiConnect(w http.ResponseWriter, r *http.Request)
-
-	// (PUT /api/v1/account/sso)
-	AccountApiConfirmConnection(w http.ResponseWriter, r *http.Request)
 
 	// (GET /api/v1/admin/teams)
 	OtherTeamsApiList(w http.ResponseWriter, r *http.Request, params OtherTeamsApiListParams)
@@ -860,20 +833,6 @@ func (siw *ServerInterfaceWrapper) AccountApiRename(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
-// AccountApiRemovePassword operation middleware
-func (siw *ServerInterfaceWrapper) AccountApiRemovePassword(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AccountApiRemovePassword(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
 // AccountApiChangePassword operation middleware
 func (siw *ServerInterfaceWrapper) AccountApiChangePassword(w http.ResponseWriter, r *http.Request) {
 
@@ -947,48 +906,6 @@ func (siw *ServerInterfaceWrapper) AccountApiEndSession(w http.ResponseWriter, r
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AccountApiEndSession(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// AccountApiDisconnect operation middleware
-func (siw *ServerInterfaceWrapper) AccountApiDisconnect(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AccountApiDisconnect(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// AccountApiConnect operation middleware
-func (siw *ServerInterfaceWrapper) AccountApiConnect(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AccountApiConnect(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// AccountApiConfirmConnection operation middleware
-func (siw *ServerInterfaceWrapper) AccountApiConfirmConnection(w http.ResponseWriter, r *http.Request) {
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AccountApiConfirmConnection(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2052,15 +1969,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/address/link", wrapper.AccountApiOpenAddress)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/deletion", wrapper.AccountApiDelete)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/name", wrapper.AccountApiRename)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/password", wrapper.AccountApiRemovePassword)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/password", wrapper.AccountApiChangePassword)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/proof/password", wrapper.AccountApiProveWithPassword)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/proof/sso", wrapper.AccountApiProveWithSso)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/sessions", wrapper.AccountApiEndOtherSessions)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/sessions/{id}", wrapper.AccountApiEndSession)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/sso", wrapper.AccountApiDisconnect)
-	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/sso", wrapper.AccountApiConnect)
-	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/account/sso", wrapper.AccountApiConfirmConnection)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/admin/teams", wrapper.OtherTeamsApiList)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/admin/teams/{id}", wrapper.OtherTeamsApiDelete)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/admin/users", wrapper.UsersApiList)
@@ -2320,38 +2233,6 @@ func (response AccountApiRenamedefaultApplicationProblemPlusJSONResponse) VisitA
 	return err
 }
 
-type AccountApiRemovePasswordRequestObject struct {
-}
-
-type AccountApiRemovePasswordResponseObject interface {
-	VisitAccountApiRemovePasswordResponse(w http.ResponseWriter) error
-}
-
-type AccountApiRemovePassword204Response struct {
-}
-
-func (response AccountApiRemovePassword204Response) VisitAccountApiRemovePasswordResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type AccountApiRemovePassworddefaultApplicationProblemPlusJSONResponse struct {
-	Body       Problem
-	StatusCode int
-}
-
-func (response AccountApiRemovePassworddefaultApplicationProblemPlusJSONResponse) VisitAccountApiRemovePasswordResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
 type AccountApiChangePasswordRequestObject struct {
 	Body *AccountApiChangePasswordJSONRequestBody
 }
@@ -2524,122 +2405,6 @@ type AccountApiEndSessiondefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response AccountApiEndSessiondefaultApplicationProblemPlusJSONResponse) VisitAccountApiEndSessionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type AccountApiDisconnectRequestObject struct {
-}
-
-type AccountApiDisconnectResponseObject interface {
-	VisitAccountApiDisconnectResponse(w http.ResponseWriter) error
-}
-
-type AccountApiDisconnect204Response struct {
-}
-
-func (response AccountApiDisconnect204Response) VisitAccountApiDisconnectResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type AccountApiDisconnectdefaultApplicationProblemPlusJSONResponse struct {
-	Body       Problem
-	StatusCode int
-}
-
-func (response AccountApiDisconnectdefaultApplicationProblemPlusJSONResponse) VisitAccountApiDisconnectResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type AccountApiConnectRequestObject struct {
-}
-
-type AccountApiConnectResponseObject interface {
-	VisitAccountApiConnectResponse(w http.ResponseWriter) error
-}
-
-type AccountApiConnect200ResponseHeaders struct {
-	SetCookie string
-}
-
-type AccountApiConnect200JSONResponse struct {
-	Body    GoToSignIn
-	Headers AccountApiConnect200ResponseHeaders
-}
-
-func (response AccountApiConnect200JSONResponse) VisitAccountApiConnectResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	{
-		v, err := runtime.StyleParamWithOptions("simple", false, "Set-Cookie", response.Headers.SetCookie, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
-		if err != nil {
-			return fmt.Errorf("error styling response header Set-Cookie: %w", err)
-		}
-		w.Header().Set("Set-Cookie", v)
-	}
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type AccountApiConnectdefaultApplicationProblemPlusJSONResponse struct {
-	Body       Problem
-	StatusCode int
-}
-
-func (response AccountApiConnectdefaultApplicationProblemPlusJSONResponse) VisitAccountApiConnectResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type AccountApiConfirmConnectionRequestObject struct {
-}
-
-type AccountApiConfirmConnectionResponseObject interface {
-	VisitAccountApiConfirmConnectionResponse(w http.ResponseWriter) error
-}
-
-type AccountApiConfirmConnection204Response struct {
-}
-
-func (response AccountApiConfirmConnection204Response) VisitAccountApiConfirmConnectionResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type AccountApiConfirmConnectiondefaultApplicationProblemPlusJSONResponse struct {
-	Body       Problem
-	StatusCode int
-}
-
-func (response AccountApiConfirmConnectiondefaultApplicationProblemPlusJSONResponse) VisitAccountApiConfirmConnectionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -3942,9 +3707,6 @@ type StrictServerInterface interface {
 	// (PUT /api/v1/account/name)
 	AccountApiRename(ctx context.Context, request AccountApiRenameRequestObject) (AccountApiRenameResponseObject, error)
 
-	// (DELETE /api/v1/account/password)
-	AccountApiRemovePassword(ctx context.Context, request AccountApiRemovePasswordRequestObject) (AccountApiRemovePasswordResponseObject, error)
-
 	// (PUT /api/v1/account/password)
 	AccountApiChangePassword(ctx context.Context, request AccountApiChangePasswordRequestObject) (AccountApiChangePasswordResponseObject, error)
 
@@ -3959,15 +3721,6 @@ type StrictServerInterface interface {
 
 	// (DELETE /api/v1/account/sessions/{id})
 	AccountApiEndSession(ctx context.Context, request AccountApiEndSessionRequestObject) (AccountApiEndSessionResponseObject, error)
-
-	// (DELETE /api/v1/account/sso)
-	AccountApiDisconnect(ctx context.Context, request AccountApiDisconnectRequestObject) (AccountApiDisconnectResponseObject, error)
-
-	// (POST /api/v1/account/sso)
-	AccountApiConnect(ctx context.Context, request AccountApiConnectRequestObject) (AccountApiConnectResponseObject, error)
-
-	// (PUT /api/v1/account/sso)
-	AccountApiConfirmConnection(ctx context.Context, request AccountApiConfirmConnectionRequestObject) (AccountApiConfirmConnectionResponseObject, error)
 
 	// (GET /api/v1/admin/teams)
 	OtherTeamsApiList(ctx context.Context, request OtherTeamsApiListRequestObject) (OtherTeamsApiListResponseObject, error)
@@ -4293,30 +4046,6 @@ func (sh *strictHandler) AccountApiRename(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// AccountApiRemovePassword operation middleware
-func (sh *strictHandler) AccountApiRemovePassword(w http.ResponseWriter, r *http.Request) {
-	var request AccountApiRemovePasswordRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.AccountApiRemovePassword(ctx, request.(AccountApiRemovePasswordRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "AccountApiRemovePassword")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(AccountApiRemovePasswordResponseObject); ok {
-		if err := validResponse.VisitAccountApiRemovePasswordResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
 // AccountApiChangePassword operation middleware
 func (sh *strictHandler) AccountApiChangePassword(w http.ResponseWriter, r *http.Request) {
 	var request AccountApiChangePasswordRequestObject
@@ -4446,78 +4175,6 @@ func (sh *strictHandler) AccountApiEndSession(w http.ResponseWriter, r *http.Req
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AccountApiEndSessionResponseObject); ok {
 		if err := validResponse.VisitAccountApiEndSessionResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// AccountApiDisconnect operation middleware
-func (sh *strictHandler) AccountApiDisconnect(w http.ResponseWriter, r *http.Request) {
-	var request AccountApiDisconnectRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.AccountApiDisconnect(ctx, request.(AccountApiDisconnectRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "AccountApiDisconnect")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(AccountApiDisconnectResponseObject); ok {
-		if err := validResponse.VisitAccountApiDisconnectResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// AccountApiConnect operation middleware
-func (sh *strictHandler) AccountApiConnect(w http.ResponseWriter, r *http.Request) {
-	var request AccountApiConnectRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.AccountApiConnect(ctx, request.(AccountApiConnectRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "AccountApiConnect")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(AccountApiConnectResponseObject); ok {
-		if err := validResponse.VisitAccountApiConnectResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// AccountApiConfirmConnection operation middleware
-func (sh *strictHandler) AccountApiConfirmConnection(w http.ResponseWriter, r *http.Request) {
-	var request AccountApiConfirmConnectionRequestObject
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.AccountApiConfirmConnection(ctx, request.(AccountApiConfirmConnectionRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "AccountApiConfirmConnection")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(AccountApiConfirmConnectionResponseObject); ok {
-		if err := validResponse.VisitAccountApiConfirmConnectionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

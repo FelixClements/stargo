@@ -29,22 +29,22 @@ type Session struct {
 	ProvenAt  time.Time
 }
 
-type User struct {
-	ID        uuid.UUID
-	Email     string
-	Name      string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	BlockedAt *time.Time
+type SignInStart struct {
+	TokenHash   []byte
+	Purpose     string
+	SessionHash []byte
+	Nonce       string
+	Verifier    string
+	Next        string
+	ExpiresAt   time.Time
 }
 
-type WaitingIdentity struct {
-	SessionHash   []byte
-	Issuer        string
-	Subject       string
-	Email         *string
-	EmailVerified *bool
-	IsAdmin       bool
-	ShownAs       string
-	ExpiresAt     time.Time
+type User struct {
+	ID          uuid.UUID
+	Email       string
+	Name        string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	BlockedAt   *time.Time
+	SignsInWith string
 }

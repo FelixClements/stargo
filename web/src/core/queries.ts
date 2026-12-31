@@ -26,11 +26,21 @@ export const signInQuery = queryOptions({
   staleTime: Number.POSITIVE_INFINITY,
 });
 
-/** The signed-in user. */
+let shown = "";
+
+/** The signed-in user. When somebody else signed in through another tab, this one starts again. */
 export const meQuery = queryOptions({
   queryKey: ["me"],
-  queryFn: () => unwrap(api.GET("/api/v1/me")),
+  queryFn: async () => {
+    const me = await unwrap(api.GET("/api/v1/me"));
+    shown ||= me.id;
+    if (shown !== me.id) {
+      window.location.reload();
+    }
+    return me;
+  },
   staleTime: 60_000,
+  refetchOnWindowFocus: "always",
 });
 
 /** The page of the own account, also for how long this sign-in counts as recent. */

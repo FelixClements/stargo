@@ -74,14 +74,8 @@ func run(ctx context.Context, args []string) error {
 		})
 	case command == "admin" && len(args) == 3 && args[1] == "revoke":
 		return changeUser(ctx, args[2], users.Find, func(tx db.Tx, user users.Person) (string, error) {
-			if err := users.RemoveAdministrator(ctx, tx, user.UserID); err != nil {
-				return "", err
-			}
-			rights, err := users.RightsOf(ctx, tx, user.UserID)
-			if rights.OfSSO {
-				return fmt.Sprintf("%s (%s) is still administrator, because single sign-on says so. Change it there.", user.Name, user.UserID), err
-			}
-			return fmt.Sprintf("%s (%s) is not administrator any more.", user.Name, user.UserID), err
+			return fmt.Sprintf("%s (%s) is not administrator any more, and must sign in again. If single sign-on still says that this person is administrator, the rights come back then. So change it there too.",
+				user.Name, user.UserID), auth.RemoveAdministrator(ctx, tx, user.UserID)
 		})
 	case command == "admin" && len(args) == 3 && args[1] == "unblock":
 		return changeUser(ctx, args[2], users.Find, func(tx db.Tx, user users.Person) (string, error) {

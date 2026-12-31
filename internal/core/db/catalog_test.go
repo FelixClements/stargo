@@ -19,7 +19,7 @@ const tablesOfCore = `(` + visibleInTeam + ` OR ` + onlyForCore + ` OR relname =
 const visibleInTeam = `relname IN ('users', 'teams', 'team_members')`
 
 // These tell how people get in, and which rights they have. A team never sees them.
-const onlyForCore = `relname IN ('identities', 'passwords', 'administrators', 'sessions', 'email_links', 'invitations', 'attempts', 'waiting_identities', 'notices')`
+const onlyForCore = `relname IN ('identities', 'passwords', 'administrators', 'sessions', 'email_links', 'invitations', 'attempts', 'sign_in_starts', 'notices')`
 
 // ownSchema is true for everything that does not belong to Postgres itself.
 func ownSchema(column string) string {

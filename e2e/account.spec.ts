@@ -78,43 +78,35 @@ test("somebody changes their name, address and password, and deletes the account
   await expect(page.getByText("The email address or the password is not right.")).toBeVisible();
 });
 
-test("somebody with single sign-on adds a password, disconnects, connects again and removes the password", async ({ page }) => {
+test("somebody with single sign-on shows again who they are, and deletes the account", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Continue with single sign-on" }).click();
   await signInThere(page, "user@example.com");
-  page.on("dialog", (dialog) => dialog.accept());
   await openAccount(page);
-  await expect(page.getByText("It is the only way to sign in to this account.")).toBeVisible();
+  await expect(page.getByText("That comes from single sign-on, so change it there.")).toBeVisible();
 
   forgetProofs();
   await page.reload();
+  await expect(page.getByRole("heading", { name: "First show that it is you" })).toBeVisible();
+  await expect(page.getByLabel("Your password")).toHaveCount(0);
   await page.getByRole("button", { name: "Sign in again with single sign-on" }).click();
   await signInThere(page, "user@example.com");
 
-  const email = `uma.${Date.now()}@example.com`;
-  const link = await linkInEmail(page, email, async () => {
-    await page.getByLabel("Email address").fill(email);
-    await page.getByRole("button", { name: "Send link" }).click();
-  });
-  await page.goto(link);
-  await page.getByLabel("Password").fill(password);
+  // This account never gets another way to sign in.
+  await expect(page.getByRole("heading", { name: "Delete your account" })).toBeVisible();
+  await expect(page.getByLabel(/address|assword/)).toHaveCount(0);
+  await expect(page.getByText("Signing in with single sign-on afterwards makes a new, empty account.")).toBeVisible();
   await expectToFit(page);
-  await page.getByRole("button", { name: "Save password" }).click();
-
-  await page.getByRole("button", { name: "Disconnect" }).click();
-  await page.getByRole("button", { name: "Connect single sign-on" }).click();
-  await signInThere(page, "user@example.com");
-  await expect(page.getByText("At the sign-in service you are")).toContainText("user@example.com");
-  await expectToFit(page);
-  // Nothing is connected before the answer.
-  await expect(page.getByRole("button", { name: "Disconnect" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Yes, that is me" }).click();
-  await expect(page.getByRole("button", { name: "Disconnect" })).toBeVisible();
-
-  await page.getByRole("button", { name: "Remove password" }).click();
-  await expect(page.getByText("It is the only way to sign in to this account.")).toBeVisible();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
+  await page.getByLabel("This deletes your account for good.").fill("user@example.com");
+  await page.getByRole("button", { name: "Delete my account" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await signIn(page, email, password);
-  await expect(page.getByText("The email address or the password is not right.")).toBeVisible();
+});
+
+test("a tab that still shows somebody else starts again", async ({ page }) => {
+  await signInAs(page, "Tess Tab");
+  const other = await page.context().newPage();
+  await signInAs(other, "Tom Tab");
+  await expect(page.getByTitle("Your account")).toHaveText("Tess Tab");
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByTitle("Your account")).toHaveText("Tom Tab");
 });

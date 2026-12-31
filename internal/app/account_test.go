@@ -1,6 +1,8 @@
 package app_test
 
 import (
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -69,7 +71,7 @@ func TestAccountPage(t *testing.T) {
 	app.Stranger.Want(http.StatusConflict, "PUT", account+"/name", body("name", "Eve"), nil)
 
 	found := accountOf(nora)
-	if found.Name != "Nora Jones" || !found.HasPassword || found.HasSso || !found.IsProven || len(found.Teams) != 1 || found.Teams[0].AfterDeletion != "goes" || len(found.Sessions) != 3 {
+	if found.Name != "Nora Jones" || !found.HasPassword || !found.IsProven || len(found.Teams) != 1 || found.Teams[0].AfterDeletion != "goes" || len(found.Sessions) != 3 {
 		t.Fatalf("got %+v", found)
 	}
 	for _, session := range accountOf(second).Sessions {
@@ -99,9 +101,8 @@ func TestRecentSignIn(t *testing.T) {
 		person             apptest.Person
 		method, path, body string
 	}{
-		{nora, "PUT", account + "/password", body("password", newPassword)}, {nora, "DELETE", account + "/password", ""},
+		{nora, "PUT", account + "/password", body("password", newPassword)},
 		{nora, "POST", account + "/address", body("email", "eve@example.com")}, {nora, "PUT", account + "/address", body("token", token)},
-		{nora, "POST", account + "/sso", ""}, {nora, "PUT", account + "/sso", ""}, {nora, "DELETE", account + "/sso", ""},
 		{nora, "POST", account + "/deletion", deletion()},
 		{app.Admin, "PUT", stranger + "/administrator", ""}, {app.Admin, "DELETE", stranger + "/administrator", ""},
 		{app.Admin, "PUT", stranger + "/block", ""}, {app.Admin, "DELETE", stranger + "/block", ""}, {app.Admin, "DELETE", stranger + "/sessions", ""},
@@ -112,7 +113,6 @@ func TestRecentSignIn(t *testing.T) {
 		}
 	}
 	nora.Want(http.StatusForbidden, "POST", account+"/proof/password", body("password", newPassword), nil)
-	nora.Want(http.StatusForbidden, "DELETE", account+"/sso", "", nil)
 	nora.Want(http.StatusNoContent, "POST", account+"/proof/password", body("password", password), nil)
 	nora.Want(http.StatusNoContent, "PUT", account+"/address", body("token", token), nil)
 	app.Stranger.Want(http.StatusConflict, "POST", account+"/proof/password", body("password", password), nil)
@@ -145,8 +145,9 @@ func TestChangePassword(t *testing.T) {
 	if email := app.Mail.Wait("nora@example.com", 3); !strings.Contains(email.Body, "Was this not you?") {
 		t.Errorf("got email %q, want one about the change", email.Body)
 	}
-	nora.Want(http.StatusConflict, "DELETE", account+"/password", "", nil)
+	// With single sign-on, there is no password and no address to change here.
 	app.Stranger.Want(http.StatusConflict, "PUT", account+"/password", body("password", newPassword), nil)
+	app.Stranger.Want(http.StatusConflict, "POST", account+"/address", body("email", "eve@example.com"), nil)
 }
 
 func TestNewAddress(t *testing.T) {
@@ -185,7 +186,7 @@ func TestNewAddress(t *testing.T) {
 
 	var link api.NewAddress
 	nora.Want(http.StatusOK, "POST", account+"/address/link", body("token", tokens[0]), &link)
-	if link != (api.NewAddress{Email: "new@example.com", NeedsPassword: false}) {
+	if link.Email != "new@example.com" {
 		t.Errorf("got %+v", link)
 	}
 	nora.Want(http.StatusNoContent, "PUT", account+"/address", body("token", tokens[0]), nil)
@@ -335,18 +336,24 @@ func ssoApp(t *testing.T, welcome teams.Welcome) (apptest.App, *provider.Provide
 	service := provider.New(t)
 	config := apptest.Everything
 	config.Issuer, config.ClientID, config.ClientSecret, config.Scopes = service.URL, "app", "secret", []string{"openid"}
-	config.AdminClaim, config.AdminValue = "groups", "admins"
-	return apptest.NewWith(t, config, welcome), service
+	app := apptest.NewWith(t, config, welcome)
+	change(t, app, "UPDATE identities SET issuer = $1", service.URL)
+	return app, service
 }
 
 // back returns from the sign-in service as this subject, to the app that sent somebody there.
 func back(t *testing.T, service *provider.Provider, person apptest.Person, address, subject string, cookies []*http.Cookie) *http.Response {
 	t.Helper()
+	return backAs(t, service, person, address, subject, subject+"@work.example", cookies)
+}
+
+func backAs(t *testing.T, service *provider.Provider, person apptest.Person, address, subject, email string, cookies []*http.Cookie) *http.Response {
+	t.Helper()
 	location, err := url.Parse(address)
 	if err != nil {
 		t.Fatal(err)
 	}
-	service.IDToken["nonce"], service.IDToken["sub"], service.IDToken["email"] = location.Query().Get("nonce"), subject, subject+"@work.example"
+	service.IDToken["nonce"], service.IDToken["sub"], service.IDToken["email"] = location.Query().Get("nonce"), subject, email
 	service.UserInfo = map[string]any{"sub": subject}
 	return person.Visit("GET", "/auth/callback?code=c&state="+url.QueryEscape(location.Query().Get("state")), cookies...)
 }
@@ -358,82 +365,48 @@ func enterWithSSO(t *testing.T, app apptest.App, service *provider.Provider, sub
 	done := back(t, service, app.Visitor, started.Header.Get("Location"), subject, started.Cookies())
 	for _, cookie := range done.Cookies() {
 		if cookie.Name == "session" {
-			return app.Visitor.At(cookie), done.StatusCode
+			person := app.Visitor.At(cookie)
+			var me api.Me
+			person.Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
+			person.UserID = me.Id
+			return person, done.StatusCode
 		}
 	}
 	return apptest.Person{}, done.StatusCode
 }
 
-func TestConnect(t *testing.T) {
-	app, service := ssoApp(t, teams.Welcome{})
+// An account has a password or single sign-on. The database refuses a second way.
+func TestOneWayToSignIn(t *testing.T) {
+	app := apptest.New(t)
 	app.StartJobs()
-	nora, eve := register(app, "nora@example.com"), register(app, "eve@example.com")
-	service.IDToken["auth_time"] = time.Now().Unix()
-	taken, _ := enterWithSSO(t, app, service, "taken")
-	taken.Want(http.StatusConflict, "DELETE", account+"/sso", "", nil)
-
-	address, cookies := nora.Start(account + "/sso")
-	if query, err := url.ParseQuery(address); err != nil || query.Get("prompt") != "login" || query.Get("max_age") != "0" {
-		t.Errorf("the service is not asked to check who is there: %s", address)
-	}
-	// Eve sends Nora the address with which she came back from the service, or the other way round.
-	_, ofEve := eve.Start(account + "/sso")
-	for name, answer := range map[string]*http.Response{
-		"in a browser that did not start":  back(t, service, nora, address, "eve", nil),
-		"in a browser with another start":  back(t, service, nora, address, "eve", ofEve),
-		"by somebody else":                 back(t, service, eve, address, "eve", cookies),
-		"by nobody":                        back(t, service, app.Visitor, address, "eve", cookies),
-		"with an account of somebody else": back(t, service, nora, address, "taken", cookies),
+	nora := register(app, "nora@example.com")
+	const password = "INSERT INTO passwords VALUES ($1, 'other@example.com', 'hash', now())"
+	const identity = "INSERT INTO identities (issuer, subject, user_id, is_admin) VALUES ('test', 'other', $1, false)"
+	for name, test := range map[string]struct {
+		sql string
+		id  uuid.UUID
+	}{
+		"a password next to single sign-on": {password, app.Stranger.UserID},
+		"single sign-on next to a password": {identity, nora.UserID},
+		"single sign-on twice":              {identity, app.Stranger.UserID},
+		"another way":                       {"UPDATE users SET signs_in_with = 'sso' WHERE id = $1", nora.UserID},
 	} {
-		if answer.StatusCode < 400 {
-			t.Errorf("%s: got status %d", name, answer.StatusCode)
+		_, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (any, error) { return tx.Exec(t.Context(), test.sql, test.id) })
+		if err == nil {
+			t.Errorf("%s: the database accepts it", name)
 		}
-	}
-	nora.Want(http.StatusConflict, "PUT", account+"/sso", "", nil)
-
-	// Nothing is connected before a yes, and only in the same session.
-	if got := back(t, service, nora, address, "nora", cookies); got.StatusCode != http.StatusSeeOther || got.Header.Get("Location") != "/account" {
-		t.Fatalf("got status %d to %s", got.StatusCode, got.Header.Get("Location"))
-	}
-	found := accountOf(nora)
-	if found.HasSso || found.Waiting == nil || *found.Waiting != "nora@work.example" {
-		t.Fatalf("got %+v, want an account that waits", found)
-	}
-	app.Visitor.Enter(signIn, body("email", "nora@example.com", "password", password)).Want(http.StatusConflict, "PUT", account+"/sso", "", nil)
-	nora.Want(http.StatusNoContent, "PUT", account+"/sso", "", nil)
-	nora.Want(http.StatusConflict, "PUT", account+"/sso", "", nil)
-	app.Mail.Wait("nora@example.com", 2)
-	if again, _ := enterWithSSO(t, app, service, "nora"); accountOf(again).Email != "nora@example.com" || !accountOf(again).HasSso {
-		t.Errorf("got %+v, want the same account through the other way", accountOf(again))
-	}
-
-	// One way always stays, also when both go at the same moment.
-	got := together(2, func(n int) int {
-		return nora.Send("DELETE", account+[]string{"/sso", "/password"}[n], "", nil)
-	})
-	if got[http.StatusNoContent] != 1 || got[http.StatusConflict] != 1 {
-		t.Errorf("got answers %v, want one refusal", got)
 	}
 }
 
-// Two people prove the same account of single sign-on, and say yes at the same moment.
-func TestConnectedOnlyOnce(t *testing.T) {
-	app, service := ssoApp(t, teams.Welcome{})
-	app.StartJobs()
-	both := []apptest.Person{register(app, "nora@example.com"), register(app, "eve@example.com")}
-	for _, person := range both {
-		address, cookies := person.Start(account + "/sso")
-		back(t, service, person, address, "same", cookies)
-	}
-	got := together(2, func(n int) int { return both[n].Send("PUT", account+"/sso", "", nil) })
-	if got[http.StatusNoContent] != 1 || got[http.StatusConflict] != 1 {
-		t.Errorf("got answers %v, want one connection", got)
-	}
+// proof goes to the sign-in service for a proof, and returns the answer at the end.
+func proof(t *testing.T, service *provider.Provider, person apptest.Person, subject string) *http.Response {
+	t.Helper()
+	address, cookies := person.Start(account + "/proof/sso")
+	return back(t, service, person, address, subject, cookies)
 }
 
 func TestProofFromTheSignInService(t *testing.T) {
 	app, service := ssoApp(t, teams.Welcome{})
-	app.StartJobs()
 	isProven := func(person apptest.Person) bool { return accountOf(person).IsProven }
 	nora, _ := enterWithSSO(t, app, service, "nora")
 	if isProven(nora) {
@@ -444,9 +417,8 @@ func TestProofFromTheSignInService(t *testing.T) {
 		t.Error("somebody who just signed in did not show who they are")
 	}
 	forgetProof(t, app)
-	address, cookies := nora.Start(account + "/proof/sso")
 	service.IDToken["auth_time"] = time.Now().Add(-time.Hour).Unix()
-	if got := back(t, service, nora, address, "nora", cookies).StatusCode; got != http.StatusForbidden || isProven(nora) {
+	if got := proof(t, service, nora, "nora").StatusCode; got != http.StatusForbidden || isProven(nora) {
 		t.Errorf("the service did not ask: got status %d", got)
 	}
 	// Without asking, a sign-in through a service that is still open does not count either.
@@ -454,31 +426,130 @@ func TestProofFromTheSignInService(t *testing.T) {
 		t.Error("an old sign-in at the service counts as a recent one")
 	}
 	service.IDToken["auth_time"] = time.Now().Unix()
-	if got := back(t, service, nora, address, "eve", cookies).StatusCode; got != http.StatusForbidden || isProven(nora) {
-		t.Errorf("as somebody else: got status %d", got)
+	enterWithSSO(t, app, service, "eve")
+	for _, somebody := range []string{"eve", "somebody new"} {
+		if got := proof(t, service, nora, somebody).StatusCode; got != http.StatusForbidden || isProven(nora) {
+			t.Errorf("as %s: got status %d", somebody, got)
+		}
 	}
-	if got := back(t, service, nora, address, "nora", cookies).StatusCode; got != http.StatusSeeOther || !isProven(nora) {
-		t.Errorf("got status %d, want that this is enough", got)
+	if got := proof(t, service, nora, "nora"); got.StatusCode != http.StatusSeeOther || got.Header.Get("Location") != "/account" || !isProven(nora) {
+		t.Errorf("got status %d, want that this is enough", got.StatusCode)
 	}
 	// Many services do not say when. Then asking for a new sign-in must be enough.
 	forgetProof(t, app)
 	delete(service.IDToken, "auth_time")
-	if got := back(t, service, nora, address, "nora", cookies).StatusCode; got != http.StatusSeeOther || !isProven(nora) {
+	if got := proof(t, service, nora, "nora").StatusCode; got != http.StatusSeeOther || !isProven(nora) {
 		t.Errorf("without a time: got status %d, want that this is enough", got)
 	}
+}
 
-	// With that, Nora can add a password. The address must be theirs too.
-	nora.Want(http.StatusNoContent, "POST", account+"/address", body("email", "nora@example.com"), nil)
-	token := app.Mail.Wait("nora@example.com", 1).Token()
-	var link api.NewAddress
-	nora.Want(http.StatusOK, "POST", account+"/address/link", body("token", token), &link)
-	if !link.NeedsPassword {
-		t.Error("the page does not ask for a password")
+// Somebody finds a browser where Nora is signed in, here and at the service. The browser can only
+// say which start it has. What that start was for, and for whom, is in the database.
+func TestStartCannotBecomeAProof(t *testing.T) {
+	app, service := ssoApp(t, teams.Welcome{})
+	nora, _ := enterWithSSO(t, app, service, "nora")
+	eve, _ := enterWithSSO(t, app, service, "eve")
+	forgetProof(t, app)
+
+	started := nora.Visit("GET", "/auth/login")
+	forged := *started.Cookies()[0]
+	forged.Value = base64.RawURLEncoding.EncodeToString([]byte(`{"State":"s","Nonce":"n","Verifier":"v","Next":"/","For":"proof","User":"` + nora.UserID.String() + `"}`))
+	if got := back(t, service, nora, started.Header.Get("Location"), "nora", []*http.Cookie{&forged}).StatusCode; got != http.StatusBadRequest {
+		t.Errorf("a cookie with other content: got status %d, want 400", got)
 	}
-	nora.Want(http.StatusBadRequest, "PUT", account+"/address", body("token", token), nil)
-	nora.Want(http.StatusNoContent, "PUT", account+"/address", body("token", token, "password", password), nil)
-	if same := app.Visitor.Enter(signIn, body("email", "nora@example.com", "password", password)); accountOf(same).Teams[0] != accountOf(nora).Teams[0] {
-		t.Error("the password made another account")
+	address, _ := nora.Start(account + "/proof/sso")
+	if query, err := url.ParseQuery(address); err != nil || query.Get("prompt") != "login" || query.Get("max_age") != "0" {
+		t.Errorf("the service is not asked to check who is there: %s", address)
+	}
+	// Eve sends Nora the address with which they came back, or the other way round.
+	_, ofEve := eve.Start(account + "/proof/sso")
+	for _, test := range []struct {
+		name    string
+		cookies []*http.Cookie
+	}{
+		{"in a browser that did not start", nil},
+		{"in a browser with another start", ofEve},
+	} {
+		if got := back(t, service, nora, address, "nora", test.cookies).StatusCode; got != http.StatusBadRequest {
+			t.Errorf("%s: got status %d", test.name, got)
+		}
+	}
+	other := signedIn(t, app, nora.UserID)
+	for name, person := range map[string]apptest.Person{"by somebody else": eve, "by nobody": app.Visitor, "in another session": other} {
+		address, cookies := nora.Start(account + "/proof/sso")
+		if got := back(t, service, person, address, "nora", cookies).StatusCode; got != http.StatusForbidden {
+			t.Errorf("%s: got status %d", name, got)
+		}
+	}
+	forgetProof(t, app)
+	// A start is for one browser, one session and one time.
+	address, cookies := nora.Start(account + "/proof/sso")
+	back(t, service, nora, address, "nora", cookies)
+	forgetProof(t, app)
+	if got := back(t, service, nora, address, "nora", cookies).StatusCode; got != http.StatusBadRequest || accountOf(nora).IsProven {
+		t.Errorf("a second time: got status %d", got)
+	}
+}
+
+// Between the check and the link, nothing else can change the account: a block would end the links
+// that it finds, and this one would come after it.
+func TestLinkForAnAddressBelongsToItsCheck(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	nora := register(app, "nora@example.com")
+	asked, other := make(chan int, 1), make(chan int, 1)
+	inCore(t, app, func(tx db.Tx) error {
+		if _, err := tx.Exec(t.Context(), "LOCK TABLE email_links IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+			return err
+		}
+		go func() { asked <- nora.Send("POST", account+"/address", body("email", "new@example.com"), nil) }()
+		time.Sleep(300 * time.Millisecond)
+		go func() { other <- app.Admin.Send("DELETE", admin(nora, "/block"), "", nil) }()
+		select {
+		case <-other:
+			return errors.New("an administrator changed the account between the check and the link")
+		case <-time.After(300 * time.Millisecond):
+			return nil
+		}
+	})
+	if first, second := <-asked, <-other; first != http.StatusNoContent || second != http.StatusNoContent {
+		t.Errorf("got answers %d and %d", first, second)
+	}
+	app.Mail.Wait("new@example.com", 1)
+}
+
+// The job that sends a link looks again who asked for it.
+func TestNoLinkForSomebodyWhoIsBlocked(t *testing.T) {
+	app := apptest.New(t)
+	link, err := auth.CreateAdministrator(t.Context(), app.Database, "http://localhost", "nora@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, _ := strings.Cut(link, "#")
+	nora := app.Visitor.Enter(useNew, body("token", token, "name", "Nora", "password", password))
+	nora.Want(http.StatusNoContent, "POST", account+"/address", body("email", "new@example.com"), nil)
+	change(t, app, "UPDATE users SET blocked_at = now() WHERE id = $1", nora.UserID)
+	app.Visitor.Want(http.StatusNoContent, "POST", newAccount, body("email", "last@example.com"), nil)
+	app.StartJobs()
+	app.Mail.Wait("last@example.com", 1)
+	time.Sleep(300 * time.Millisecond)
+	if sent := app.Mail.To("new@example.com"); len(sent) != 0 {
+		t.Errorf("got %v", sent)
+	}
+}
+
+// An invitation is for whoever has the address. After a deletion that can be somebody else.
+func TestDeletionEndsReceivedInvitations(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	nora, eve := register(app, "nora@example.com"), register(app, "eve@example.com")
+	testdb.NewUser(t, app.Database, "eve", false) // another account, with the same address
+	for want, person := range map[int]apptest.Person{http.StatusNotFound: nora, http.StatusOK: eve} {
+		found := accountOf(person)
+		app.Owner.Want(http.StatusNoContent, "POST", "invitations", invite(found.Email, "member"), nil)
+		token := app.Mail.Wait(found.Email, 2).Token()
+		person.Want(http.StatusNoContent, "POST", account+"/deletion", deletion(found.Teams[0].Id), nil)
+		app.Visitor.Want(want, "POST", "/api/v1/invitation", body("token", token), nil)
 	}
 }
 

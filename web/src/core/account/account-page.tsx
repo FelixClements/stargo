@@ -9,7 +9,7 @@ import { Field, onSubmit } from "@/core/field";
 import { accountQuery, signInQuery, useChange } from "@/core/queries";
 import { Section, TypeToConfirm } from "@/core/section";
 import { roleNames } from "@/core/team/roles";
-import { goThere, Proven } from "./proof";
+import { Proven } from "./proof";
 import { newPassword } from "./new-password";
 
 type Account = Schemas["Account"];
@@ -20,13 +20,19 @@ export function AccountPage() {
   if (!account.data || !options.data) {
     return account.error || options.error ? <ErrorMessage error={account.error ?? options.error} /> : <p>Loading…</p>;
   }
-  const { email, sso } = options.data;
-  const both = email && sso;
+  const hasPassword = options.data.email && account.data.hasPassword;
   return (
     <>
       <h1 className="text-2xl font-semibold">Your account</h1>
-      {account.data.waiting && <Waiting who={account.data.waiting} />}
-      <Section title="Name">{email && account.data.hasPassword ? <Rename name={account.data.name} /> : <p>{account.data.name}</p>}</Section>
+      <Section title="Name">
+        {hasPassword ? (
+          <Rename name={account.data.name} />
+        ) : (
+          <p className="wrap-anywhere">
+            You are {account.data.name}, with the address {account.data.email}. That comes from single sign-on, so change it there.
+          </p>
+        )}
+      </Section>
       <Section title="Appearance">
         <AppearanceChoice />
       </Section>
@@ -37,51 +43,21 @@ export function AccountPage() {
         <Sessions sessions={account.data.sessions} />
       </Section>
       <Proven>
-        {email && (
-          <Section title={account.data.hasPassword ? "Email address" : "Password"}>
-            <Address account={account.data} />
-          </Section>
-        )}
-        {email && account.data.hasPassword && (
-          <Section title="Password">
-            <Password removable={both && account.data.hasSso} />
-          </Section>
-        )}
-        {both && (
-          <Section title="Single sign-on">
-            <SingleSignOn account={account.data} />
-          </Section>
+        {hasPassword && (
+          <>
+            <Section title="Email address">
+              <Address now={account.data.email} />
+            </Section>
+            <Section title="Password">
+              <Password />
+            </Section>
+          </>
         )}
         <Section title="Delete your account">
-          <DeleteAccount account={account.data} returns={sso && account.data.hasSso} />
+          <DeleteAccount account={account.data} />
         </Section>
       </Proven>
     </>
-  );
-}
-
-/** Somebody came back from the sign-in service. That can still have another person signed in. */
-function Waiting({ who }: { who: string }) {
-  const [refused, setRefused] = useState(false);
-  const connect = useChange(() => unwrap(api.PUT("/api/v1/account/sso")));
-  if (refused) {
-    return null;
-  }
-  return (
-    <Section title="Connect single sign-on?">
-      <p className="wrap-anywhere">
-        At the sign-in service you are <strong>{who}</strong>. Whoever signs in there as {who} can then use this account.
-      </p>
-      <ErrorMessage error={connect.error} />
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={connect.isPending} onClick={() => connect.mutate()}>
-          Yes, that is me
-        </Button>
-        <Button variant="outline" onClick={() => setRefused(true)}>
-          No, do not connect
-        </Button>
-      </div>
-    </Section>
   );
 }
 
@@ -174,8 +150,7 @@ function Sessions({ sessions }: { sessions: Account["sessions"] }) {
   );
 }
 
-/** Also adds a password to an account of single sign-on. The address must then be confirmed in the same way. */
-function Address({ account }: { account: Account }) {
+function Address({ now }: { now: string }) {
   const change = useChange((email: string) => unwrap(api.POST("/api/v1/account/address", { body: { email } })));
   if (change.isSuccess) {
     return (
@@ -187,19 +162,9 @@ function Address({ account }: { account: Account }) {
   return (
     <form onSubmit={onSubmit((read) => change.mutate(read("email")))} className="space-y-4">
       <p className="wrap-anywhere">
-        {account.hasPassword
-          ? `Your address is ${account.email}. For another one, we first send a link to it.`
-          : "You have no password here. With one, you can also sign in with an email address. We first send a link to that address, and then you choose the password."}
+        Your address is {now}. For another one, we first send a link to it.
       </p>
-      <Field
-        label={account.hasPassword ? "New email address" : "Email address"}
-        name="email"
-        type="email"
-        autoComplete="email"
-        maxLength={254}
-        defaultValue={account.hasPassword ? "" : account.email}
-        required
-      />
+      <Field label="New email address" name="email" type="email" autoComplete="email" maxLength={254} required />
       <ErrorMessage error={change.error} />
       <Button type="submit" variant="outline" disabled={change.isPending}>
         Send link
@@ -208,77 +173,26 @@ function Address({ account }: { account: Account }) {
   );
 }
 
-function Password({ removable }: { removable: boolean }) {
+function Password() {
   const change = useChange((password: string) => unwrap(api.PUT("/api/v1/account/password", { body: { password } })));
-  const remove = useChange(() => unwrap(api.DELETE("/api/v1/account/password")));
   return (
-    <>
-      <form
-        onSubmit={onSubmit((read, form) => change.mutate(read("password"), { onSuccess: () => form.reset() }))}
-        className="space-y-4"
-      >
-        <Field label="New password" {...newPassword} />
-        <ErrorMessage error={change.error} />
-        <Button type="submit" variant="outline" disabled={change.isPending}>
-          Save password
-        </Button>
-        <output className="text-muted-foreground block text-sm">
-          {change.isSuccess ? "Saved. You are signed out everywhere else." : "This also signs you out everywhere else."}
-        </output>
-      </form>
-      {removable && (
-        <div className="space-y-2">
-          <ErrorMessage error={remove.error} />
-          <Button
-            variant="outline"
-            disabled={remove.isPending}
-            onClick={() => window.confirm("Remove your password? Then you can only sign in with single sign-on.") && remove.mutate()}
-          >
-            Remove password
-          </Button>
-        </div>
-      )}
-    </>
+    <form
+      onSubmit={onSubmit((read, form) => change.mutate(read("password"), { onSuccess: () => form.reset() }))}
+      className="space-y-4"
+    >
+      <Field label="New password" {...newPassword} />
+      <ErrorMessage error={change.error} />
+      <Button type="submit" variant="outline" disabled={change.isPending}>
+        Save password
+      </Button>
+      <output className="text-muted-foreground block text-sm">
+        {change.isSuccess ? "Saved. You are signed out everywhere else." : "This also signs you out everywhere else."}
+      </output>
+    </form>
   );
 }
 
-function SingleSignOn({ account }: { account: Account }) {
-  const connect = useChange(async () => goThere(await unwrap(api.POST("/api/v1/account/sso"))));
-  const disconnect = useChange(() => unwrap(api.DELETE("/api/v1/account/sso")));
-  if (!account.hasSso) {
-    return (
-      <>
-        <p>Connect an account of single sign-on, to sign in with either one. You sign in there first, and then we ask you again.</p>
-        <ErrorMessage error={connect.error} />
-        <Button variant="outline" disabled={connect.isPending} onClick={() => connect.mutate()}>
-          Connect single sign-on
-        </Button>
-      </>
-    );
-  }
-  return (
-    <>
-      <p>You can sign in with single sign-on.</p>
-      <ErrorMessage error={disconnect.error} />
-      {account.hasPassword ? (
-        <Button
-          variant="outline"
-          disabled={disconnect.isPending}
-          onClick={() =>
-            window.confirm("Disconnect single sign-on? Then only your password works. Signing in there afterwards makes a new, empty account.") &&
-            disconnect.mutate()
-          }
-        >
-          Disconnect
-        </Button>
-      ) : (
-        <p className="text-muted-foreground text-sm">It is the only way to sign in to this account.</p>
-      )}
-    </>
-  );
-}
-
-function DeleteAccount({ account, returns }: { account: Account; returns: boolean }) {
+function DeleteAccount({ account }: { account: Account }) {
   const which = (fate: Schemas["AfterDeletion"]) => account.teams.filter(({ afterDeletion }) => afterDeletion === fate);
   const [needOwner, go, stay] = [which("needsOwner"), which("goes"), which("stays")];
   const names = (teams: Account["teams"]) => <strong className="wrap-anywhere">{teams.map(({ name }) => name).join(", ")}</strong>;
@@ -295,7 +209,7 @@ function DeleteAccount({ account, returns }: { account: Account; returns: boolea
         </p>
       )}
       {stay.length > 0 && <p>{names(stay)} goes on without you. What you made there stays, without your name.</p>}
-      {returns && <p>Signing in with single sign-on afterwards makes a new, empty account.</p>}
+      {!account.hasPassword && <p>Signing in with single sign-on afterwards makes a new, empty account.</p>}
       <TypeToConfirm
         warning="This deletes your account for good."
         word={account.email}

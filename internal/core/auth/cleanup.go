@@ -29,7 +29,7 @@ func cleanUp(ctx context.Context, deps jobs.Deps, _ cleanup) error {
 		if err := queries.New(tx).DeleteExpiredEmailLinks(ctx, db.Now()); err != nil {
 			return 0, err
 		}
-		if err := queries.New(tx).DeleteExpiredWaitingIdentities(ctx, db.Now()); err != nil {
+		if err := queries.New(tx).DeleteExpiredStarts(ctx, db.Now()); err != nil {
 			return 0, err
 		}
 		if err := queries.New(tx).DeleteOldNotices(ctx, db.Now().Add(-30*24*time.Hour)); err != nil {

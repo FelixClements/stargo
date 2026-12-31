@@ -35,9 +35,6 @@ enum Needs {
   /** Single sign-on. */
   sso,
 
-  /** Both of these, so somebody can connect them. */
-  both,
-
   /** One team that everybody joins. */
   sharedTeam,
 

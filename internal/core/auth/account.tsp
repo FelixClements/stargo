@@ -6,17 +6,11 @@ model Account {
   name: string;
   email: string;
 
-  /** Without a password, the sign-in service decides about the name and the address. */
+  /** Otherwise with single sign-on. Then the sign-in service decides about the name and the address. */
   hasPassword: boolean;
-
-  /** Whether an account of single sign-on belongs to this one. */
-  hasSso: boolean;
 
   /** Whether this session may now do what needs a recent sign-in. */
   isProven: boolean;
-
-  /** An account of single sign-on that waits for a yes to connect it. */
-  waiting?: string;
 
   teams: AccountTeam[];
 
@@ -72,14 +66,6 @@ model GoToSignIn {
 
 model NewAddress {
   email: string;
-
-  /** An account without a password gets one, together with this address. */
-  needsPassword: boolean;
-}
-
-model AddressConfirmation {
-  ...LinkToken;
-  password?: NewPassword;
 }
 
 model AccountDeletion {
@@ -128,13 +114,6 @@ interface AccountApi {
   @put
   changePassword(@body body: PasswordChange): Done | Problem;
 
-  /** From then on, only single sign-on works. */
-  @access(Access.user)
-  @needs(Needs.both)
-  @route("password")
-  @delete
-  removePassword(): Done | Problem;
-
   /** Sends a link to the new address. The answer does not tell whether somebody has it already. */
   @access(Access.user)
   @needs(Needs.email)
@@ -153,28 +132,7 @@ interface AccountApi {
   @needs(Needs.email)
   @route("address")
   @put
-  confirmAddress(@body body: AddressConfirmation): Done | Problem;
-
-  /** Starts connecting an account of single sign-on. */
-  @access(Access.user)
-  @needs(Needs.both)
-  @route("sso")
-  @post
-  connect(): GoToSignIn | Problem;
-
-  /** Says yes to the account that waits. */
-  @access(Access.user)
-  @needs(Needs.both)
-  @route("sso")
-  @put
-  confirmConnection(): Done | Problem;
-
-  /** From then on, only the password works. */
-  @access(Access.user)
-  @needs(Needs.both)
-  @route("sso")
-  @delete
-  disconnect(): Done | Problem;
+  confirmAddress(@body body: LinkToken): Done | Problem;
 
   /** Signs out everywhere else. */
   @access(Access.user)

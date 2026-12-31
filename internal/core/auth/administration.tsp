@@ -24,10 +24,10 @@ model UserDetails {
   /** False when the sign-in service does not say that it checked the address. It can be of somebody else. */
   isAddressChecked: boolean;
 
+  /** Otherwise with single sign-on. */
   hasPassword: boolean;
-  hasSso: boolean;
 
-  /** These rights can change only at the sign-in service. */
+  /** The sign-in service says so. When it still does at the next sign-in, these rights come back. */
   isAdminBySso: boolean;
 
   /** The number of places where this user is signed in. */

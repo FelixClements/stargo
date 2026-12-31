@@ -162,10 +162,14 @@ func TestAddressThatLooksTheSame(t *testing.T) {
 	app.StartJobs()
 	var people []uuid.UUID
 	for name, email := range map[string]string{"kelvin": "\u212aim@example.com", "hidden": "k\x00im@example.com"} {
-		person, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (users.Actor, error) {
-			return users.SaveSignIn(t.Context(), tx, users.Identity{
+		person, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (users.Person, error) {
+			id, err := users.SaveSignIn(t.Context(), tx, users.Identity{
 				Issuer: "test", Subject: name, Email: email, EmailVerified: new(true), Name: "K\x00im", IsAdmin: false,
 			}, teams.Welcome{})
+			if err != nil {
+				return users.Person{}, err
+			}
+			return users.Get(t.Context(), tx, id)
 		})
 		if err != nil || person.Name != "Kim" {
 			t.Fatalf("%s: got %+v and error %v", name, person, err)

@@ -10,9 +10,8 @@ SELECT user_id FROM passwords WHERE user_id = @user_id AND hash = @hash FOR SHAR
 -- name: GetPasswordOf :one
 SELECT email, hash FROM passwords WHERE user_id = @user_id;
 
--- name: CreatePassword :execrows
-INSERT INTO passwords (user_id, email, hash, changed_at) VALUES (@user_id, @email, @hash, @now)
-ON CONFLICT (email) DO NOTHING;
+-- name: CreatePassword :exec
+INSERT INTO passwords (user_id, email, hash, changed_at) VALUES (@user_id, @email, @hash, @now);
 
 -- name: ChangePassword :one
 UPDATE passwords SET hash = @hash, changed_at = @now WHERE email = @email RETURNING user_id;
@@ -23,14 +22,14 @@ UPDATE passwords SET hash = @hash, changed_at = @now WHERE user_id = @user_id;
 -- name: SetPasswordAddress :exec
 UPDATE passwords SET email = @email WHERE user_id = @user_id;
 
--- name: DeletePassword :exec
-DELETE FROM passwords WHERE user_id = @user_id;
-
 -- name: CreateEmailLink :exec
 INSERT INTO email_links (id, email, purpose, token_hash, expires_at, user_id) VALUES (@id, @email, @purpose, @token_hash, @expires_at, @user_id);
 
+-- Finds nothing when the user who asked for the link is blocked.
 -- name: SetEmailLinkToken :one
-UPDATE email_links SET token_hash = @token_hash WHERE id = @id AND expires_at > @now RETURNING email, purpose;
+UPDATE email_links SET token_hash = @token_hash WHERE email_links.id = @id AND expires_at > @now
+    AND NOT EXISTS (SELECT FROM users WHERE users.id = email_links.user_id AND blocked_at IS NOT NULL)
+RETURNING email, purpose;
 
 -- name: GetEmailLink :one
 SELECT email, purpose, user_id FROM email_links WHERE token_hash = @token_hash AND expires_at > @now;

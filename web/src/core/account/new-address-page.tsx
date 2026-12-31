@@ -2,10 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { api, linkToken, unwrap } from "@/core/client";
 import { ErrorMessage } from "@/core/error-message";
-import { Field, onSubmit } from "@/core/field";
 import { useChange } from "@/core/queries";
 import { Section } from "@/core/section";
-import { newPassword } from "./new-password";
 import { Proven } from "./proof";
 
 /** Where the link goes that confirms another address. Only the person who asked for it can use it. */
@@ -17,8 +15,8 @@ export function NewAddressPage() {
     staleTime: Number.POSITIVE_INFINITY,
     enabled: token !== "",
   });
-  const confirm = useChange(async (password?: string) => {
-    await unwrap(api.PUT("/api/v1/account/address", { body: { token, password } }));
+  const confirm = useChange(async () => {
+    await unwrap(api.PUT("/api/v1/account/address", { body: { token } }));
     window.location.assign("/account");
   });
   if (!token) {
@@ -33,18 +31,14 @@ export function NewAddressPage() {
   }
   return (
     <Proven>
-      <Section title={link.data.needsPassword ? "Choose a password" : "Confirm your new address"}>
-        <form onSubmit={onSubmit((read) => confirm.mutate(link.data.needsPassword ? read("password") : undefined))} className="space-y-4">
-          <p className="wrap-anywhere">
-            From now on, you sign in with <strong>{link.data.email}</strong>
-            {link.data.needsPassword ? " and this password, or with single sign-on." : " and the password that you have."}
-          </p>
-          {link.data.needsPassword && <Field label="Password" {...newPassword} />}
-          <ErrorMessage error={confirm.error} />
-          <Button type="submit" disabled={confirm.isPending}>
-            {link.data.needsPassword ? "Save password" : "Use this address"}
-          </Button>
-        </form>
+      <Section title="Confirm your new address">
+        <p className="wrap-anywhere">
+          From now on, you sign in with <strong>{link.data.email}</strong> and the password that you have.
+        </p>
+        <ErrorMessage error={confirm.error} />
+        <Button disabled={confirm.isPending} onClick={() => confirm.mutate()}>
+          Use this address
+        </Button>
       </Section>
     </Proven>
   );

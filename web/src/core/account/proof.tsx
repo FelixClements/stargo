@@ -7,9 +7,6 @@ import { Field, onSubmit } from "@/core/field";
 import { accountQuery, signInQuery, useChange } from "@/core/queries";
 import { Section } from "@/core/section";
 
-/** Goes to the sign-in service, which sends the browser back to the page of the account. */
-export const goThere = ({ url }: Schemas["GoToSignIn"]) => window.location.assign(url);
-
 /** Shows its content only shortly after a sign-in, and otherwise asks who is there. The server decides. */
 export function Proven({ children }: { children: ReactNode }) {
   const account = useQuery(accountQuery);
@@ -22,7 +19,8 @@ export function Proven({ children }: { children: ReactNode }) {
 function Prove({ account }: { account: Schemas["Account"] }) {
   const options = useQuery(signInQuery).data;
   const withPassword = useChange((password: string) => unwrap(api.POST("/api/v1/account/proof/password", { body: { password } })));
-  const elsewhere = useChange(async () => goThere(await unwrap(api.POST("/api/v1/account/proof/sso"))));
+  // The sign-in service sends the browser back to the page of the account.
+  const elsewhere = useChange(async () => window.location.assign((await unwrap(api.POST("/api/v1/account/proof/sso"))).url));
   return (
     <Section title="First show that it is you">
       <p>Somebody else could be using this device. So important changes need a new sign-in, just before. It counts for 10 minutes.</p>
@@ -36,7 +34,7 @@ function Prove({ account }: { account: Schemas["Account"] }) {
           </Button>
         </form>
       )}
-      {options?.sso && account.hasSso && (
+      {options?.sso && !account.hasPassword && (
         <>
           <ErrorMessage error={elsewhere.error} />
           <Button variant="outline" disabled={elsewhere.isPending} onClick={() => elsewhere.mutate()}>

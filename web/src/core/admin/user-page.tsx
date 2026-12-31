@@ -15,8 +15,7 @@ export function UserPage({ id }: { id: string }) {
   if (!user.data) {
     return user.error ? <ErrorMessage error={user.error} /> : <p>Loading…</p>;
   }
-  const { name, email, isAddressChecked, isBlocked, isAdmin, isAdminBySso, hasPassword, hasSso, sessions, teams, createdAt } = user.data;
-  const ways = [hasPassword && "a password", hasSso && "single sign-on"].filter(Boolean).join(" and ");
+  const { name, email, isAddressChecked, isBlocked, isAdmin, isAdminBySso, hasPassword, sessions, teams, createdAt } = user.data;
   return (
     <>
       <h1 className="text-2xl font-semibold wrap-anywhere">{name || email}</h1>
@@ -29,12 +28,12 @@ export function UserPage({ id }: { id: string }) {
             </p>
           )}
           <p>
-            {isBlocked ? "Blocked" : `Signs in with ${ways || "nothing"}`}, since {new Date(createdAt).toLocaleDateString()}, signed in at {sessions}{" "}
+            {isBlocked ? "Blocked" : `Signs in with ${hasPassword ? "a password" : "single sign-on"}`}, since {new Date(createdAt).toLocaleDateString()}, signed in at {sessions}{" "}
             {sessions === 1 ? "place" : "places"}.
           </p>
           <p>
             {isAdmin ? "Administrator" : "Not an administrator"}
-            {isAdminBySso && ", because single sign-on says so. That can only change there"}.
+            {isAdminBySso && ", because single sign-on says so. Change it there too, or it comes back at the next sign-in"}.
           </p>
           <p className="text-muted-foreground text-sm">Number: {id}</p>
         </div>
@@ -69,6 +68,9 @@ function Actions({ user }: { user: Schemas["UserDetails"] }) {
   const rights = `Make ${user.name} (${user.email}) administrator? An administrator can block everybody and give these rights to others.${
     user.isAddressChecked ? "" : " Nobody checked this address!"
   }`;
+  const removing = `Take the rights of ${user.name} away? This also signs them out everywhere.${
+    user.isAdminBySso ? " They come back at the next sign-in when single sign-on still says so." : ""
+  }`;
   const button = (label: string, question: string, action: () => Promise<unknown>) => (
     <Button variant="outline" disabled={act.isPending} onClick={() => window.confirm(question) && act.mutate(action)}>
       {label}
@@ -85,8 +87,8 @@ function Actions({ user }: { user: Schemas["UserDetails"] }) {
           button("Sign out everywhere", `Sign ${user.name} out on every device?`, () => unwrap(api.DELETE("/api/v1/admin/users/{id}/sessions", params)))}
         {!user.isAdmin && !user.isBlocked &&
           button("Make administrator", rights, () => unwrap(api.PUT("/api/v1/admin/users/{id}/administrator", params)))}
-        {user.isAdmin && !user.isAdminBySso &&
-          button("Take administrator rights away", `Take the rights of ${user.name} away?`, () =>
+        {user.isAdmin &&
+          button("Take administrator rights away", removing, () =>
             unwrap(api.DELETE("/api/v1/admin/users/{id}/administrator", params)),
           )}
       </div>

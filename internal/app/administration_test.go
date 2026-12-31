@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,9 +42,6 @@ func TestBlock(t *testing.T) {
 	app.Owner.Want(http.StatusNoContent, "POST", "invitations", invite("nora@example.com", "member"), nil)
 	received := app.Mail.Wait("nora@example.com", 3).Token()
 	worker, _ := enterWithSSO(t, app, service, "worker")
-	var me api.Me
-	worker.Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
-	worker.UserID = me.Id
 
 	for _, person := range []apptest.Person{nora, worker} {
 		app.Admin.Want(http.StatusNoContent, "PUT", admin(person, "/block"), "", nil)
@@ -71,7 +69,9 @@ func TestBlock(t *testing.T) {
 	}
 	app.Visitor.Want(http.StatusConflict, "POST", "/api/v1/invitation/new-account", body("token", received, "name", "Nora", "password", password), nil)
 	app.Visitor.Want(http.StatusNoContent, "POST", newAccount, body("email", "worker@work.example"), nil)
-	app.Visitor.Want(http.StatusForbidden, "POST", useNew, body("token", app.Mail.Wait("worker@work.example", 1).Token(), "name", "Worker", "password", password), nil)
+	if email := app.Mail.Wait("worker@work.example", 1); email.Token() != "" {
+		t.Errorf("somebody who is blocked gets a link for a new account: %s", email.Body)
+	}
 
 	app.Admin.Want(http.StatusNoContent, "DELETE", admin(nora, "/block"), "", nil)
 	back := app.Visitor.Enter(signIn, body("email", "nora@example.com", "password", password))
@@ -156,9 +156,6 @@ func TestBlockedAtTheSameMoment(t *testing.T) {
 		})
 	}
 	// The same, but at any moment, and with single sign-on too.
-	var me api.Me
-	worker.Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
-	worker.UserID = me.Id
 	for i := range 8 {
 		started := app.Visitor.Visit("GET", "/auth/login")
 		together(2, func(n int) int {
@@ -181,7 +178,7 @@ func TestAdministratorsOnlyManageAccounts(t *testing.T) {
 	nora := register(app, "nora@example.com")
 	var found api.UserDetails
 	app.Admin.Want(http.StatusOK, "GET", admin(nora, ""), "", &found)
-	if !found.HasPassword || found.HasSso || !found.IsAddressChecked || found.Sessions != 1 || len(found.Teams) != 1 || found.IsAdmin {
+	if !found.HasPassword || !found.IsAddressChecked || found.Sessions != 1 || len(found.Teams) != 1 || found.IsAdmin {
 		t.Errorf("got %+v", found)
 	}
 	// The address of somebody else, typed at a careless sign-in service.
@@ -197,7 +194,6 @@ func TestAdministratorsOnlyManageAccounts(t *testing.T) {
 	if !found.IsAdminBySso {
 		t.Errorf("got %+v, want rights from single sign-on", found)
 	}
-	nora.Want(http.StatusConflict, "DELETE", admin(app.Admin, "/administrator"), "", nil)
 	nora.Want(http.StatusNoContent, "DELETE", admin(app.Admin, "/sessions"), "", nil)
 	app.Admin.Want(http.StatusUnauthorized, "GET", "/api/v1/me", "", nil)
 	app.Admin.Want(http.StatusUnauthorized, "PUT", admin(nora, "/block"), "", nil)
@@ -236,38 +232,216 @@ func TestLastAdministrator(t *testing.T) {
 	app.Admin.Want(http.StatusNoContent, "PUT", admin(app.Owner, "/block"), "", nil)
 }
 
-// Without single sign-on, this person still has a password, but no rights.
-func TestLastAdministratorDisconnects(t *testing.T) {
+// What the sign-in service said about rights counts until it says something else, and only while the
+// app uses that service for it.
+func TestRightsFromTheSignInService(t *testing.T) {
 	app, service := ssoApp(t, teams.Welcome{})
-	app.StartJobs()
-	change(t, app, "UPDATE identities SET is_admin = false")
-	nora := register(app, "nora@example.com")
-	service.IDToken["groups"] = []string{"admins"}
-	address, cookies := nora.Start(account + "/sso")
-	back(t, service, nora, address, "nora", cookies)
-	nora.Want(http.StatusNoContent, "PUT", account+"/sso", "", nil)
-	nora.Want(http.StatusConflict, "DELETE", account+"/sso", "", nil)
-	grant(t, app, app.Owner)
-	nora.Want(http.StatusNoContent, "DELETE", account+"/sso", "", nil)
+	isAdmin := func(person apptest.Person) bool {
+		t.Helper()
+		var me api.Me
+		person.Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
+		return me.IsAdmin
+	}
+	groups := func(names ...string) { service.IDToken["groups"] = names }
+	groups("admins")
+	nora, _ := enterWithSSO(t, app, service, "nora")
+	eve, _ := enterWithSSO(t, app, service, "eve")
+	if !isAdmin(nora) || !isAdmin(eve) {
+		t.Fatal("the service says that they are administrator")
+	}
+
+	// Showing again who you are is also news about your rights, even when it is not enough as a proof.
+	groups("staff")
+	if proof(t, service, nora, "nora"); isAdmin(nora) {
+		t.Error("the rights are still there after a proof without them")
+	}
+	service.IDToken["auth_time"] = time.Now().Add(-time.Hour).Unix()
+	if proof(t, service, eve, "eve"); isAdmin(eve) {
+		t.Error("the rights are still there after a proof that was refused")
+	}
+	service.IDToken["auth_time"] = time.Now().Unix()
+
+	// With other settings, the same record says nothing.
+	groups("admins")
+	nora, _ = enterWithSSO(t, app, service, "nora")
+	same := apptest.Everything
+	same.Issuer = service.URL
+	other, off, without := same, same, same
+	other.Issuer, off.SSO, without.AdminValue = "https://new.example.com", false, ""
+	for name, test := range map[string]struct {
+		config auth.Config
+		want   bool
+	}{"the same": {same, true}, "another service": {other, false}, "no single sign-on": {off, false}, "no value for administrators": {without, false}} {
+		handler := restarted(t, app, test.config, teams.Welcome{})
+		if got := isAdmin(nora.With(handler)); got != test.want {
+			t.Errorf("%s: got %v, want %v", name, got, test.want)
+		}
+		// Somebody with rights of the app sees the same on the pages.
+		grant(t, app, app.Owner)
+		var found api.UserDetails
+		app.Owner.With(handler).Want(http.StatusOK, "GET", admin(nora, ""), "", &found)
+		var list api.UserTable
+		app.Owner.With(handler).Want(http.StatusOK, "GET", "/api/v1/admin/users?search="+nora.UserID.String(), "", &list)
+		if found.IsAdmin != test.want || found.IsAdminBySso != test.want || list.Users[0].IsAdmin != test.want {
+			t.Errorf("%s: got %+v and %+v", name, found, list.Users[0])
+		}
+	}
+
+	// Taking them away here works at once, and until the service says it again.
+	for name, revoke := range map[string]func(){
+		"by an administrator": func() { app.Owner.Want(http.StatusNoContent, "DELETE", admin(nora, "/administrator"), "", nil) },
+		"on the server": func() {
+			inCore(t, app, func(tx db.Tx) error { return auth.RemoveAdministrator(t.Context(), tx, nora.UserID) })
+		},
+	} {
+		groups("admins")
+		nora, _ = enterWithSSO(t, app, service, "nora")
+		grant(t, app, nora)
+		revoke()
+		nora.Want(http.StatusUnauthorized, "GET", "/api/v1/me", "", nil)
+		if isAdmin(signedIn(t, app, nora.UserID)) {
+			t.Errorf("%s: the rights are still there", name)
+		}
+	}
+	if again, _ := enterWithSSO(t, app, service, "nora"); !isAdmin(again) {
+		t.Error("the service says it again, but the rights are not back")
+	}
 }
 
-// Somebody signs in at the moment that an administrator ends their sessions.
-func TestSessionThatStartsWhileTheOthersEnd(t *testing.T) {
+// Somebody who cannot sign in any more, or has rights only according to a service that the app does
+// not use, cannot help when the last administrator goes.
+func TestLastAdministratorWithAnotherService(t *testing.T) {
 	app := apptest.New(t)
-	var token string
+	goes := func(want int) {
+		t.Helper()
+		app.Admin.Want(want, "DELETE", admin(app.Admin, "/administrator"), "", nil)
+	}
+	change(t, app, "UPDATE identities SET is_admin = true, issuer = 'old' WHERE subject = 'manager'")
+	grant(t, app, app.Manager)
+	goes(http.StatusConflict)
+	change(t, app, "DELETE FROM administrators")
+	change(t, app, "UPDATE identities SET issuer = 'test'")
+	goes(http.StatusNoContent)
+}
+
+// With one team for everybody, only an administrator makes another. Here somebody loses these rights
+// a moment earlier.
+func TestTeamOfSomebodyWhoWasAdministrator(t *testing.T) {
+	t.Setenv("NEW_USERS", "shared-team")
+	app := apptest.NewWith(t, apptest.Everything, teams.LoadConfig(config.NewEnv()))
+	create := func() int { return app.Admin.Send("POST", "/api/v1/teams", body("name", "Another"), nil) }
+	if got := create(); got != http.StatusCreated {
+		t.Fatalf("got status %d for an administrator", got)
+	}
 	answer := make(chan int, 1)
-	inCore(t, app, func(tx db.Tx) (err error) {
-		if token, err = auth.CreateSession(t.Context(), tx, app.Member.UserID, time.Hour, time.Now(), ""); err != nil {
+	inCore(t, app, func(tx db.Tx) error {
+		if err := users.RemoveAdministrator(t.Context(), tx, app.Admin.UserID); err != nil {
 			return err
 		}
-		go func() { answer <- app.Admin.Send("DELETE", admin(app.Member, "/sessions"), "", nil) }()
+		go func() { answer <- create() }()
 		time.Sleep(300 * time.Millisecond)
 		return nil
 	})
-	if got := <-answer; got != http.StatusNoContent {
-		t.Errorf("got status %d", got)
+	if got := <-answer; got != http.StatusForbidden {
+		t.Errorf("got status %d, want 403", got)
 	}
-	app.Visitor.At(&http.Cookie{Value: token}).Want(http.StatusUnauthorized, "GET", "/api/v1/me", "", nil)
+}
+
+// Somebody who is blocked gets no second account with the same address, whichever way they try.
+func TestAddressOfSomebodyWhoIsBlocked(t *testing.T) {
+	app, service := ssoApp(t, teams.Welcome{})
+	app.StartJobs()
+	const address = "worker@work.example"
+	nora := register(app, "nora@example.com")
+	blocked, _ := enterWithSSO(t, app, service, "worker")
+	nora.Want(http.StatusNoContent, "POST", account+"/address", body("email", address), nil)
+	toChange := app.Mail.Wait(address, 1).Token()
+	app.Owner.Want(http.StatusNoContent, "POST", "invitations", invite(address, "member"), nil)
+	invitation := app.Mail.Wait(address, 2).Token()
+	app.Visitor.Want(http.StatusNoContent, "POST", newAccount, body("email", address), nil)
+	toSignUp := app.Mail.Wait(address, 3).Token()
+
+	enter := func(subject, email string) int {
+		started := app.Visitor.Visit("GET", "/auth/login")
+		return backAs(t, service, app.Visitor, started.Header.Get("Location"), subject, email, started.Cookies()).StatusCode
+	}
+	ways := map[string]func() int{
+		"a second account at the sign-in service": func() int { return enter("second", address) },
+		"another address":                         func() int { return nora.Send("PUT", account+"/address", body("token", toChange), nil) },
+		"a new account": func() int {
+			return app.Visitor.Send("POST", useNew, body("token", toSignUp, "name", "Worker", "password", password), nil)
+		},
+		"an invitation": func() int {
+			return app.Visitor.Send("POST", "/api/v1/invitation/new-account", body("token", invitation, "name", "Worker", "password", password), nil)
+		},
+	}
+	// The administrator is a moment earlier, and all of them must wait for that.
+	answers := make(chan string, len(ways))
+	inCore(t, app, func(tx db.Tx) error {
+		if err := auth.Block(t.Context(), tx, blocked.UserID); err != nil {
+			return err
+		}
+		for name, use := range ways {
+			go func() { answers <- fmt.Sprintf("%s: %d", name, use()) }()
+		}
+		select {
+		case early := <-answers:
+			return errors.New("did not wait: " + early)
+		case <-time.After(time.Second):
+			return nil
+		}
+	})
+	for range ways {
+		if got := <-answers; !strings.HasSuffix(got, ": 403") {
+			t.Errorf("got %s, want 403", got)
+		}
+	}
+	for name, use := range ways {
+		if got := use(); got != http.StatusForbidden {
+			t.Errorf("%s: got status %d later, want 403", name, got)
+		}
+	}
+	// Somebody who takes the address at the sign-in service.
+	if first, second := enter("third", "third@work.example"), enter("third", address); first != http.StatusSeeOther || second != http.StatusForbidden {
+		t.Errorf("somebody who takes the address there: got status %d and %d", first, second)
+	}
+	// The email tells the reader, and only them.
+	nora.Want(http.StatusNoContent, "POST", account+"/address", body("email", address), nil)
+	if email := app.Mail.Wait(address, 4); email.Token() != "" || !strings.Contains(email.Body, "blocked") {
+		t.Errorf("got email %q", email.Body)
+	}
+}
+
+// Somebody signs in at the moment that an administrator, or a command on the server, ends their sessions.
+func TestSessionThatStartsWhileTheOthersEnd(t *testing.T) {
+	app := apptest.New(t)
+	for name, end := range map[string]func() int{
+		"administrator": func() int { return app.Admin.Send("DELETE", admin(app.Member, "/sessions"), "", nil) },
+		"command": func() int {
+			inCore(t, app, func(tx db.Tx) error {
+				_, err := auth.DeleteUserSessions(t.Context(), tx, app.Member.UserID)
+				return err
+			})
+			return http.StatusNoContent
+		},
+	} {
+		var token string
+		answer := make(chan int, 1)
+		inCore(t, app, func(tx db.Tx) (err error) {
+			if token, err = auth.CreateSession(t.Context(), tx, app.Member.UserID, time.Hour, time.Now(), ""); err != nil {
+				return err
+			}
+			go func() { answer <- end() }()
+			time.Sleep(300 * time.Millisecond)
+			return nil
+		})
+		if got := <-answer; got != http.StatusNoContent {
+			t.Errorf("%s: got status %d", name, got)
+		}
+		if got := app.Visitor.At(&http.Cookie{Value: token}).Send("GET", "/api/v1/me", "", nil); got != http.StatusUnauthorized {
+			t.Errorf("%s: the new session still works: status %d", name, got)
+		}
+	}
 }
 
 // Two administrators take each other's rights or account away, or their own, at the same moment.
@@ -304,8 +478,8 @@ func TestTwoAdministratorsAtTheSameMoment(t *testing.T) {
 
 func TestManyUsers(t *testing.T) {
 	app := apptest.New(t)
-	change(t, app, `INSERT INTO users (id, email, name, created_at, updated_at)
-		SELECT gen_random_uuid(), 'person' || n || '@example.com', 'Person ' || lpad(n::text, 5, '0'), now(), now() FROM generate_series(1, 10000) AS n`)
+	change(t, app, `INSERT INTO users (id, email, name, signs_in_with, created_at, updated_at)
+		SELECT gen_random_uuid(), 'person' || n || '@example.com', 'Person ' || lpad(n::text, 5, '0'), 'password', now(), now() FROM generate_series(1, 10000) AS n`)
 	list := func(query string) api.UserTable {
 		t.Helper()
 		var found api.UserTable

@@ -62,7 +62,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AddressConfirmation'
+              $ref: '#/components/schemas/LinkToken'
       x-needs: email
       x-access: user
   /api/v1/account/address/link:
@@ -159,21 +159,6 @@ paths:
               $ref: '#/components/schemas/PasswordChange'
       x-needs: email
       x-access: user
-    delete:
-      operationId: AccountApi_removePassword
-      description: From then on, only single sign-on works.
-      parameters: []
-      responses:
-        '204':
-          description: 'There is no content to send for this request, but the headers may be useful. '
-        default:
-          description: An unexpected error response.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-      x-needs: both
-      x-access: user
   /api/v1/account/proof/password:
     post:
       operationId: AccountApi_proveWithPassword
@@ -255,61 +240,6 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
-      x-access: user
-  /api/v1/account/sso:
-    post:
-      operationId: AccountApi_connect
-      description: Starts connecting an account of single sign-on.
-      parameters: []
-      responses:
-        '200':
-          description: The request has succeeded.
-          headers:
-            Set-Cookie:
-              required: true
-              schema:
-                type: string
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GoToSignIn'
-        default:
-          description: An unexpected error response.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-      x-needs: both
-      x-access: user
-    put:
-      operationId: AccountApi_confirmConnection
-      description: Says yes to the account that waits.
-      parameters: []
-      responses:
-        '204':
-          description: 'There is no content to send for this request, but the headers may be useful. '
-        default:
-          description: An unexpected error response.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-      x-needs: both
-      x-access: user
-    delete:
-      operationId: AccountApi_disconnect
-      description: From then on, only the password works.
-      parameters: []
-      responses:
-        '204':
-          description: 'There is no content to send for this request, but the headers may be useful. '
-        default:
-          description: An unexpected error response.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-      x-needs: both
       x-access: user
   /api/v1/admin/teams:
     get:
@@ -1186,7 +1116,6 @@ components:
         - name
         - email
         - hasPassword
-        - hasSso
         - isProven
         - teams
         - sessions
@@ -1197,16 +1126,10 @@ components:
           type: string
         hasPassword:
           type: boolean
-          description: Without a password, the sign-in service decides about the name and the address.
-        hasSso:
-          type: boolean
-          description: Whether an account of single sign-on belongs to this one.
+          description: Otherwise with single sign-on. Then the sign-in service decides about the name and the address.
         isProven:
           type: boolean
           description: Whether this session may now do what needs a recent sign-in.
-        waiting:
-          type: string
-          description: An account of single sign-on that waits for a yes to connect it.
         teams:
           type: array
           items:
@@ -1246,17 +1169,6 @@ components:
           $ref: '#/components/schemas/Role'
         afterDeletion:
           $ref: '#/components/schemas/AfterDeletion'
-      additionalProperties: false
-    AddressConfirmation:
-      type: object
-      required:
-        - token
-      properties:
-        token:
-          type: string
-          maxLength: 100
-        password:
-          $ref: '#/components/schemas/NewPassword'
       additionalProperties: false
     AfterDeletion:
       type: string
@@ -1563,7 +1475,6 @@ components:
       enum:
         - email
         - sso
-        - both
         - sharedTeam
         - signUp
         - mail
@@ -1589,13 +1500,9 @@ components:
       type: object
       required:
         - email
-        - needsPassword
       properties:
         email:
           type: string
-        needsPassword:
-          type: boolean
-          description: An account without a password gets one, together with this address.
       additionalProperties: false
     NewInvitation:
       type: object
@@ -1876,7 +1783,6 @@ components:
         - createdAt
         - isAddressChecked
         - hasPassword
-        - hasSso
         - isAdminBySso
         - sessions
         - teams
@@ -1900,11 +1806,10 @@ components:
           description: False when the sign-in service does not say that it checked the address. It can be of somebody else.
         hasPassword:
           type: boolean
-        hasSso:
-          type: boolean
+          description: Otherwise with single sign-on.
         isAdminBySso:
           type: boolean
-          description: These rights can change only at the sign-in service.
+          description: The sign-in service says so. When it still does at the next sign-in, these rights come back.
         sessions:
           type: integer
           format: int32

@@ -102,8 +102,10 @@ func TestQueriesReachOnlyTheirTeam(t *testing.T) {
 func TestTeamSeesNoSecrets(t *testing.T) {
 	database, a, _ := twoTeams(t)
 	for table, insert := range map[string]string{
-		"identities":     "", // testdb.NewUser makes one
-		"passwords":      "INSERT INTO passwords SELECT id, lower(email), 'hash', now() FROM users",
+		"identities": "", // testdb.NewUser makes one
+		"passwords": `WITH people AS (INSERT INTO users (id, email, name, signs_in_with, created_at, updated_at)
+			SELECT gen_random_uuid(), email, name, 'password', now(), now() FROM users RETURNING *)
+			INSERT INTO passwords SELECT id, lower(email), 'hash', now() FROM people`,
 		"administrators": "INSERT INTO administrators SELECT id, now() FROM users",
 		"sessions":       "INSERT INTO sessions SELECT uuid_send(id), id, now(), now(), now() FROM users",
 		"email_links":    "INSERT INTO email_links SELECT id, lower(email), 'reset', uuid_send(id), now() FROM users",

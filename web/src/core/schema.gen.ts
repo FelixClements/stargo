@@ -97,8 +97,7 @@ export interface paths {
         /** @description Ends all other sessions. */
         put: operations["AccountApi_changePassword"];
         post?: never;
-        /** @description From then on, only single sign-on works. */
-        delete: operations["AccountApi_removePassword"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -166,25 +165,6 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["AccountApi_endSession"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/account/sso": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** @description Says yes to the account that waits. */
-        put: operations["AccountApi_confirmConnection"];
-        /** @description Starts connecting an account of single sign-on. */
-        post: operations["AccountApi_connect"];
-        /** @description From then on, only the password works. */
-        delete: operations["AccountApi_disconnect"];
         options?: never;
         head?: never;
         patch?: never;
@@ -638,14 +618,10 @@ export interface components {
         Account: {
             name: string;
             email: string;
-            /** @description Without a password, the sign-in service decides about the name and the address. */
+            /** @description Otherwise with single sign-on. Then the sign-in service decides about the name and the address. */
             hasPassword: boolean;
-            /** @description Whether an account of single sign-on belongs to this one. */
-            hasSso: boolean;
             /** @description Whether this session may now do what needs a recent sign-in. */
             isProven: boolean;
-            /** @description An account of single sign-on that waits for a yes to connect it. */
-            waiting?: string;
             teams: components["schemas"]["AccountTeam"][];
             /** @description The one that was used last comes first. */
             sessions: components["schemas"]["Session"][];
@@ -660,10 +636,6 @@ export interface components {
             name: string;
             role: components["schemas"]["Role"];
             afterDeletion: components["schemas"]["AfterDeletion"];
-        };
-        AddressConfirmation: {
-            token: string;
-            password?: components["schemas"]["NewPassword"];
         };
         /**
          * @description What happens to a team when the account of this person is deleted.
@@ -800,7 +772,7 @@ export interface components {
          * @description What an app can have switched off. See SIGN_IN, SIGN_UP, NEW_USERS and SMTP_HOST in .env.example.
          * @enum {string}
          */
-        Needs: "email" | "sso" | "both" | "sharedTeam" | "signUp" | "mail";
+        Needs: "email" | "sso" | "sharedTeam" | "signUp" | "mail";
         NewAccount: {
             token: string;
             password: components["schemas"]["NewPassword"];
@@ -808,8 +780,6 @@ export interface components {
         };
         NewAddress: {
             email: string;
-            /** @description An account without a password gets one, together with this address. */
-            needsPassword: boolean;
         };
         NewInvitation: {
             email: string;
@@ -938,9 +908,9 @@ export interface components {
             createdAt: string;
             /** @description False when the sign-in service does not say that it checked the address. It can be of somebody else. */
             isAddressChecked: boolean;
+            /** @description Otherwise with single sign-on. */
             hasPassword: boolean;
-            hasSso: boolean;
-            /** @description These rights can change only at the sign-in service. */
+            /** @description The sign-in service says so. When it still does at the next sign-in, these rights come back. */
             isAdminBySso: boolean;
             /**
              * Format: int32
@@ -1024,7 +994,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AddressConfirmation"];
+                "application/json": components["schemas"]["LinkToken"];
             };
         };
         responses: {
@@ -1204,33 +1174,6 @@ export interface operations {
             };
         };
     };
-    AccountApi_removePassword: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description There is no content to send for this request, but the headers may be useful. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An unexpected error response. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
     AccountApi_proveWithPassword: {
         parameters: {
             query?: never;
@@ -1326,90 +1269,6 @@ export interface operations {
             path: {
                 id: string;
             };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description There is no content to send for this request, but the headers may be useful. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An unexpected error response. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    AccountApi_confirmConnection: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description There is no content to send for this request, but the headers may be useful. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An unexpected error response. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    AccountApi_connect: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The request has succeeded. */
-            200: {
-                headers: {
-                    "Set-Cookie": string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GoToSignIn"];
-                };
-            };
-            /** @description An unexpected error response. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    AccountApi_disconnect: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
             cookie?: never;
         };
         requestBody?: never;

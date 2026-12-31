@@ -52,7 +52,10 @@ type Person struct {
 }
 
 // Everything is an app with every way to sign in.
-var Everything = auth.Config{SSO: true, Email: true, SignUp: true, Mail: true, SSOSession: time.Hour, EmailSession: time.Hour}
+var Everything = auth.Config{
+	SSO: true, Issuer: testdb.Issuer, AdminClaim: "groups", AdminValue: "admins",
+	Email: true, SignUp: true, Mail: true, SSOSession: time.Hour, EmailSession: time.Hour,
+}
 
 func New(t *testing.T) App { return NewWith(t, Everything, teams.Welcome{}) }
 

@@ -2,17 +2,14 @@ package auth
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/internal/queries"
 	"example.com/myapp/internal/core/members"
-	"example.com/myapp/internal/core/problem"
 	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/users"
 	"example.com/myapp/internal/gen/api"
@@ -36,6 +33,16 @@ func Block(ctx context.Context, tx db.Tx, userID uuid.UUID) error {
 	return members.WithdrawAll(ctx, tx, userID)
 }
 
+// RemoveAdministrator also ends the sessions, so the provider of single sign-on has to say again
+// whether this person is administrator.
+func RemoveAdministrator(ctx context.Context, tx db.Tx, userID uuid.UUID) error {
+	if err := users.RemoveAdministrator(ctx, tx, userID); err != nil {
+		return err
+	}
+	_, err := DeleteUserSessions(ctx, tx, userID)
+	return err
+}
+
 // administer runs fn for an administrator who showed not long ago who they are, and who still has
 // these rights: somebody may just have taken them away. All such changes take turns.
 func (a *Auth) administer(ctx context.Context, fn func(tx db.Tx) error) error {
@@ -46,9 +53,9 @@ func (a *Auth) administer(ctx context.Context, fn func(tx db.Tx) error) error {
 		if err := a.checkProof(ctx, tx); err != nil {
 			return none{}, err
 		}
-		if rights, err := users.RightsOf(ctx, tx, users.Current(ctx).UserID); err != nil {
+		if isAdmin, err := users.Current(ctx).StillAdmin(ctx, tx); err != nil {
 			return none{}, err
-		} else if rights == (users.Rights{}) {
+		} else if !isAdmin {
 			return none{}, teams.ErrNotAllowed
 		}
 		return none{}, fn(tx)
@@ -64,7 +71,7 @@ func (a *Auth) UsersApiList(ctx context.Context, request api.UsersApiListRequest
 		if err != nil {
 			return api.UsersApiList200JSONResponse{}, fmt.Errorf("count users: %w", err)
 		}
-		rows, err := q.ListUsers(ctx, queries.ListUsersParams{Search: search, MaxRows: limit, SkipRows: offset})
+		rows, err := q.ListUsers(ctx, queries.ListUsersParams{Search: search, Issuer: a.ways().Issuer, AdminBySso: a.ways().AdminBySSO, MaxRows: limit, SkipRows: offset})
 		if err != nil {
 			return api.UsersApiList200JSONResponse{}, fmt.Errorf("list users: %w", err)
 		}
@@ -93,7 +100,7 @@ func (a *Auth) UsersApiGet(ctx context.Context, request api.UsersApiGetRequestOb
 		if err := db.Found(err, "get user"); err != nil {
 			return none, err
 		}
-		rights, err := users.RightsOf(ctx, tx, request.Id)
+		rights, err := users.RightsOf(ctx, tx, request.Id, a.ways())
 		if err != nil {
 			return none, err
 		}
@@ -105,7 +112,7 @@ func (a *Auth) UsersApiGet(ctx context.Context, request api.UsersApiGetRequestOb
 		return api.UsersApiGet200JSONResponse{
 			Id: user.ID, Name: user.Name, Email: user.Email, CreatedAt: user.CreatedAt, IsBlocked: user.BlockedAt != nil,
 			IsAdmin: rights != users.Rights{}, IsAdminBySso: rights.OfSSO, IsAddressChecked: isChecked,
-			HasPassword: user.HasPassword, HasSso: user.HasSso, Sessions: user.Sessions, Teams: own,
+			HasPassword: user.SignsInWith == users.WithPassword, Sessions: user.Sessions, Teams: own,
 		}, err
 	})
 }
@@ -151,18 +158,10 @@ func (a *Auth) UsersApiMakeAdministrator(ctx context.Context, request api.UsersA
 
 func (a *Auth) UsersApiRemoveAdministrator(ctx context.Context, request api.UsersApiRemoveAdministratorRequestObject) (api.UsersApiRemoveAdministratorResponseObject, error) {
 	err := a.administer(ctx, func(tx db.Tx) error {
-		if _, err := users.Get(ctx, tx, request.Id); err != nil {
-			return err
-		}
-		if rights, err := users.RightsOf(ctx, tx, request.Id); err != nil {
-			return err
-		} else if !rights.OfApp && rights.OfSSO {
-			return problem.New(http.StatusConflict, "rights_from_sso", "These rights come from single sign-on. Take them away at the sign-in service. That works from the next sign-in, so also end the sessions here.")
-		}
 		if err := a.keepAdministrator(ctx, tx, request.Id); err != nil {
 			return err
 		}
-		return users.RemoveAdministrator(ctx, tx, request.Id)
+		return RemoveAdministrator(ctx, tx, request.Id)
 	})
 	if err != nil {
 		return nil, err
@@ -173,10 +172,6 @@ func (a *Auth) UsersApiRemoveAdministrator(ctx context.Context, request api.User
 
 func (a *Auth) UsersApiEndSessions(ctx context.Context, request api.UsersApiEndSessionsRequestObject) (api.UsersApiEndSessionsResponseObject, error) {
 	err := a.administer(ctx, func(tx db.Tx) error {
-		// A sign-in that is almost done must not escape.
-		if err := users.HoldForChange(ctx, tx, request.Id); err != nil && !errors.Is(err, users.ErrBlocked) {
-			return err
-		}
 		_, err := DeleteUserSessions(ctx, tx, request.Id)
 		return err
 	})

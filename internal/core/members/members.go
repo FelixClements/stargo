@@ -60,6 +60,12 @@ func (h Api) TeamsApiCreate(ctx context.Context, request api.TeamsApiCreateReque
 		if err := users.Hold(ctx, tx, user.UserID); err != nil {
 			return uuid.Nil, err
 		}
+		// Somebody may just have taken the rights of an administrator away.
+		if isAdmin, err := user.StillAdmin(ctx, tx); err != nil {
+			return uuid.Nil, err
+		} else if !h.Welcome.MayCreate(isAdmin) {
+			return uuid.Nil, teams.ErrNotAllowed
+		}
 		if err := limits.CountIn(ctx, tx, newTeams.By(user.UserID.String())); err != nil {
 			return uuid.Nil, err
 		}

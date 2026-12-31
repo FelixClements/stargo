@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -52,9 +53,25 @@ func refuseBlocked(isBlocked bool, err error) error {
 	return db.Found(err, "hold user")
 }
 
-// Block keeps somebody out from now on. Use auth.Block, which also ends what is still open.
+// Block keeps somebody out from now on. Use auth.Block, which also ends what is still open. It locks
+// the address too, so nobody can make an account with it at this moment.
 func Block(ctx context.Context, tx db.Tx, id uuid.UUID) error {
-	_, err := queries.New(tx).BlockUser(ctx, queries.BlockUserParams{ID: id, Now: new(db.Now())})
+	address, err := AddressOf(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if err := Lock(ctx, tx, address); err != nil {
+		return err
+	}
+	if err := HoldForChange(ctx, tx, id); err != nil && !errors.Is(err, ErrBlocked) {
+		return err
+	}
+	if now, err := AddressOf(ctx, tx, id); err != nil {
+		return err
+	} else if now != address {
+		return problem.New(http.StatusConflict, "changed", "The address of this person changed at this moment. Try again.")
+	}
+	_, err = queries.New(tx).BlockUser(ctx, queries.BlockUserParams{ID: id, Now: new(db.Now())})
 	return db.Found(err, "block user")
 }
 
@@ -63,8 +80,13 @@ func Unblock(ctx context.Context, tx db.Tx, id uuid.UUID) error {
 	return db.Found(err, "unblock user")
 }
 
-// Ways tells how people can sign in to this app now.
-type Ways struct{ Password, SSO bool }
+// Ways tells how people can sign in to this app now. What a provider said that the app does not use
+// any more, counts for nothing.
+type Ways struct {
+	Password   bool
+	Issuer     string // of single sign-on, or empty
+	AdminBySSO bool   // the provider decides who is administrator
+}
 
 // MakeAdministrator gives somebody the rights of an administrator of the app.
 func MakeAdministrator(ctx context.Context, tx db.Tx, id uuid.UUID) error {
@@ -77,9 +99,15 @@ func MakeAdministrator(ctx context.Context, tx db.Tx, id uuid.UUID) error {
 	return nil
 }
 
-// RemoveAdministrator takes the rights away that the app itself gave.
+// RemoveAdministrator takes away the rights that the app gave and those of single sign-on. The last
+// ones come back when the provider still says so at the next sign-in. Use auth.RemoveAdministrator,
+// which makes that sign-in necessary.
 func RemoveAdministrator(ctx context.Context, tx db.Tx, id uuid.UUID) error {
-	if err := queries.New(tx).RemoveAdministrator(ctx, id); err != nil {
+	if err := HoldForChange(ctx, tx, id); err != nil && !errors.Is(err, ErrBlocked) {
+		return err
+	}
+	q := queries.New(tx)
+	if err := errors.Join(q.RemoveAdministrator(ctx, id), q.ForgetAdminBySSO(ctx, id)); err != nil {
 		return fmt.Errorf("remove administrator: %w", err)
 	}
 	return nil
@@ -88,8 +116,8 @@ func RemoveAdministrator(ctx context.Context, tx db.Tx, id uuid.UUID) error {
 // Rights tells who gave somebody the rights of an administrator.
 type Rights struct{ OfApp, OfSSO bool }
 
-func RightsOf(ctx context.Context, tx db.Tx, id uuid.UUID) (Rights, error) {
-	rights, err := queries.New(tx).GetRights(ctx, id)
+func RightsOf(ctx context.Context, tx db.Tx, id uuid.UUID, ways Ways) (Rights, error) {
+	rights, err := queries.New(tx).GetRights(ctx, queries.GetRightsParams{UserID: id, AdminBySso: ways.AdminBySSO, Issuer: ways.Issuer})
 	if err != nil {
 		return Rights{}, fmt.Errorf("get rights: %w", err)
 	}
@@ -102,12 +130,12 @@ func RightsOf(ctx context.Context, tx db.Tx, id uuid.UUID) (Rights, error) {
 // Rights of single sign-on can be gone at the next sign-in. So they do not count when somebody goes
 // who has the rights of the app itself. When nobody has those, they do.
 func KeepAdministrator(ctx context.Context, tx db.Tx, id uuid.UUID, ways Ways) error {
-	rights, err := RightsOf(ctx, tx, id)
+	rights, err := RightsOf(ctx, tx, id, ways)
 	if err != nil || rights == (Rights{}) {
 		return err
 	}
 	others, err := queries.New(tx).HasOtherAdministrator(ctx, queries.HasOtherAdministratorParams{
-		UserID: id, OnlyOfApp: rights.OfApp, ByPassword: ways.Password, BySso: ways.SSO,
+		UserID: id, OnlyOfApp: rights.OfApp, ByPassword: ways.Password, Issuer: ways.Issuer, AdminBySso: ways.AdminBySSO,
 	})
 	if err != nil {
 		return fmt.Errorf("count administrators: %w", err)
@@ -119,46 +147,61 @@ func KeepAdministrator(ctx context.Context, tx db.Tx, id uuid.UUID, ways Ways) e
 	return nil
 }
 
-// ErrIdentityTaken is about an account of single sign-on. It never moves to another user.
-var ErrIdentityTaken = problem.New(http.StatusConflict, "sso_taken",
-	"This account of single sign-on already belongs to another account in this app. To connect it here, first delete that other account.")
-
-// OwnerOfIdentity returns whose account of single sign-on this is, or ErrNotFound.
-func OwnerOfIdentity(ctx context.Context, tx db.Tx, issuer, subject string) (uuid.UUID, error) {
-	id, err := queries.New(tx).GetOwnerOfIdentity(ctx, queries.GetOwnerOfIdentityParams{Issuer: issuer, Subject: subject})
-	return id, db.Found(err, "find identity")
+// AddressOf returns the address with which this account counts for others: the one of the password, or
+// the one of the provider when it can be compared.
+func AddressOf(ctx context.Context, tx db.Tx, id uuid.UUID) (string, error) {
+	address, err := queries.New(tx).GetAddressOf(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("get address of user: %w", err)
+	}
+	return address, nil
 }
 
-// Connect lets somebody also sign in with an account of single sign-on. Both must be proven.
-func Connect(ctx context.Context, tx db.Tx, identity queries.CreateIdentityParams) error {
-	count, err := queries.New(tx).CreateIdentity(ctx, identity)
-	if err == nil && count == 0 {
-		return ErrIdentityTaken
-	}
+// How somebody signs in.
+const (
+	WithPassword = "password"
+	WithSSO      = "sso"
+)
+
+var (
+	// ErrHasAccount is the answer to somebody who showed that this address is theirs.
+	ErrHasAccount = problem.New(http.StatusConflict, "has_account",
+		"This address already has an account. Sign in with that one, or choose a new password if you forgot it.")
+	errAddressBlocked = problem.New(http.StatusForbidden, "account_blocked",
+		"This address belongs to an account that is blocked. Ask the people who run this app.")
+)
+
+// UseOfAddress tells whether somebody signs in with an address and a password, and whether it belongs
+// to somebody who is blocked.
+type UseOfAddress struct{ HasPassword, IsBlocked bool }
+
+func FindUseOfAddress(ctx context.Context, tx db.Tx, address string) (UseOfAddress, error) {
+	use, err := queries.New(tx).GetUseOfAddress(ctx, address)
 	if err != nil {
-		return fmt.Errorf("connect identity: %w", err)
+		return UseOfAddress{}, fmt.Errorf("find use of address: %w", err)
+	}
+	return UseOfAddress(use), nil
+}
+
+// TakeAddress decides who may have an address, and lets others who want the same one wait for this
+// transaction. Whoever gets an address calls this: a new account, another address, and single sign-on.
+func TakeAddress(ctx context.Context, tx db.Tx, address, way string) error {
+	if err := Lock(ctx, tx, address); err != nil {
+		return err
+	}
+	use, err := FindUseOfAddress(ctx, tx, address)
+	switch {
+	case err != nil:
+		return err
+	case use.IsBlocked:
+		return errAddressBlocked
+	case use.HasPassword && way == WithPassword:
+		return ErrHasAccount
 	}
 	return nil
 }
 
-// Disconnect removes every account of single sign-on of this user.
-func Disconnect(ctx context.Context, tx db.Tx, id uuid.UUID) error {
-	if err := queries.New(tx).DeleteIdentities(ctx, id); err != nil {
-		return fmt.Errorf("disconnect identities: %w", err)
-	}
-	return nil
-}
-
-// HasIdentity tells whether somebody can come in through this provider.
-func HasIdentity(ctx context.Context, tx db.Tx, id uuid.UUID, issuer string) (bool, error) {
-	has, err := queries.New(tx).HasIdentity(ctx, queries.HasIdentityParams{UserID: id, Issuer: issuer})
-	if err != nil {
-		return false, fmt.Errorf("find identity of user: %w", err)
-	}
-	return has, nil
-}
-
-// OwnsAddress tells whether an address belongs to a user. The provider must say so when surely is true.
+// OwnsAddress tells whether the address of a user is really theirs. The provider must say so when surely is true.
 func OwnsAddress(ctx context.Context, tx db.Tx, user Person, surely bool) (bool, error) {
 	email, _ := CleanEmail(user.Email) // empty belongs to nobody
 	owners, err := withAddress(ctx, tx, email, surely)

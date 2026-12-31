@@ -473,26 +473,48 @@ def _(app):
 
 # --- Accounts. Each of these leaves out one step that protects them.
 
-ACCOUNT, ADMINISTRATION, CONNECT = (f"internal/core/auth/{name}.go" for name in ("account", "administration", "connect"))
+ACCOUNT, ADMINISTRATION, SSO, SSO_QUERIES = (f"internal/core/auth/{name}" for name in ("account.go", "administration.go", "oidc.go", "oidc.sql"))
+USERS, USERS_QUERIES, ACCESS = (f"internal/core/users/{name}" for name in ("users.go", "users.sql", "access.go"))
 PROOF = "\t\tif err := a.checkProof(ctx, tx); err != nil {\n\t\t\treturn none{}, err\n\t\t}\n"
 for name, test, path, old, new in [
     ("block that keeps the sessions", "BlockedAtTheSameMoment", ADMINISTRATION, "DeleteUserSessions(ctx, tx, userID)", "queries.New(tx).CountUsers(ctx, \"\")"),
-    ("block that does not wait for a sign-in", "BlockedAtTheSameMoment", "internal/core/users/users.sql", "WHERE id = @id FOR SHARE;", "WHERE id = @id;"),
-    ("new account for somebody who is blocked", "Block", "internal/core/users/users.go", "} else if isBlocked {", "} else if isBlocked && err != nil {"),
+    ("block that does not wait for a sign-in", "BlockedAtTheSameMoment", USERS_QUERIES, "WHERE id = @id FOR SHARE;", "WHERE id = @id;"),
+    ("address of somebody who is blocked", "AddressOfSomebodyWhoIsBlocked", ACCESS, "case use.IsBlocked:", "case use.IsBlocked && err != nil:"),
+    ("block that does not wait for a new account", "AddressOfSomebodyWhoIsBlocked", ACCESS, "Lock(ctx, tx, address); err != nil {\n\t\treturn err\n\t}\n\tif err := HoldForChange", "error(nil); err != nil {\n\t\treturn err\n\t}\n\tif err := HoldForChange"),
+    ("new account that does not wait for a block", "AddressOfSomebodyWhoIsBlocked", ACCESS, "\tif err := Lock(ctx, tx, address); err != nil {\n\t\treturn err\n\t}\n\tuse,", "\tuse,"),
     ("last administrator who steps down", "LastAdministrator", ADMINISTRATION, "return users.KeepAdministrator(ctx, tx, id, a.ways())", "return nil"),
-    ("administrators who remove each other", "TwoAdministratorsAtTheSameMoment", "internal/core/users/access.go", 'return Lock(ctx, tx, "accounts")', "return nil"),
+    ("administrators who remove each other", "TwoAdministratorsAtTheSameMoment", ACCESS, 'return Lock(ctx, tx, "accounts")', "return nil"),
     ("administrator with an old sign-in", "RecentSignIn", ADMINISTRATION, PROOF, ""),
     ("account changed with an old sign-in", "RecentSignIn", ACCOUNT, PROOF, ""),
-    ("old sign-in at the provider", "ProofFromTheSignInService", CONNECT, "if db.Now().After(provenAt.Add(provenLifetime)) {", "if db.Now().Before(provenAt) {"),
-    ("connecting in the browser of somebody else", "Connect", CONNECT, "current.UserID != started.User {", "len(current.TokenHash) == 0 {"),
-    ("connecting an account that has an owner", "Connect", "internal/core/users/users.sql", "@is_admin)\nON CONFLICT DO NOTHING;", "@is_admin)\nON CONFLICT (issuer, subject) DO UPDATE SET user_id = excluded.user_id;"),
-    ("account without a way to sign in", "Connect", ACCOUNT, "} else if !other {", "} else if !other && err != nil {"),
+    ("old sign-in at the provider", "ProofFromTheSignInService", SSO, "case db.Now().After(provenAt.Add(provenLifetime)):", "case db.Now().Before(provenAt):"),
+    ("start of a sign-in that the browser can change", "StartCannotBecomeAProof", SSO, 'errors.New("no sign-in cookie")\n\t}\n', """errors.New("no sign-in cookie")
+\t}
+\tif content, err := base64.RawURLEncoding.DecodeString(cookie.Value); err == nil {
+\t\tvar said queries.SignInStart
+\t\tif json.Unmarshal(content, &said) == nil {
+\t\t\treturn said, nil
+\t\t}
+\t}
+"""),
+    ("start of a sign-in that works twice", "StartCannotBecomeAProof", SSO_QUERIES, "DELETE FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now RETURNING *;", "SELECT * FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now;"),
+    ("proof in the session of somebody else", "StartCannotBecomeAProof", SSO, "case !bytes.Equal(current.TokenHash, started.SessionHash):", "case bytes.Equal(current.TokenHash, nil):"),
+    ("rights that stay after a proof without them", "RightsFromTheSignInService", USERS_QUERIES, "email_verified = @email_verified, is_admin = @is_admin WHERE", "email_verified = @email_verified, is_admin = is_admin AND @is_admin::boolean IS NOT NULL WHERE"),
+    ("rights from a sign-in service of before", "RightsFromTheSignInService", USERS_QUERIES, "identities.user_id = @user_id AND issuer = @issuer AND is_admin", "identities.user_id = @user_id AND @issuer::text IS NOT NULL AND is_admin"),
+    ("rights of single sign-on that nobody can take away", "RightsFromTheSignInService", ACCESS, "q.ForgetAdminBySSO(ctx, id)", "nil"),
     ("address confirmed by somebody else", "NewAddress", ACCOUNT, "if *link.UserID != users.Current(ctx).UserID {", "if *link.UserID == uuid.Nil {"),
-    ("address that already has an account", "OneAccountPerAddress|NewAddress", ACCOUNT, "} else if exists {", "} else if exists && err != nil {"),
-    ("invitations for an old address", "NewAddress", ACCOUNT, "ForgetAddress(ctx, tx, own.Email)", "ForgetAddress(ctx, tx, \"?\"+own.Email)"),
+    ("address that already has an account", "OneAccountPerAddress|NewAddress", ACCESS, "case use.HasPassword && way == WithPassword:", "case use.HasPassword && err != nil:"),
+    ("invitations for an old address", "NewAddress|DeletionEnds", ACCOUNT, "members.ForgetAddress(ctx, tx, address)", "members.ForgetAddress(ctx, tx, \"?\"+address)"),
     ("team that disappears without a yes", "Delet", "internal/core/teams/teams.go", "if !slices.Contains(agreed, team.ID) {", "if agreed == nil {"),
 ]:
     mistake(name, rf"FAIL.*Test({test})")(lambda app, path=path, old=old, new=new: app.replace(path, old, new))
+
+
+@mistake("link that is made after its check", r"FAIL.*TestLinkForAnAddress")
+def _(app):
+    save, count = "a.saveLink(ctx, tx, email, forAddress, &user.UserID)", "\t\treturn limits.CountIn(ctx, tx, emailLimits(ctx, email, forAddress)...)\n\t})\n"
+    app.replace(ACCOUNT, "\treturn api.AccountApiChangeAddress204Response{}, a.change(", "\terr = a.change(")
+    app.replace(ACCOUNT, f"\t\tif err := {save}; err != nil {{\n\t\t\treturn err\n\t\t}}\n{count}", f"{count}\tif err != nil {{\n\t\treturn nil, err\n\t}}\n\tuser := users.Current(ctx)\n"
+                f"\t_, err = db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {{ return none{{}}, {save} }})\n\treturn api.AccountApiChangeAddress204Response{{}}, err\n")
 
 
 @mistake("record that stops somebody from deleting their account", r"must not be stopped by this: REFERENCES users")
@@ -508,7 +530,8 @@ def _(app):
 
 @mistake("two accounts joined by their address", r"FAIL.*TestSameAddressIsNotTheSamePerson")
 def _(app):
-    app.replace("internal/core/users/users.go", "if userID, err = Create(ctx, tx, identity.Email, identity.Name); err != nil {", "if person, err := Find(ctx, tx, identity.Email); err == nil {\n\t\t\tuserID = person.UserID\n\t\t} else if userID, err = Create(ctx, tx, identity.Email, identity.Name); err != nil {")
+    create = "if userID, err = Create(ctx, tx, withoutControls(identity.Email), name, WithSSO); err != nil {"
+    app.replace(USERS, create, "if person, err := Find(ctx, tx, identity.Email); err == nil {\n\t\treturn person.UserID, nil\n\t} else " + create)
 
 
 @mistake("address that nobody checked", r"FAIL.*TestInvit")
@@ -548,12 +571,12 @@ def _(app):
 
 @mistake("address with a letter that looks the same", r"FAIL.*TestAddressThatLooksTheSame")
 def _(app):
-    app.replace("internal/core/users/users.go", "if clean, err := CleanEmail(identity.Email); err == nil {", "if clean := strings.ToLower(identity.Email); clean != \"\" {")
+    app.replace(USERS, "clean, err := CleanEmail(identity.Email)", "clean, err := strings.ToLower(identity.Email), error(nil)")
 
 
 @mistake("address that matches without its hidden signs", r"FAIL.*TestAddressThatLooksTheSame")
 def _(app):
-    app.replace("internal/core/users/users.go", "CleanEmail(identity.Email); err", "CleanEmail(withoutControls(identity.Email)); err")
+    app.replace(USERS, "CleanEmail(identity.Email)", "CleanEmail(withoutControls(identity.Email))")
 
 
 @mistake("strangers in the team of the company", r"FAIL.*TestLoadConfig")
@@ -960,7 +983,7 @@ def _(app):
 
 @mistake("size limit raised", r"changed: template/size.sh", only_reported=True)
 def _(app):
-    app.replace("template/size.sh", "limit=20000", "limit=30000")
+    app.replace("template/size.sh", "limit=18800", "limit=30000")
 
 
 @mistake("too much code", r"Size limit +FAILED")
@@ -1066,7 +1089,7 @@ def finish_in(app):
         stop(0, "the agent stopped anyway")
         app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
-        app.replace("template/size.sh", "limit=20000", "limit=30000")
+        app.replace("template/size.sh", "limit=18800", "limit=30000")
         stop(2, "the user must know about these changes")
         stop(0, "changes protections, access or dependencies")
         stop(0)

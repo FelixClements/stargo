@@ -46,15 +46,19 @@ func (a *Auth) Offers(what string) bool {
 		return a.config.Mail
 	case "sso":
 		return a.config.SSO
-	case "both":
-		return a.config.Email && a.config.SSO
 	case "sharedTeam":
 		return a.welcome.Shared()
 	}
 	return false
 }
 
-func (a *Auth) ways() users.Ways { return users.Ways{Password: a.config.Email, SSO: a.config.SSO} }
+func (a *Auth) ways() users.Ways {
+	ways := users.Ways{Password: a.config.Email, Issuer: "", AdminBySSO: false}
+	if a.config.SSO {
+		ways.Issuer, ways.AdminBySSO = a.config.Issuer, a.config.AdminValue != ""
+	}
+	return ways
+}
 
 // visitor is what signing in needs to know about a request.
 type visitor struct {
@@ -89,7 +93,7 @@ func (a *Auth) Identify(r *http.Request) (context.Context, error) {
 	if from.session == "" {
 		return ctx, nil
 	}
-	actor, err := db.InCore(ctx, a.database, func(tx db.Tx) (users.Actor, error) { return sessionUser(ctx, tx, from.session) })
+	actor, err := db.InCore(ctx, a.database, func(tx db.Tx) (users.Actor, error) { return a.sessionUser(ctx, tx, from.session) })
 	if errors.Is(err, db.ErrNotFound) {
 		return ctx, nil
 	}

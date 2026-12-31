@@ -17,7 +17,7 @@ import (
 // What a notice is about.
 const (
 	aboutAddress  = "address"
-	aboutSignIn   = "sign-in"
+	aboutPassword = "password"
 	aboutDeletion = "deleted"
 )
 
@@ -55,8 +55,8 @@ func sendNotice(ctx context.Context, deps jobs.Deps, args noticeSaved) error {
 		return err
 	}
 	message := mail.Message{
-		Subject: "The way you sign in changed",
-		Text:    []mail.Line{"Your password changed, or a connection with single sign-on was made or removed."},
+		Subject: "Your password changed",
+		Text:    []mail.Line{"Your account has a new password."},
 		Link:    deps.PublicURL + "/forgotten-password",
 	}
 	switch notice.About {
