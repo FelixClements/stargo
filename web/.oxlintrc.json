@@ -143,12 +143,7 @@
           {
             "patterns": [
               {
-                "group": [
-                  "@/features/**",
-                  "@/routes/**",
-                  "**/features/**",
-                  "**/routes/**"
-                ],
+                "group": ["@/features/**", "@/routes/**", "**/features/**", "**/routes/**"],
                 "message": "Core never uses a feature or a page."
               }
             ]
@@ -166,10 +161,7 @@
           {
             "patterns": [
               {
-                "group": [
-                  "../*",
-                  "@/routes/**"
-                ],
+                "group": ["../*", "@/routes/**"],
                 "message": "A feature uses its own folder, core and what another feature exports: @/features/<name>/<file>."
               }
             ]
