@@ -1298,7 +1298,8 @@ def _(app):
 
 @correct("feature with an irregular plural")
 def _(app):
-    result = app.run("make feature NAME=statuses")
+    # Without the example there is room for it within the size limit, which counts here as always.
+    result = app.run("make remove-example && make feature NAME=statuses")
     assert result.returncode == 0, result.stdout + result.stderr
 
 
