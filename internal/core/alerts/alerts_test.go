@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,11 +19,20 @@ import (
 
 // inbox is the other side of ALERT_URL, in a test where the clock runs as fast as it can.
 type inbox struct {
+	mutex sync.Mutex // the fast clock lets an alert wake up without waiting for the test
 	got   []string
 	isOff bool
 }
 
+func (box *inbox) turn(off bool) {
+	box.mutex.Lock()
+	defer box.mutex.Unlock()
+	box.isOff = off
+}
+
 func (box *inbox) RoundTrip(r *http.Request) (*http.Response, error) {
+	box.mutex.Lock()
+	defer box.mutex.Unlock()
 	if box.isOff {
 		return nil, errors.New("off")
 	}
@@ -33,7 +43,7 @@ func (box *inbox) RoundTrip(r *http.Request) (*http.Response, error) {
 
 // started makes alerts that arrive in the inbox.
 func started(t *testing.T, status string) (*Alerts, *inbox) {
-	box := &inbox{got: nil, isOff: false}
+	box := &inbox{}
 	http.DefaultClient.Transport = box
 	t.Cleanup(func() { http.DefaultClient.Transport = nil })
 	return New(Config{Email: "", URL: "https://chat.example.com/secret", BackupStatus: status}, nil, "https://app.example.com"), box
@@ -42,6 +52,8 @@ func started(t *testing.T, status string) (*Alerts, *inbox) {
 func (box *inbox) want(t *testing.T, texts ...string) {
 	t.Helper()
 	synctest.Wait()
+	box.mutex.Lock()
+	defer box.mutex.Unlock()
 	var want []string
 	for _, text := range texts {
 		want = append(want, `{"text":"https://app.example.com: `+text+`"}`)
@@ -123,10 +135,10 @@ func TestBackups(t *testing.T) {
 func TestAlertIsTriedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		alarm, box := started(t, "")
-		box.isOff = true
+		box.turn(true)
 		alarm.JobFailed("item_created", 10, false)
 		synctest.Wait()
-		box.isOff = false
+		box.turn(false)
 		time.Sleep(2 * time.Minute)
 		box.want(t, "The job item_created failed 10 times. The app goes on trying.")
 		time.Sleep(time.Hour)
