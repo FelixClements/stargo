@@ -58,6 +58,8 @@ restic() { (set -a; . $folder/backup.env; RESTIC_CACHE_DIR=$folder/restic-cache 
 setting() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
 
 create_backup_settings() {
+  # Private before there is anything in it. An access list on /opt can overrule umask.
+  install -m 600 /dev/null $folder/backup.env
   cat >$folder/backup.env <<'SETTINGS'
 # Another place for the backups: storage that works like S3, or a server with rest-server of restic.
 # This needs the program restic: apt install restic
