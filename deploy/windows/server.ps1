@@ -3,13 +3,15 @@ Runs the app on a Windows server as a service with Postgres, without Docker.
 In PowerShell as administrator, start each command with: powershell -ExecutionPolicy Bypass -File
 
   .\server.ps1 install                       Install, or update to the version in this folder
+  .\server.ps1 install anyway                The same for an older version that refuses the database
   .\server.ps1 iis app.example.com           Let IIS pass visitors of this domain to the app
   & "$env:ProgramFiles\myapp\server.ps1" backup            Make a backup now. This also happens every day
   & "$env:ProgramFiles\myapp\server.ps1" restore <file>    Replace all data with a backup
+  & "$env:ProgramFiles\myapp\server.ps1" other-place [<ID>]   Show the backups in the other place, or restore one
 #>
 #Requires -RunAsAdministrator
 param(
-  [Parameter(Mandatory)][ValidateSet('install', 'iis', 'backup', 'restore')][string]$Command,
+  [Parameter(Mandatory)][ValidateSet('install', 'iis', 'backup', 'restore', 'other-place')][string]$Command,
   [string]$Target,
   [switch]$Yes
 )
@@ -44,6 +46,35 @@ function Use-Passwords {
   $env:PGPORT = (Get-Content $passwords -TotalCount 1).Split(':')[1]
 }
 
+# restic encrypts everything before it leaves this server. Only administrators can read its settings.
+function Invoke-Restic([string[]]$Arguments) {
+  foreach ($line in (Get-Content "$folder\backup.env") -match '^\w+=') {
+    $key, $value = $line -split '=', 2
+    Set-Item "Env:$key" $value
+  }
+  $env:RESTIC_CACHE_DIR = "$folder\restic-cache"
+  Invoke-Program restic.exe $Arguments
+}
+
+function Get-Setting([string]$Key, [string]$File) {
+  "$((Get-Content "$folder\$File") -match "^$Key=" -replace "^$Key=" | Select-Object -Last 1)".Trim()
+}
+
+function New-BackupSettings {
+  Set-Content "$folder\backup.env" @'
+# Another place for the backups: storage that works like S3, or a server with rest-server of restic.
+# This needs the program restic.exe in C:\Windows\System32: https://github.com/restic/restic/releases
+#   s3:https://s3.example.com/my-backups   or   rest:https://name:password@backup.example.com/my-app
+# A backup is encrypted with RESTIC_PASSWORD before it leaves this server. Choose a long one.
+# KEEP THESE SETTINGS IN YOUR PASSWORD MANAGER TOO. Without this password nobody can ever open the backups.
+RESTIC_REPOSITORY=
+RESTIC_PASSWORD=
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+AWS_DEFAULT_REGION=
+'@
+}
+
 function New-Password {
   $bytes = New-Object byte[] 24
   [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -73,7 +104,7 @@ CREATE DATABASE $database OWNER ${database}_owner;
   $settings = @"
 # Settings of the app. After a change: Restart-Service $name
 ADDR=127.0.0.1:8080
-# How the last backup went. The app sends an alert when it is not "ok".
+# How the last backup went. The app sends an alert when it does not begin with "ok".
 BACKUP_STATUS=$folder\last-backup
 # IIS on this computer may tell the app the address of the visitor.
 TRUSTED_PROXIES=127.0.0.1/32 ::1/128
@@ -85,9 +116,9 @@ DATABASE_URL=postgres://${database}_app:$appPassword@127.0.0.1:$port/$database
   [IO.File]::WriteAllText($passwords, "127.0.0.1:${port}:*:${database}_owner:$owner`n127.0.0.1:${port}:*:${database}_backup:$backup`n")
 }
 
-function Update-Database([string]$Program) {
+function Update-Database([string]$Program, [string[]]$Anyway = @()) {
   $env:MIGRATE_DATABASE_URL = "postgres://${database}_owner@127.0.0.1:$env:PGPORT/$database"
-  Invoke-Program $Program @('migrate')
+  Invoke-Program $Program (@('migrate') + $Anyway)
 }
 
 function Wait-UntilReady {
@@ -106,6 +137,7 @@ function Install-App {
   New-Item -ItemType Directory -Force $folder, "$folder\logs", "$folder\files", "$folder\backups" | Out-Null
   # Only administrators (S-1-5-32-544) and Windows itself (S-1-5-18).
   Invoke-Program icacls @($folder, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/q') | Out-Null
+  if (-not (Test-Path "$folder\backup.env")) { New-BackupSettings }
   if (-not (Test-Path $passwords)) {
     New-Database
     Write-Host "The database is ready. Now fill in $folder\app.env and run this command again."
@@ -115,7 +147,7 @@ function Install-App {
   Use-Passwords
   Backup-Database
   Copy-Item "$PSScriptRoot\app.exe" "$folder\app.new.exe" -Force
-  Update-Database "$folder\app.new.exe"
+  Update-Database "$folder\app.new.exe" @($Target | Where-Object { $_ })
 
   if (Get-Service $name -ErrorAction SilentlyContinue) {
     Stop-Service $name
@@ -160,9 +192,9 @@ function Copy-Files([string]$From, [string]$To) {
   }
 }
 
-# The app reads this file, and sends an alert when it is not "ok".
+# The app reads this file, and sends an alert when it does not begin with "ok".
 function Backup-Database {
-  try { New-Backup; Set-Content "$folder\last-backup" 'ok' } catch { Set-Content "$folder\last-backup" "$_"; throw }
+  try { New-Backup; Set-Content "$folder\last-backup" (Copy-ToOtherPlace) } catch { Set-Content "$folder\last-backup" "$_"; throw }
 }
 
 function New-Backup {
@@ -172,9 +204,39 @@ function New-Backup {
   Copy-Files "$folder\files" "$folder\backups\files"
   Move-Item "$file.part" $file
   Write-Host "backup made: $file"
-  $days = (Get-Content "$folder\app.env") -match '^BACKUP_DAYS=\d+' -replace '\D' | Select-Object -Last 1
-  if (-not $days) { $days = 14 }
+  $days = Get-BackupDays
   Get-ChildItem "$folder\backups" -File -Recurse | Where-Object LastWriteTime -lt (Get-Date).AddDays(-$days) | Remove-Item
+}
+
+function Get-BackupDays {
+  $days = Get-Setting BACKUP_DAYS app.env
+  if ($days) { $days } else { 14 }
+}
+
+# Returns what the app must know about it.
+function Copy-ToOtherPlace {
+  if (-not (Get-Setting RESTIC_REPOSITORY backup.env)) { return 'ok, but only on this server' }
+  $newest = (Get-Item "$folder\backups\*.dump" | Sort-Object Name | Select-Object -Last 1).FullName
+  $server = Get-Setting PUBLIC_URL app.env
+  try { Invoke-Restic @('init') | Out-Null } catch { Invoke-Restic @('cat', 'config') | Out-Null } # it can be there already
+  Invoke-Restic @('backup', '--quiet', '--host', $server, $newest, "$folder\backups\files") | Out-Null
+  Invoke-Restic @('unlock', '--quiet') | Out-Null # only what a backup that broke off has left
+  Invoke-Restic @('forget', '--quiet', '--host', $server, '--group-by', 'host', '--keep-within', "$(Get-BackupDays)d", '--prune') | Out-Null
+  Write-Host 'backup copied to the other place'
+  'ok'
+}
+
+function Restore-FromOtherPlace([string]$Id) {
+  if (-not $Id) {
+    Invoke-Restic @('snapshots')
+    Write-Host "Look at the time and the size, because a new server also stores backups there. Then: server.ps1 other-place <ID>"
+    return
+  }
+  $paths = (Invoke-Restic @('snapshots', '--json', $Id) | ConvertFrom-Json).paths
+  $file = $paths | Where-Object { $_ -like '*.dump' }
+  # restic keeps the drive as the first folder: /C/Program Files/...
+  Invoke-Restic @('restore', '--quiet', "${Id}:/$("$folder\backups" -replace ':' -replace '\\', '/')", '--target', "$folder\backups")
+  Restore-Database $file
 }
 
 function Restore-Database([string]$File) {
@@ -230,4 +292,5 @@ switch ($Command) {
   'iis' { Install-Site $Target }
   'backup' { Use-Passwords; Backup-Database }
   'restore' { Use-Passwords; Restore-Database $Target }
+  'other-place' { Use-Passwords; Restore-FromOtherPlace $Target }
 }

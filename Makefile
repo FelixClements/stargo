@@ -14,7 +14,7 @@ endif
 
 include template/template.mk # template-only
 
-.PHONY: help dev services stop generate check check-generated check-full test-e2e test-production scan build package feature remove-example protect
+.PHONY: help dev services stop generate check check-generated check-full test-e2e test-production test-release scan build package feature remove-example protect
 
 help: ## Show this list
 	@grep -hE '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 18
@@ -56,7 +56,7 @@ check-generated: spec/node_modules web/node_modules
 	if [[ "$$before" != "$$after" ]]; then echo "error: generated code was out of date. It is up to date now; run make check again." >&2; exit 1; fi
 
 check-full: export RACE := 1
-check-full: check test-e2e test-production scan ## All checks: run before a release
+check-full: check test-e2e test-production test-release scan ## All checks: run before a release
 
 test-e2e: services build e2e/node_modules ## Browser tests of the built app
 	@scripts/test-e2e.sh
@@ -64,7 +64,10 @@ test-e2e: services build e2e/node_modules ## Browser tests of the built app
 test-production: ## Test compose.yaml here: HTTPS, database roles, backup and restore
 	@scripts/test-production.sh
 
-scan: ## Look for known vulnerabilities and for secrets
+test-release: ## Test releases, going back, and a backup in another place, on a server in a container
+	@scripts/test-release.sh
+
+scan: ## Look for known vulnerabilities, secrets, and mistakes in the workflows
 	@scripts/scan.sh
 
 build: web/node_modules ## Build one binary with the frontend inside: bin/app

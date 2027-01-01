@@ -1,0 +1,28 @@
+# Puts a version in production that worked on staging, or goes back to an earlier one. A person starts this.
+name: production
+run-name: production ${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, such as 57-1a2b3c4. The run that put it on staging shows it
+        required: true
+      anyway:
+        description: Go back, also when a newer version removed something from the database
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  production:
+    # What begins with test- has not worked on staging.
+    if: vars.PRODUCTION_SERVER != '' && !startsWith(inputs.version, 'test-')
+    permissions: { contents: read, packages: write }
+    uses: ./.github/workflows/deploy.yml
+    with:
+      command: deploy ${{ inputs.version }}${{ inputs.anyway && ' anyway' || '' }}
+      server: ${{ vars.PRODUCTION_SERVER }}
+      server-key: ${{ vars.PRODUCTION_SERVER_KEY }}
+      url: ${{ vars.PRODUCTION_URL }}
+    secrets: { key: "${{ secrets.PRODUCTION_KEY }}" }

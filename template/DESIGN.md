@@ -489,7 +489,7 @@ The Compose file runs:
 2. **App**: refuses to start if the app's or River's migrations are behind.
 3. **Caddy**: provides HTTPS. Its network also has IPv6. Otherwise Docker replaces the address of every visitor over IPv6 with its own, and all of them share one rate limit.
 4. **Postgres**, with a role that owns the tables, one for the app and one for backups.
-5. **Backup**: a separate container with the matching Postgres client, on a schedule. Its role can only read, but reads every team. Otherwise, a backup would be empty or fail.
+5. **Backup**: a separate container with the matching Postgres client and restic, on a schedule. Its role can only read, but reads every team. Otherwise, a backup would be empty or fail.
 
 With a web server that is already there, `compose.own-proxy.yaml` leaves out Caddy and opens the app only to the server itself.
 
@@ -510,20 +510,20 @@ Pushing a version tag makes a release: GitHub builds the downloads, installs the
 
 For apps with Docker. Without servers in the settings of the repository, this does nothing.
 
-1. A merge to the main branch passes all checks. GitHub builds one image, with proof of where it was built, and stores it.
-2. **Staging** gets that image, and a test checks that the app works there.
+1. A merge to the main branch passes all checks. GitHub builds one image and stores it, with a proof of the commit that it was made from. GitHub has not signed that proof, because it does so for private repositories only with its most expensive plan.
+2. **Staging** gets that image, and GitHub looks whether the app answers there. Only then the image gets the name that production accepts.
 3. **A person** starts the release to production, by choosing a version that worked on staging. Production gets the same image, not a new build. This is a workflow that somebody starts by hand, because GitHub offers approval in private repositories only with its most expensive plan.
 4. On the server: a backup, the migrations, the new version, and a check. If one fails, the old version keeps running or comes back.
 
-GitHub signs in to the server with a key that can only run the deployment script.
+The image also has `compose.yaml`, `deploy/` and the scripts of its version, so the server needs only the settings and one script. GitHub signs in to the server with a key that can only run that script, `scripts/deploy.sh`. The password for the images comes along with each release, and the server does not keep it.
 
-**Going back** is one command or one workflow. It starts the earlier image and leaves the database alone. That works because a migration must also suit the version before it: first add, and remove only in a later release. `make check` stops a migration that removes or renames something, unless it says why that is safe. Restoring data is a separate decision, because it loses what users did since the backup.
+**Going back** is one command or one workflow. It starts the earlier image and leaves the database alone. That works because a migration must also suit the version before it: first add, and remove only in a later release. `make check` stops a migration that removes or renames something, unless it says why that is safe, in a line `-- risky:`. Each version leaves those lines in the database. So an older version, which does not have that migration, sees them and refuses to start, until somebody decides that it may: it cannot know whether it still needs what is gone. This works in all four ways to run. Restoring data is a separate decision, because it loses what users did since the backup.
 
 ### Backups
 
 - Daily, including the files, and before each release. Readable only by their owner. Old backups are deleted after a configurable time (default: 14 days).
-- **In another place:** with one setting, each backup is also stored encrypted in S3-compatible storage or on another server. Without it, the app says at startup that the backups are on the same server only.
-- The restore script works with both. It keeps the replaced data in a second database until the next restore. CI makes a backup, restores it and checks the data and files.
+- **In another place:** with a few settings, each backup is also stored in S3-compatible storage or on another server. [restic](https://restic.net) (version 0.20, BSD 2-Clause) encrypts it before it leaves the server. Only the owner has the key, and without it the backups are worthless. Without these settings, the log of the app says that the backups are on the same server only. A failed copy is a failed backup: it gives an alert, and stops a release.
+- The restore script works with both, also on an empty server. It keeps the replaced data in a second database until the next restore. CI makes a backup, restores it and checks the data and files.
 
 ### All ways
 
@@ -539,7 +539,7 @@ GitHub signs in to the server with a key that can only run the deployment script
 | `make dev` | Starts everything for local development |
 | `make generate` | Regenerates all code |
 | `make check` | Generated code, lint, types and tests with a real database. Target: under 60 seconds |
-| `make check-full` | Adds browser tests, a test of the production setup, and vulnerability and secret scans |
+| `make check-full` | Adds browser tests, a test of the production setup, a test of releases on a server in a container, and scans for vulnerabilities, secrets and mistakes in workflows |
 | `make build`, `make package` | One Go binary with the frontend inside, and downloads for servers without Docker |
 | `make feature NAME=...`, `make remove-example` | Starts a feature, removes the example |
 | `make protect` | Protects the main branch on GitHub |

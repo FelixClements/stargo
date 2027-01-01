@@ -125,6 +125,9 @@ func TestBackups(t *testing.T) {
 		box.want(t, "The last backup is of "+last+" UTC. There must be one every day.")
 		time.Sleep(24 * time.Hour)
 		box.want(t, "The last backup is of "+last+" UTC. There must be one every day.")
+		write("ok, but only on this server")
+		time.Sleep(time.Hour)
+		box.want(t)
 		// Another problem is another alert, also on the same day.
 		write("it could not be made")
 		time.Sleep(2 * time.Minute)

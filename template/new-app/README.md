@@ -24,7 +24,7 @@ When you chose single sign-on, sign in as `admin@example.com` or `user@example.c
 
 ## Put it in production
 
-[docs/production.md](docs/production.md) explains how to install the app with Docker, or on a Linux or Windows server without Docker, and how to update it and restore a backup.
+[docs/production.md](docs/production.md) explains how to install the app with Docker, or on a Linux or Windows server without Docker, how to update it and restore a backup, and how GitHub can put each change on a staging server and then, when you say so, in production.
 
 ## Licence
 

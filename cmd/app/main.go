@@ -32,6 +32,7 @@ const usage = `Usage: app <command>
 
   serve                          Run the server
   migrate                        Bring the database up to date
+  migrate anyway                 The same, for going back to this version when the database may be too new for it
   health                         Exit with 0 when the server is ready
   alert                          Send an alert to see whether it arrives
   admin create <email address>   Print a link to make the account of an administrator
@@ -60,13 +61,13 @@ func run(ctx context.Context, args []string) error {
 	switch {
 	case command == "serve" && len(args) == 1:
 		return serve(ctx)
-	case command == "migrate" && len(args) == 1:
+	case command == "migrate" && (len(args) == 1 || len(args) == 2 && args[1] == "anyway"):
 		env := config.NewEnv()
 		settings := db.LoadMigrateConfig(env)
 		if err := env.Err(); err != nil {
 			return err
 		}
-		return db.Migrate(ctx, settings)
+		return db.Migrate(ctx, settings, len(args) == 2)
 	case command == "health" && len(args) == 1:
 		return health(ctx)
 	case command == "alert" && len(args) == 1:

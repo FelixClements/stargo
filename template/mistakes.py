@@ -865,7 +865,17 @@ def _(app):
 
 @mistake("backup that fails and nobody hears it", r"FAIL.*TestBackups")
 def _(app):
-    app.replace("internal/core/alerts/alerts.go", 'text != "ok"', 'text == ""')
+    app.replace("internal/core/alerts/alerts.go", 'status != "ok" && status != onlyHere', 'status == ""')
+
+
+@mistake("an older version starts after a migration that removed something", r"FAIL.*TestGoingBack")
+def _(app):
+    app.replace("internal/core/db/back.go", "len(after) > 0 && !anyway", "len(after) > 1 && anyway")
+
+
+@mistake("going back anyway works only once", r"FAIL.*TestGoingBack")
+def _(app):
+    app.replace("internal/core/db/back.go", "return writeRisky(ctx, pool, before)", "return writeRisky(ctx, pool, append(before, after...))")
 
 
 @mistake("secret address of the alerts in the log", r"FAIL.*TestAddressStaysOutOfTheLog")

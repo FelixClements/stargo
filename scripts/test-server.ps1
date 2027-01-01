@@ -1,7 +1,7 @@
 <#
 Installs a download on THIS computer with IIS in front, and checks everything.
 Only for a throwaway machine with Postgres (password of its administrator in PGPASSWORD),
-IIS, URL Rewrite and Application Request Routing:
+IIS, URL Rewrite, Application Request Routing and restic:
   .\scripts\test-server.ps1 bin\myapp-windows-amd64.tar.gz -Throwaway
 #>
 #Requires -RunAsAdministrator
@@ -103,7 +103,7 @@ try {
   Remove-Item "$app\backups\*"
   Start-ScheduledTask 'myapp backup'
   Test-That 'daily backup works' { Wait-For { Test-Path "$app\backups\*.dump" } }
-  Test-That 'the app can read that it worked' { Wait-For { (Get-Content "$app\last-backup") -eq 'ok' } }
+  Test-That 'the app can read that it is only on this server' { Wait-For { (Get-Content "$app\last-backup") -eq 'ok, but only on this server' } }
   $backup = (Get-Item "$app\backups\*.dump").FullName
   Test-That 'a backup has what was just deleted' { Test-Path "$app\backups\files\deleted" }
   Invoke-OwnerSql '-c', 'DELETE FROM teams'
@@ -120,10 +120,33 @@ try {
   Test-That 'app works after restoring' { (Get-Page '/api/v1/me') -eq '401' }
   Test-That 'app role is still restricted' { Invoke-Sql 'CREATE TABLE x (y int)'; $LASTEXITCODE -ne 0 }
 
+  # Another place is here a folder, which restic treats in the same way.
+  (Get-Content "$app\backup.env") -replace '^RESTIC_REPOSITORY=.*', "RESTIC_REPOSITORY=$work\other-place" -replace '^RESTIC_PASSWORD=.*', 'RESTIC_PASSWORD=only-the-owner-knows' | Set-Content "$app\backup.env"
+  Test-That 'only administrators can read the key of the other place' { (Get-Access "$app\backup.env").Count -eq 2 }
+  Start-ScheduledTask 'myapp backup'
+  Test-That 'a backup in another place works' { Wait-For { (Get-Content "$app\last-backup") -eq 'ok' } }
+  Test-That 'the other place cannot read it' { -not (Get-ChildItem "$work\other-place" -File -Recurse | Select-String -Pattern '^text', 'PGDMP' -List) }
+  Get-Content "$app\backup.env" | Where-Object { $_ -match '^RESTIC_\w+=' } | ForEach-Object { $key, $value = $_ -split '=', 2; Set-Item "Env:$key" $value }
+  $snapshot = (restic snapshots --json latest | ConvertFrom-Json).short_id
+  Remove-Item Env:RESTIC_*
+  Remove-Item "$app\backups" -Recurse
+  Remove-Item $file
+  Invoke-OwnerSql '-c', 'DELETE FROM teams'
+  Test-That 'the other place shows its backups' { Invoke-Server "$app\server.ps1" other-place }
+  Test-That 'a backup in another place can be restored' { Invoke-Server "$app\server.ps1" other-place $snapshot -Yes }
+  Test-That 'its data is back' { (Invoke-OwnerSql '-c', 'SELECT count(*) FROM test_records') -eq '2' }
+  Test-That 'its file is back' { (Get-Content $file) -eq 'text' }
+
   $before = (Get-FileHash "$app\app.env", "$app\pgpass").Hash -join ' '
   Test-That 'update works' { Invoke-Server "$work\server.ps1" install }
   Test-That 'an update keeps the settings' { ((Get-FileHash "$app\app.env", "$app\pgpass").Hash -join ' ') -eq $before }
   Test-That 'data is still there after an update' { (Invoke-OwnerSql '-c', 'SELECT count(*) FROM test_records') -eq '2' }
+  # As if a newer version has been here.
+  Invoke-OwnerSql '-c', "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true); COMMENT ON TABLE goose_db_version IS '99999 a table is gone'"
+  Test-That 'an older version refuses a database that it may not know' { -not (Invoke-Server "$work\server.ps1" install) }
+  Test-That 'the version that was there still runs' { (Get-Page '/api/v1/me') -eq '401' }
+  Test-That 'going back anyway works' { Invoke-Server "$work\server.ps1" install anyway }
+  Test-That 'the older version runs' { (Get-Page '/api/v1/me') -eq '401' }
   Copy-Item "$env:SystemRoot\System32\where.exe" "$work\app.exe" -Force
   Test-That 'a version that cannot start is refused' { -not (Invoke-Server "$work\server.ps1" install) }
   Test-That 'the old version still runs' { (Get-Page '/api/v1/me') -eq '401' }

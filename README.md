@@ -2,19 +2,19 @@
 
 A GitHub template for web apps that are built with coding agents such as Claude Code and Codex. It is a working app with the parts that most apps need, a fixed structure for the rest, and checks that catch the mistakes that agents make. Go, TypeSpec, Postgres and React.
 
-**Status: in development.** You can use it now for an app in which people work in teams. Much of the plan is not built yet, and there is no first version. An app that you make now does not receive later improvements by itself.
+**Status: in development.** You can use it now for an app in which people work in teams. All parts are there, but coding agents have not tried it enough yet, and there is no first version. An app that you make now does not receive later improvements by itself.
 
 **The tables can still change before the first version.** A database that was made with an earlier copy of the template cannot be updated to this one: the migrations stop with an error, and the data stays as it was. Start with an empty database.
 
-| Works now | Not built yet |
-|---|---|
-| Sign-in by email with a password, single sign-on (OpenID Connect), or both. A page for your own account | |
-| Teams with roles and invitations. Postgres itself refuses the data of other teams. Administrators find and block users | |
-| Typed API with validation, jobs, email, logs, metrics | |
-| Files with a record, lists as an Excel file, and a history of who changed what | |
-| Ready-made parts for pages: tables, forms, windows and messages, also on a phone and with only a keyboard. Example pages use each part | |
-| `make feature`, `make check` and a hook that keeps an agent from finishing with failing checks | |
-| Docker with HTTPS, Linux and Windows servers, daily backups of data and files. Alerts, and errors of pages in the log | Staging, going back to an earlier version, backups in another place |
+What is in it:
+
+- Sign-in by email with a password, single sign-on (OpenID Connect), or both. A page for your own account
+- Teams with roles and invitations. Postgres itself refuses the data of other teams. Administrators find and block users
+- Typed API with validation, jobs, email, logs, metrics
+- Files with a record, lists as an Excel file, and a history of who changed what
+- Ready-made parts for pages: tables, forms, windows and messages, also on a phone and with only a keyboard. Example pages use each part
+- `make feature`, `make check` and a hook that keeps an agent from finishing with failing checks
+- Docker with HTTPS, Linux and Windows servers, daily backups of data and files, also encrypted in another place. Alerts, and errors of pages in the log. Releases from GitHub to a staging and a production server, and going back to an earlier version
 
 The [design](template/DESIGN.md) has the plan and the reason behind each choice.
 

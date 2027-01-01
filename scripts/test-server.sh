@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs a download on THIS computer with nginx in front, and checks everything.
-# Only for a throwaway machine with systemd, Postgres and nginx:
+# Only for a throwaway machine with systemd, Postgres, nginx and restic:
 #   sudo scripts/test-server.sh bin/myapp-linux-amd64.tar.gz --throwaway
 set -euo pipefail
 
@@ -78,7 +78,7 @@ check "a backup that cannot copy the files has failed" refuses $app/server.sh ba
 check "the app can read that it failed" as_app grep -q journalctl $app/last-backup
 rm $app/backups/*
 check "backup works" systemctl start myapp-backup.service
-check "the app can read that it worked" as_app grep -qx ok $app/last-backup
+check "the app can read that it is only on this server" as_app grep -qx 'ok, but only on this server' $app/last-backup
 backup=$(ls $app/backups/*.dump)
 check "a backup has what was just deleted" [ -e $app/backups/files/deleted ]
 owner 'DELETE FROM teams'
@@ -94,10 +94,35 @@ check "app role still sees one team at a time" sees_one_team
 check "app works after restoring" status 401 /api/v1/me
 check "app role is still restricted" refuses sql 'CREATE TABLE x (y int)'
 
-passwords=$(sha256sum $app/app.env $app/pgpass)
+# Another place is here a folder, which restic treats in the same way.
+sed -i -e "s|^RESTIC_REPOSITORY=.*|RESTIC_REPOSITORY=$work/other-place|" -e 's|^RESTIC_PASSWORD=.*|RESTIC_PASSWORD=only-the-owner-knows|' $app/backup.env
+check "app cannot read the key of the other place" refuses as_app cat $app/backup.env
+check "a backup in another place works" systemctl start myapp-backup.service
+check "the app can read that it worked" as_app grep -qx ok $app/last-backup
+check "the other place cannot read it" refuses grep -rqE '^text|PGDMP' "$work/other-place"
+snapshot=$($app/server.sh other-place | grep -oE '^[0-9a-f]{8}' | tail -n 1)
+rm -r $app/backups $app/$file
+owner 'DELETE FROM teams'
+check "a backup in another place can be restored" $app/server.sh other-place "$snapshot" --yes
+check "its data is back" records 2
+check "its file is back" bash -c "[ \"\$(runuser -u myapp -- cat $app/$file)\" = text ]"
+mv "$work/other-place" "$work/gone"
+touch "$work/other-place"
+check "a backup that cannot reach the other place has failed" refuses $app/server.sh backup
+check "the app can read that it failed" as_app grep -q journalctl $app/last-backup
+rm "$work/other-place"
+mv "$work/gone" "$work/other-place"
+
+passwords=$(sha256sum $app/app.env $app/pgpass $app/backup.env)
 check "update works" "$work/server.sh" install
 check "an update keeps settings and data" bash -c "echo '$passwords' | sha256sum -c"
 check "data is still there after an update" records 2
+# As if a newer version has been here.
+owner "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true); COMMENT ON TABLE goose_db_version IS '99999 a table is gone'"
+check "an older version refuses a database that it may not know" refuses "$work/server.sh" install
+check "the version that was there still runs" status 401 /api/v1/me
+check "going back anyway works" "$work/server.sh" install anyway
+check "the older version runs" status 401 /api/v1/me
 cp /bin/false "$work/app"
 check "a version that cannot start is refused" refuses "$work/server.sh" install
 check "the old version still runs" status 401 /api/v1/me

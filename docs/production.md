@@ -23,7 +23,7 @@ You need Docker 27 or newer, with Compose. Ports 80 and 443 must be open, also i
 2. Start it: `docker compose up -d --build --wait`
 3. Open the address in a browser. The command in step 2 also succeeds when nobody can reach the server. If the page does not open, `docker compose logs caddy` shows why there is no certificate. `Timeout during connect` means that a firewall blocks port 80 or 443.
 
-Update the app with the same command. Migrations run first, and the app starts only when they succeed. Make a backup before an update: `docker compose restart backup`.
+Update the app with the same command. Migrations run first, and the app starts only when they succeed. Make a backup before an update: `docker compose run --rm backup once`. GitHub can also do updates for you: see [Staging and production](#staging-and-production).
 
 If other networks on the server already use `172.30.77.0/24` or `fd6e:2f31:9a4c:77::/64`, change it in both places in `compose.yaml`.
 
@@ -43,7 +43,7 @@ This runs the app as a systemd service with the Postgres of the server. It is te
 4. Fill in `/opt/myapp/app.env`. Run the same command again to start the app.
 5. Follow the comment at the top of `nginx.conf` for the web server and HTTPS.
 
-To update, unpack the new version and run `sudo ./server.sh install` there. It makes a backup first. If the new version cannot update the database, the old one keeps running.
+To update, unpack the new version and run `sudo ./server.sh install` there. It makes a backup first. If the new version cannot update the database, the old one keeps running. Keep the folder of the version before, for [going back](#going-back).
 
 ## Windows without Docker
 
@@ -59,7 +59,63 @@ This runs the app as a Windows service, with IIS in front of it. It is tested on
 
 Step 6 changes two proxy settings for the whole of IIS: it turns on the proxy, and turns off "Reverse rewrite host in response headers". If this IIS already passes other sites to other programs, check those sites afterwards.
 
-To update, unpack the new version and run the command of step 3 there. It makes a backup first.
+To update, unpack the new version and run the command of step 3 there. It makes a backup first. Keep the folder of the version before, for [going back](#going-back).
+
+## Staging and production
+
+This is for apps with Docker. GitHub puts every change on the main branch on a first server, **staging**, where you can try it. You decide when that same version goes to the second server, **production**. Without the settings below, nothing of this happens.
+
+**On each server**, as a user that may use Docker:
+
+1. Make an empty folder, such as `/opt/myapp`. Put `.env` in it, as described under [Docker](#docker), with `IMAGE=ghcr.io/<your name on GitHub>/<your repository>` in small letters. Everything else that the server needs comes with each version.
+2. Copy `scripts/deploy.sh` from the repository to `/opt/myapp/scripts/deploy.sh`, and run `chmod 755` on it.
+3. Make a key on your own computer, one for each server: `ssh-keygen -t ed25519 -N '' -f staging`. Add one line to `~/.ssh/authorized_keys` on the server, with the content of `staging.pub` at the end. This key can only start the script, and nothing else:
+
+   ```
+   restrict,command="/opt/myapp/scripts/deploy.sh" ssh-ed25519 AAAA...
+   ```
+
+**On GitHub**, under Settings, Secrets and variables, Actions. For production, the same names begin with `PRODUCTION_`:
+
+| Name | Kind | Value |
+|---|---|---|
+| `STAGING_SERVER` | Variable | User and address, such as `deploy@staging.example.com` |
+| `STAGING_SERVER_KEY` | Variable | The first two words of `/etc/ssh/ssh_host_ed25519_key.pub` on the server, so that GitHub knows that it is the right one |
+| `STAGING_URL` | Variable | `https://staging.example.com` |
+| `STAGING_KEY` | Secret | The content of the file `staging` of step 3. Then delete that file |
+
+Then it works like this:
+
+1. A change on the main branch passes all checks. GitHub makes the version, such as `57-1a2b3c4`, puts it on staging and looks whether the app answers. The page of that run shows the version.
+2. To release it: Actions, **production**, Run workflow, and type the version. Only a version that worked on staging is there. Production gets exactly the same files, and not a new build.
+3. On the server, the script makes a backup, runs the migrations and starts the version. When the backup or a migration fails, the old version keeps running. When the new version does not start, the old one comes back. People cannot use the app for a few seconds.
+
+When something goes wrong, `failed-release.log` on the server says what. GitHub does not show it, because it can have data of people. When the script says that there is no backup, and the other place for backups cannot be reached for a while, empty `RESTIC_REPOSITORY` in `.env` to release anyway.
+
+Keep in mind:
+
+- Everybody who may change the repository can also use these keys, so choose those people with care.
+- The servers must have the usual Intel or AMD processor (amd64), and port 22 open for GitHub.
+- Change `compose.yaml` and the files in `deploy/` in the repository, not on the server. Each version brings its own.
+- Staging needs its own `.env`, with its own passwords and its own place for backups. Never put data of production there.
+
+## Going back
+
+When a new version has a mistake, go back to the one before. The data stays as it is, so nothing that people did gets lost.
+
+| Way | How |
+|---|---|
+| With releases from GitHub | Actions, production, Run workflow, and type the earlier version. On the server: `scripts/deploy.sh back` |
+| Docker, built on the server | Get the earlier files with Git, and start: `docker compose up -d --build --wait` |
+| Linux and Windows | Run `install` in the folder of the earlier version |
+
+This also works after a migration. A new version adds things to the database, and the version before does not notice them. What the earlier version does not know yet stays there, and background work that only the new version knows is tried again for about three weeks.
+
+**Sometimes it cannot work.** A migration that removes or renames something has a line `-- risky:`, which says why that is safe. An earlier version may still need what is gone. So it refuses to start, and shows those lines. Then you have three choices:
+
+1. **Go back anyway,** when the lines make clear that the earlier version did not use it any more. Most of the time that is so for the version just before. Turn on "Go back" in the workflow, or add `anyway` to the command: `scripts/deploy.sh back anyway`, `install anyway`, or `docker compose run --rm migrate migrate anyway` and then start. Try the app right after it.
+2. **Repair the mistake** in a new version.
+3. **Restore the backup** of just before the release, together with the earlier version. This loses everything that people did since then, so it is the last choice.
 
 ## Database users
 
@@ -73,9 +129,9 @@ All four ways create three users in Postgres. You need this section only when yo
 
 ## Backups
 
-A backup is made daily, of the data and of the files that people added. The files do not change, so the folder `files` in the folder with the backups has one copy of each, for all backups together. Docker also makes one at every start, and the other two ways at every update. Backups older than 14 days are deleted (`BACKUP_DAYS`).
+A backup is made daily and before each release, of the data and of the files that people added. The files do not change, so the folder `files` in the folder with the backups has one copy of each, for all backups together. Docker also makes one at every start, and the other two ways at every update. Backups older than 14 days are deleted (`BACKUP_DAYS`).
 
-**These files are on the same server as the app. Copy the whole folder to another place regularly**, or you lose them together with the server. They contain all data, so keep them private.
+**These files are on the same server as the app. Also set up [another place](#backups-in-another-place)**, or you lose them together with the server. They contain all data, so keep them private.
 
 | Way | Folder | Restore |
 |---|---|---|
@@ -86,6 +142,29 @@ A backup is made daily, of the data and of the files that people added. The file
 A restore takes the files from the folder `files` next to the backup. Keep the two together.
 
 Restoring replaces all data. The replaced data stays in a second database, whose name ends with `before_restore`, until the next restore. Files that only the replaced data knows stay on the server for two days, so go back within that time. A restore also brings back sign-in sessions from the time of the backup.
+
+## Backups in another place
+
+With these settings, each backup is also stored somewhere else, with the files that people added. The program [restic](https://restic.net) does this. It encrypts everything on your server, so the company that keeps the backups cannot read them. Without these settings, the log of the app says that the backups are only on this server.
+
+1. Choose a place. Use one at another company, or at least in another building.
+   - Storage that works like S3. Most hosting companies have it. Turn on versions of files there, so that somebody who breaks into your server cannot really delete the backups.
+   - Another server of yours, with [rest-server](https://github.com/restic/rest-server).
+2. Fill in the settings. With Docker they are in `.env`; then start the app again. Without Docker they are in `/opt/myapp/backup.env` or `C:\Program Files\myapp\backup.env`, and you first install restic: `sudo apt install restic`, or [`restic.exe`](https://github.com/restic/restic/releases) in `C:\Windows\System32`.
+3. Make a backup now, with `docker compose run --rm backup once`, `sudo /opt/myapp/server.sh backup` or `server.ps1 backup`. It says `backup copied to the other place`.
+4. **Keep the settings in your password manager too, above all `RESTIC_PASSWORD`.**
+
+> **Without `RESTIC_PASSWORD`, nobody can open the backups:** not you, not the company that keeps them, and not the makers of restic. When it is only on the server and the server is gone, all data is gone. Who has the password and the keys of the storage can read all data, so keep them as safe as the data.
+
+The app sends an alert when a copy fails. Backups older than `BACKUP_DAYS` go there too. Each server needs its own place or folder.
+
+To restore, also on a new, empty server:
+
+1. Install the app as the first time. The passwords of the database can be new, but the settings of the other place must be the old ones.
+2. Show the backups: `sudo scripts/restore.sh other-place`, `sudo /opt/myapp/server.sh other-place` or `server.ps1 other-place`. **Look at the time and the size:** the new server stores its own, empty backups there too, and they are the newest. Do this within 14 days (`BACKUP_DAYS`), because after that the old ones are deleted.
+3. Use the same command with the ID of the backup at the end.
+
+Try this once, before you need it.
 
 ## The first administrator
 
