@@ -101,7 +101,7 @@ function Wait-UntilReady {
 function Install-App {
   if ($PSScriptRoot -eq $folder) { throw 'Run this from the folder of the version that you downloaded.' }
   Get-PostgresProgram psql | Out-Null
-  New-Item -ItemType Directory -Force $folder, "$folder\logs", "$folder\files", "$folder\backups\files" | Out-Null
+  New-Item -ItemType Directory -Force $folder, "$folder\logs", "$folder\files", "$folder\backups" | Out-Null
   # Only administrators (S-1-5-32-544) and Windows itself (S-1-5-18).
   Invoke-Program icacls @($folder, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/q') | Out-Null
   if (-not (Test-Path $passwords)) {
@@ -145,6 +145,7 @@ function Install-App {
 # Copies files that people added. They never change, so each one is copied once, for all backups together.
 # A copy gets the time of the last backup that needs it.
 function Copy-Files([string]$From, [string]$To) {
+  New-Item -ItemType Directory -Force $To | Out-Null
   Get-ChildItem $From -File -Exclude *.part -Recurse | ForEach-Object {
     $copy = "$To\$($_.Name)"
     if (-not (Test-Path $copy)) {
