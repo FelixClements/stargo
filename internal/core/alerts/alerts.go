@@ -64,8 +64,7 @@ type Alerts struct {
 
 	mutex  sync.Mutex
 	sent   map[string]time.Time
-	failed int
-	since  time.Time
+	failed []time.Time // the last ones, never more than Failures
 }
 
 func New(config Config, mail *mail.Mailer, publicURL string) *Alerts {
@@ -78,17 +77,16 @@ func (a *Alerts) JobFailed(kind string, times int, isLast bool) {
 	if isLast {
 		then = "The app stops trying."
 	}
-	a.raise("job "+kind, time.Hour, fmt.Sprintf("The job %s failed %d times. %s", kind, times, then))
+	a.raise("job "+kind+then, time.Hour, fmt.Sprintf("The job %s failed %d times. %s", kind, times, then))
 }
 
 // RequestFailed counts a request that failed because of the app itself.
 func (a *Alerts) RequestFailed() {
 	a.mutex.Lock()
-	if now := db.Now(); now.Sub(a.since) > Within {
-		a.failed, a.since = 0, now
-	}
-	a.failed++
-	many := a.failed == Failures
+	now := db.Now()
+	a.failed = append(a.failed, now)
+	a.failed = a.failed[max(0, len(a.failed)-Failures):]
+	many := len(a.failed) == Failures && now.Sub(a.failed[0]) <= Within
 	a.mutex.Unlock()
 	if many {
 		a.raise("requests", time.Hour, fmt.Sprintf("%d requests failed within %d minutes.", Failures, int(Within.Minutes())))

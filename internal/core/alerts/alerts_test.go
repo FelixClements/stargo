@@ -73,7 +73,14 @@ func TestManyRequestsFail(t *testing.T) {
 			time.Sleep(9 * time.Minute)
 		}
 		box.want(t)
-		for range 9 {
+		// It counts the last five minutes, and not those from the first failure.
+		alarm.RequestFailed()
+		time.Sleep(4 * time.Minute)
+		for range 5 {
+			alarm.RequestFailed()
+		}
+		time.Sleep(2 * time.Minute)
+		for range 4 {
 			alarm.RequestFailed()
 		}
 		box.want(t)
@@ -96,8 +103,8 @@ func TestJobFailsAgainAndAgain(t *testing.T) {
 		alarm.JobFailed("item_created", 10, false)
 		alarm.JobFailed("item_created", 10, false)
 		box.want(t, "The job item_created failed 10 times. The app goes on trying.")
-		alarm.JobFailed("send_email", 25, true)
-		box.want(t, "The job send_email failed 25 times. The app stops trying.")
+		alarm.JobFailed("item_created", 25, true)
+		box.want(t, "The job item_created failed 25 times. The app stops trying.")
 	})
 }
 

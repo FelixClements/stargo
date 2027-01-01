@@ -172,6 +172,8 @@ func newServer(addr string, handler http.Handler) *http.Server {
 		Addr: addr, Handler: handler,
 		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 2 * time.Minute,
+		// The log has the path of each request. Some sign-in services send people back with thousands of letters.
+		MaxHeaderBytes: 16 << 10,
 	}
 }
 
