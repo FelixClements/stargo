@@ -717,8 +717,8 @@ def _(app):
 
 @mistake("core uses a feature", r"core never uses a feature")
 def _(app):
-    app.append("internal/core/server/server.go", "\nvar _ = items.Items{}\n")
-    app.add_import("internal/core/server/server.go", "example.com/myapp/internal/features/items")
+    app.append("internal/core/auth/config.go", "\nvar _ = items.Items{}\n")
+    app.add_import("internal/core/auth/config.go", "example.com/myapp/internal/features/items")
 
 
 @mistake("feature uses the app", r"a feature knows only core and other features|import cycle")
