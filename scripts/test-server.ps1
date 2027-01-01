@@ -161,9 +161,10 @@ try {
   $start = New-Object Diagnostics.ProcessStartInfo restic.exe, 'key passwd' -Property @{ UseShellExecute = $false; RedirectStandardInput = $true }
   $busy = [Diagnostics.Process]::Start($start)
   Test-That 'restic is busy' { Wait-For { Test-Path "$work\other-place\locks\*" } }
-  $busy.Kill()
-  $busy.WaitForExit()
-  $busy.Dispose() # Windows keeps the number of a program for as long as somebody looks at it
+  # By name: Chocolatey has put a program in front of restic that starts the real one.
+  taskkill.exe /F /IM restic.exe | Out-Null
+  $busy.Dispose()
+  Start-Sleep 2
   Test-That 'a lock that was left behind does not stop a backup' { Invoke-Server "$app\server.ps1" backup }
   Remove-Item Env:RESTIC_*
 
