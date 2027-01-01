@@ -366,6 +366,27 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
       x-access: admin
+  /api/v1/browser-errors:
+    post:
+      operationId: BrowserErrors_report
+      description: Everybody can send this, because pages without signing in also break. It is limited in size and number.
+      parameters: []
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BrowserError'
+      x-access: public
   /api/v1/invitation:
     post:
       operationId: InvitationApi_open
@@ -1337,6 +1358,37 @@ components:
         - goes
         - needsOwner
       description: What happens to a team when the account of this person is deleted.
+    BrowserError:
+      type: object
+      required:
+        - name
+        - message
+        - stack
+        - page
+      properties:
+        name:
+          type: string
+          pattern: ^[A-Za-z]{1,50}$
+          description: The kind, such as TypeError.
+        message:
+          type: string
+          maxLength: 200
+          pattern: ^[\w $.,#()'"]*$
+          description: What went wrong, when the browser wrote that itself.
+        stack:
+          type: string
+          maxLength: 2000
+          pattern: ^([\w$.]* ?/[\w$./-]+:\d+:\d+\n?)*$
+          description: 'Where in the code: one place in a file for each line.'
+        page:
+          type: string
+          maxLength: 200
+          pattern: ^[A-Za-z_$./-]*$
+          description: Which page, without the IDs in its address.
+      additionalProperties: false
+      description: |-
+        A mistake in a page, for the log of the app. It is text of the app itself, never what somebody
+        typed or what was on the screen. The patterns also leave no room for an email address or an ID.
     EmailAddress:
       type: object
       required:

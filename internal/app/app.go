@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"example.com/myapp/internal/core/alerts"
 	"example.com/myapp/internal/core/auth"
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/contract"
@@ -20,7 +21,7 @@ import (
 )
 
 // NewHandler puts all routes together.
-func NewHandler(config config.Config, database *db.Database, signIn *auth.Auth, welcome teams.Welcome, queue *jobs.Queue, store *files.Store) (http.Handler, error) {
+func NewHandler(config config.Config, database *db.Database, signIn *auth.Auth, welcome teams.Welcome, queue *jobs.Queue, store *files.Store, alarm *alerts.Alerts) (http.Handler, error) {
 	apiHandler, err := contract.NewHandler(newFeatures(database, queue, store, config.TimeZone, signIn, welcome), database, signIn)
 	if err != nil {
 		return nil, err
@@ -46,5 +47,5 @@ func NewHandler(config config.Config, database *db.Database, signIn *auth.Auth, 
 		return nil, fmt.Errorf("PUBLIC_URL: %w", err)
 	}
 	sameSite.SetDenyHandler(http.HandlerFunc(contract.RefuseCrossSite))
-	return server.Observe(config.TrustedProxies, server.SecurityHeaders(config.Secure(), sameSite.Handler(mux))), nil
+	return server.Observe(config.TrustedProxies, alarm.RequestFailed, server.SecurityHeaders(config.Secure(), sameSite.Handler(mux))), nil
 }

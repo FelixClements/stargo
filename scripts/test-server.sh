@@ -73,7 +73,12 @@ check "app starts again after a crash" eventually status 401 /api/v1/me
 check "daily backup is planned" systemctl is-active myapp-backup.timer
 as_app bash -c "echo text >$app/$file; echo text >$app/files/deleted.gone"
 rm -r $app/backups/*
+touch $app/backups/files # where a folder must be
+check "a backup that cannot copy the files has failed" refuses $app/server.sh backup
+check "the app can read that it failed" as_app grep -q journalctl $app/last-backup
+rm $app/backups/*
 check "backup works" systemctl start myapp-backup.service
+check "the app can read that it worked" as_app grep -qx ok $app/last-backup
 backup=$(ls $app/backups/*.dump)
 check "a backup has what was just deleted" [ -e $app/backups/files/deleted ]
 owner 'DELETE FROM teams'

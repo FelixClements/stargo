@@ -236,6 +236,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/browser-errors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Everybody can send this, because pages without signing in also break. It is limited in size and number. */
+        post: operations["BrowserErrors_report"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/invitation": {
         parameters: {
             query?: never;
@@ -678,6 +695,20 @@ export interface components {
          * @enum {string}
          */
         AfterDeletion: "stays" | "goes" | "needsOwner";
+        /**
+         * @description A mistake in a page, for the log of the app. It is text of the app itself, never what somebody
+         *     typed or what was on the screen. The patterns also leave no room for an email address or an ID.
+         */
+        BrowserError: {
+            /** @description The kind, such as TypeError. */
+            name: string;
+            /** @description What went wrong, when the browser wrote that itself. */
+            message: string;
+            /** @description Where in the code: one place in a file for each line. */
+            stack: string;
+            /** @description Which page, without the IDs in its address. */
+            page: string;
+        };
         EmailAddress: {
             email: string;
         };
@@ -1522,6 +1553,37 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An unexpected error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    BrowserErrors_report: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrowserError"];
+            };
+        };
         responses: {
             /** @description There is no content to send for this request, but the headers may be useful. */
             204: {

@@ -20,6 +20,7 @@ import (
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/app"
+	"example.com/myapp/internal/core/alerts"
 	"example.com/myapp/internal/core/auth"
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
@@ -71,12 +72,13 @@ func NewWith(t *testing.T, who auth.Config, welcome teams.Welcome) App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailbox.config, settings.PublicURL), Files: store, PublicURL: settings.PublicURL})
+	alarm := alerts.New(alerts.Config{}, nil, settings.PublicURL)
+	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailbox.config, settings.PublicURL), Files: store, PublicURL: settings.PublicURL, Alerts: alarm})
 	if err != nil {
 		t.Fatal(err)
 	}
 	signIn := auth.New(settings, who, welcome, database, queue)
-	handler, err := app.NewHandler(settings, database, signIn, welcome, queue, store)
+	handler, err := app.NewHandler(settings, database, signIn, welcome, queue, store, alarm)
 	if err != nil {
 		t.Fatal(err)
 	}

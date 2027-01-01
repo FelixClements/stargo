@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts compose.yaml on this computer with test settings, then checks HTTPS, the
-# database roles, that a backup can be restored, and that it works without Caddy.
+# database roles, the address of a visitor, alerts, that a backup can be restored, and that it
+# works without Caddy.
 # Removes everything afterwards.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -9,9 +10,9 @@ BACKUP_DIR=$(mktemp -d)
 export BACKUP_DIR COMPOSE_PROJECT_NAME=myapp-production-test COMPOSE_DISABLE_ENV_FILE=1
 export DOMAIN=localhost HTTP_PORT=8480 HTTPS_PORT=8443 PUBLIC_URL=https://localhost:8443
 export DB_OWNER_PASSWORD=owner-test DB_APP_PASSWORD=app-test DB_BACKUP_PASSWORD=backup-test
-export SMTP_HOST=mail.invalid SMTP_FROM=app@example.com
+export SMTP_HOST=mail.invalid SMTP_FROM=app@example.com ALERT_URL=http://chat:9999/
 # Always the whole of compose.yaml: the last part of this test leaves Caddy out.
-trap 'COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "rm -rf /b/*"; rmdir "$BACKUP_DIR"' EXIT
+trap 'docker rm -f $COMPOSE_PROJECT_NAME-chat $COMPOSE_PROJECT_NAME-visitor >/dev/null 2>&1; COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "rm -rf /b/*"; rmdir "$BACKUP_DIR"' EXIT
 
 check() { if "${@:2}" >/dev/null 2>&1; then echo "ok      $1"; else echo "FAILED  $1"; docker compose logs --tail 30 app migrate backup caddy; exit 1; fi; }
 # As on another server: the whole folder, which belongs to somebody else.
@@ -37,12 +38,39 @@ sees_one_team() {
     [[ $(app_role "BEGIN; SET LOCAL app.team_id = '00000000-0000-0000-0000-00000000000a'; SELECT count(*) FROM test_records") == 1 ]]
 }
 
+# A computer outside this one, with a cable to it, because Docker treats its own networks differently.
+# The cable goes when the container goes.
+visitor=$COMPOSE_PROJECT_NAME-visitor
+start_visitor() {
+  docker run -d --name "$visitor" --network none postgres:18.1-alpine sleep 600
+  docker run --rm --privileged --pid host --network host postgres:18.1-alpine sh -euc "apk add -q iproute2-minimal
+    pid=$(docker inspect -f '{{.State.Pid}}' "$visitor")
+    ip link add visitor-test type veth peer name eth0 netns \$pid
+    ip addr add 172.30.78.1/24 dev visitor-test
+    ip addr add fd6e:2f31:9a4c:78::1/64 dev visitor-test nodad
+    ip link set visitor-test up
+    nsenter -t \$pid -n sh -euc 'ip addr add 172.30.78.99/24 dev eth0; ip addr add fd6e:2f31:9a4c:78::99/64 dev eth0 nodad
+      ip link set eth0 up; ip route add default via 172.30.78.1; ip route add default via fd6e:2f31:9a4c:78::1'"
+}
+# seen_as <address of this computer> <address of the visitor>
+seen_as() {
+  docker exec "$visitor" sh -c "echo '$1 localhost' >/etc/hosts; wget -q -T 5 -O /dev/null --no-check-certificate https://localhost:8443/seen-as-$2"
+  docker compose logs app | grep "seen-as-$2" | grep -q "\"ip\":\"$2\""
+}
+
 docker compose --progress quiet up -d --build --wait
 # Docker does not wait for the certificate that Caddy makes when it starts.
 check "HTTPS serves the frontend" eventually status 200 /
 check "API asks to sign in" status 401 /api/v1/me
 check "security headers are set" bash -c "curl -skI https://localhost:8443/ | grep -qi 'strict-transport-security'"
 check "metrics are not public" bash -c "! curl -sk https://localhost:8443/metrics | grep -q http_request"
+check "a visitor can come from outside" start_visitor
+check "the app sees the address of a visitor" seen_as 172.30.78.1 172.30.78.99
+check "the app sees the address of a visitor over IPv6" seen_as fd6e:2f31:9a4c:78::1 fd6e:2f31:9a4c:78::99
+docker rm -f "$visitor" >/dev/null
+check "a mistake in a page can be sent" curl -skf -H 'Content-Type: application/json' https://localhost:8443/api/v1/browser-errors \
+  -d '{"name":"TypeError","message":"x is not defined","stack":"/assets/index.js:1:2","page":"/sign-in"}'
+check "a mistake in a page is in the log" bash -c "docker compose logs app | grep -q 'TypeError: x is not defined'"
 check "there is a backup from the start" eventually bash -c "docker compose logs backup | grep -q 'backup made'"
 copy_backups
 check "a backup without files can be restored" scripts/restore.sh "$copies"/*.dump --yes
@@ -92,6 +120,24 @@ in_postgres 'ALTER DATABASE app RENAME TO wrong; ALTER DATABASE before_restore R
 docker compose --progress quiet up -d --wait
 check "the data of before is back" records 1
 check "the file of before is back" eventually has_text "$newer"
+
+# A chat that hears about everything.
+docker run -d --name $COMPOSE_PROJECT_NAME-chat --network ${COMPOSE_PROJECT_NAME}_web --network-alias chat postgres:18.1-alpine sh -c '
+  cat >/answer <<"END"
+size=0
+while read -r name value && [ "$name" != "$(printf "\r")" ]; do
+  if [ "$name" = Content-Length: ]; then size=$(echo "$value" | tr -d "\r"); fi
+done
+head -c "$size" >>/heard
+printf "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+END
+  exec nc -lk -p 9999 -e sh /answer' >/dev/null
+chat_heard() { for _ in {1..90}; do docker exec $COMPOSE_PROJECT_NAME-chat grep -q "$1" /heard 2>/dev/null && return; sleep 1; done; return 1; }
+check "a test alert can be sent" docker compose exec -T app /app alert
+check "the test alert arrives" chat_heard "This is a test"
+docker compose run --rm -d --name $COMPOSE_PROJECT_NAME-broken -e PGDATABASE=missing backup >/dev/null 2>&1
+check "a backup that fails gives an alert" chat_heard "The last backup failed"
+docker rm -f $COMPOSE_PROJECT_NAME-broken >/dev/null
 
 # The same installation behind another web server.
 docker compose rm -sf caddy >/dev/null 2>&1

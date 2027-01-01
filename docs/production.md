@@ -17,7 +17,7 @@ Then choose one way to install the app. After that, make [the first administrato
 
 ## Docker
 
-Ports 80 and 443 must be open, also in the firewall of your hosting provider. Building the app needs about 1.5 GB of memory. On a smaller server, add swap first; running the app needs far less: about 100 MB, and up to 600 MB more while people make Excel files of long lists.
+You need Docker 27 or newer, with Compose. Ports 80 and 443 must be open, also in the firewall of your hosting provider. Building the app needs about 1.5 GB of memory. On a smaller server, add swap first; running the app needs far less: about 100 MB, and up to 600 MB more while people make Excel files of long lists.
 
 1. Copy `.env.example` to `.env` on the server and fill it in. Run `chmod 600 .env`.
 2. Start it: `docker compose up -d --build --wait`
@@ -25,7 +25,7 @@ Ports 80 and 443 must be open, also in the firewall of your hosting provider. Bu
 
 Update the app with the same command. Migrations run first, and the app starts only when they succeed. Make a backup before an update: `docker compose restart backup`.
 
-If other networks on the server already use `172.30.77.0/24`, change it in both places in `compose.yaml`.
+If other networks on the server already use `172.30.77.0/24` or `fd6e:2f31:9a4c:77::/64`, change it in both places in `compose.yaml`.
 
 ## Docker behind your own web server
 
@@ -116,7 +116,25 @@ With `SIGN_IN=sso`, sign in first. Then run `admin grant you@example.com` in the
 
 ## Watching the app
 
-- Logs are JSON: `docker compose logs app`, `journalctl -u myapp` or `C:\Program Files\myapp\logs\app.log`. Each request has an ID, which users also see in error messages.
+**Fill in `ALERT_EMAIL` or `ALERT_URL`**, so that somebody hears when something is wrong. `ALERT_URL` is the address of a webhook of Slack, Mattermost, Google Chat or another service that accepts `{"text": "..."}`. Then see whether an alert arrives:
+
+| Way | Command |
+|---|---|
+| Docker | `docker compose exec app /app alert` |
+| Linux | `sudo /opt/myapp/app alert` |
+| Windows | `& "C:\Program Files\myapp\app.exe" alert` |
+
+The app sends an alert when:
+
+- a job has failed 10 times, which takes about four hours, and when it fails for the last time, after about three weeks;
+- 10 requests fail within 5 minutes because of the app itself;
+- a backup fails, or there is no new one for 26 hours.
+
+The same alert comes at most once an hour, and one about backups once a day.
+
+**An app that is down cannot send an alert.** Let a service on another server open `https://<your domain>/readyz` every few minutes, such as [Uptime Kuma](https://github.com/louislam/uptime-kuma) or the monitoring of your hosting provider. Let that also watch the free space on the disk: the app stops when the disk is full.
+
+- Logs are JSON: `docker compose logs app`, `journalctl -u myapp` or `C:\Program Files\myapp\logs\app.log`. Each request has an ID, which users also see in error messages. A mistake in a page is there too, as `browser error`, with the page and the place in the code. What somebody typed is not in it.
 - `/healthz` answers when the process runs, `/readyz` when the database can be reached too.
 - Prometheus metrics are at `app:9090/metrics`, only inside the Docker network `web`. Without Docker, turn them on with `METRICS_ADDR=127.0.0.1:9090`. Never publish this port.
-- A failed backup: `docker compose ps` shows the backup as unhealthy when the newest one is older than 26 hours. On Linux, `systemctl status myapp-backup` shows it. On Windows, look at the last result of the task `myapp backup` in Task Scheduler.
+- A failed backup, also without alerts: `docker compose ps` shows the backup as unhealthy when the newest one is older than 26 hours. On Linux, `systemctl status myapp-backup` shows it. On Windows, look at the last result of the task `myapp backup` in Task Scheduler.

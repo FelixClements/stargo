@@ -97,8 +97,13 @@ try {
   $file = "$app\files\00000000-0000-0000-0000-00000000000f"
   Set-Content $file, "$app\files\deleted.gone" 'text'
   Remove-Item "$app\backups\*" -Recurse
+  Set-Content "$app\backups\files" 'where a folder must be'
+  Test-That 'a backup that cannot copy the files has failed' { -not (Invoke-Server "$app\server.ps1" backup) }
+  Test-That 'the app can read that it failed' { (Get-Access "$app\last-backup") -contains 'NT SERVICE\myapp Read, Synchronize' -and (Get-Content "$app\last-backup" -Raw).Trim() -ne 'ok' }
+  Remove-Item "$app\backups\*"
   Start-ScheduledTask 'myapp backup'
   Test-That 'daily backup works' { Wait-For { Test-Path "$app\backups\*.dump" } }
+  Test-That 'the app can read that it worked' { Wait-For { (Get-Content "$app\last-backup") -eq 'ok' } }
   $backup = (Get-Item "$app\backups\*.dump").FullName
   Test-That 'a backup has what was just deleted' { Test-Path "$app\backups\files\deleted" }
   Invoke-OwnerSql '-c', 'DELETE FROM teams'

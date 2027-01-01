@@ -39,6 +39,8 @@ SQL
   { cat <<SETTINGS; cat "$here/settings.env.example"; } >"$folder/app.env"
 # Settings of the app. After a change: systemctl restart $name
 ADDR=127.0.0.1:8080
+# How the last backup went. The app sends an alert when it is not "ok".
+BACKUP_STATUS=$folder/last-backup
 # The web server on this computer may tell the app the address of the visitor.
 TRUSTED_PROXIES=127.0.0.1/32 ::1/128
 DATABASE_URL=postgres://${database}_app:$app@127.0.0.1:$PGPORT/$database
@@ -65,6 +67,7 @@ install_app() {
   install -d -m 700 $folder/backups
   install -d -m 700 -o $name -g $name $folder/files
   install -d -m 700 $folder/new
+  [[ -e $folder/last-backup ]] || install -m 644 /dev/null $folder/last-backup
   install -m 755 "$here/server.sh" "$here/app" -t $folder/new
   if [[ ! -e $PGPASSFILE ]]; then
     create_database
@@ -104,6 +107,8 @@ copy_files() {
 
 backup() {
   local file days
+  # The app reads this, and sends an alert when it is not "ok".
+  trap 'echo "see: journalctl -u '$name-backup'" >$folder/last-backup' EXIT
   file=$folder/backups/$(date -u +%Y-%m-%dT%H%M%SZ).dump
   days=$(sed -n 's/^BACKUP_DAYS=//p' $folder/app.env)
   pg_dump -U ${database}_backup -d $database --format=custom --file="$file.part"
@@ -111,6 +116,8 @@ backup() {
   install -d -m 700 $folder/backups/files
   copy_files $folder/files $folder/backups/files
   mv "$file.part" "$file"
+  trap - EXIT
+  echo ok >$folder/last-backup
   echo "backup made: $file"
   find $folder/backups -type f -mtime "+${days:-14}" -delete
 }

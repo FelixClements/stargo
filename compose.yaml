@@ -33,11 +33,14 @@ services:
     environment:
       <<: *app-database
       PUBLIC_URL: ${PUBLIC_URL:?}
-      # Caddy is in this network, so the app believes its X-Forwarded-For header.
-      TRUSTED_PROXIES: 172.30.77.0/24
+      # Caddy is in these networks, so the app believes its X-Forwarded-For header.
+      TRUSTED_PROXIES: 172.30.77.0/24 fd6e:2f31:9a4c:77::/64
       METRICS_ADDR: ":9090"
       TIME_ZONE: ${TIME_ZONE:-}
       FILES_PER_TEAM_GB: ${FILES_PER_TEAM_GB:-}
+      ALERT_EMAIL: ${ALERT_EMAIL:-}
+      ALERT_URL: ${ALERT_URL:-}
+      BACKUP_STATUS: /status/backup
       SIGN_IN: ${SIGN_IN:-}
       SIGN_UP: ${SIGN_UP:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
@@ -55,6 +58,7 @@ services:
       SMTP_TLS: ${SMTP_TLS:-}
     volumes:
       - files:/files
+      - status:/status:ro
     # For Excel files while the app makes them. This is memory, so it has a limit.
     tmpfs: ["/tmp:size=256m,mode=1777"]
     networks: [web, database]
@@ -115,6 +119,7 @@ services:
       - ./deploy/backup.sh:/backup.sh:ro
       - ${BACKUP_DIR:-./backups}:/backups
       - files:/files:ro
+      - status:/status
     networks: [database]
     healthcheck:
       # Unhealthy when the newest backup is older than 26 hours.
@@ -127,8 +132,10 @@ services:
 
 networks:
   web:
+    # Without this, every visitor over IPv6 would have the address of Docker itself, and share one limit.
+    enable_ipv6: true
     ipam:
-      config: [{ subnet: 172.30.77.0/24 }]
+      config: [{ subnet: 172.30.77.0/24 }, { subnet: "fd6e:2f31:9a4c:77::/64" }]
   # No way to or from the internet.
   database:
     internal: true
@@ -137,3 +144,5 @@ volumes:
   caddy:
   files:
   postgres:
+  # How the last backup went, for the alerts of the app.
+  status:

@@ -14,7 +14,7 @@ A GitHub template for web apps that are built with coding agents such as Claude 
 | Files with a record, lists as an Excel file, and a history of who changed what | |
 | Ready-made parts for pages: tables, forms, windows and messages, also on a phone and with only a keyboard. Example pages use each part | |
 | `make feature`, `make check` and a hook that keeps an agent from finishing with failing checks | |
-| Docker with HTTPS, Linux and Windows servers, daily backups of data and files | Staging, going back to an earlier version, alerts, backups in another place |
+| Docker with HTTPS, Linux and Windows servers, daily backups of data and files. Alerts, and errors of pages in the log | Staging, going back to an earlier version, backups in another place |
 
 The [design](template/DESIGN.md) has the plan and the reason behind each choice.
 

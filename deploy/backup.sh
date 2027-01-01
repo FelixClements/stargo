@@ -14,16 +14,21 @@ copy_files() {
   done
 }
 
+# The app reads this, and sends an alert when it is not "ok".
+tell() { (umask 022; echo "$1" >/status/backup); }
+
 while true; do
   file="/backups/$(date -u +%Y-%m-%dT%H%M%SZ).dump"
   # The database first: then the files are at least those that it knows.
   if pg_dump --format=custom --file="$file.part" && copy_files; then
     mv "$file.part" "$file"
     echo "backup made: $file"
+    tell ok
     find /backups -type f -mtime "+$BACKUP_DAYS" -delete
   else
     # Old backups stay when a new one fails. The health check reports it after 26 hours.
     echo "backup FAILED" >&2
+    tell "see the log of the backup"
     rm -f "$file.part"
   fi
   sleep 86400

@@ -464,8 +464,8 @@ Emails are always sent through a job, over SMTP with TLS, with one layout. SMTP 
 ### Errors and alerts
 
 - JSON logs with request IDs, and Prometheus metrics on a separate port that is not published.
-- Errors in the browser are sent to the app and end up in the same log, limited in size and number, without what the user typed.
-- An alert goes to an email address or a web address when a job fails for the last time, when many requests fail, or when a backup fails or is missing. The same alert is sent at most once an hour.
+- Errors in the browser are sent to the app and end up in the same log, limited in size and number, without what the user typed. The app sends only messages that browsers write themselves about a mistake in the code. Of other errors, it sends the kind and the place in the code. Everybody can send these errors, because pages without signing in also break, so there is a limit for each visitor and one for all.
+- An alert goes to an email address or a web address when a job goes on failing (after 10 attempts, and after the last one), when many requests fail, or when a backup fails or is missing. The same alert is sent at most once an hour, and one about backups once a day.
 - An app that is down cannot send an alert. `docs/production.md` explains how to watch `/readyz` from another place.
 
 ## 9. Production
@@ -487,7 +487,7 @@ The Compose file runs:
 
 1. **Migrate**: runs `app migrate` once. The app starts only if it succeeds.
 2. **App**: refuses to start if the app's or River's migrations are behind.
-3. **Caddy**: provides HTTPS.
+3. **Caddy**: provides HTTPS. Its network also has IPv6. Otherwise Docker replaces the address of every visitor over IPv6 with its own, and all of them share one rate limit.
 4. **Postgres**, with a role that owns the tables, one for the app and one for backups.
 5. **Backup**: a separate container with the matching Postgres client, on a schedule. Its role can only read, but reads every team. Otherwise, a backup would be empty or fail.
 
