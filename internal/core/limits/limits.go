@@ -22,21 +22,16 @@ type Limit struct {
 	Per  time.Duration
 }
 
-// Attempt is one attempt of somebody, for one limit.
+// Attempt is one attempt of somebody, for one limit. It can count for more than one, such as the
+// megabytes of a file.
 type Attempt struct {
 	limit Limit
 	who   string
-	times int32
+	Times int32
 }
 
 // By says who does it: a person, an address, or several of these with a line break in between.
-func (l Limit) By(who string) Attempt { return Attempt{limit: l, who: who, times: 1} }
-
-// Times lets an attempt count for more than one, such as the megabytes of a file.
-func (a Attempt) Times(n int32) Attempt {
-	a.times = n
-	return a
-}
+func (l Limit) By(who string) Attempt { return Attempt{limit: l, who: who, Times: 1} }
 
 // Count counts an attempt for all its limits, or returns a problem.Error when one of them is
 // reached. Then it counts for none of them. Otherwise, somebody who is refused could go on until
@@ -53,7 +48,7 @@ func Count(ctx context.Context, database *db.Database, attempts ...Attempt) erro
 func CountIn(ctx context.Context, tx db.Tx, attempts ...Attempt) error {
 	now := db.Now()
 	for _, attempt := range attempts {
-		counted, err := queries.New(tx).CountAttempt(ctx, queries.CountAttemptParams{Key: attempt.key(), Times: attempt.times, ResetsAt: now.Add(attempt.limit.Per), Now: now})
+		counted, err := queries.New(tx).CountAttempt(ctx, queries.CountAttemptParams{Key: attempt.key(), Times: attempt.Times, ResetsAt: now.Add(attempt.limit.Per), Now: now})
 		if err != nil {
 			return fmt.Errorf("count attempt: %w", err)
 		}

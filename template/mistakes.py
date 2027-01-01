@@ -880,7 +880,7 @@ def _(app):
 
 @mistake("disk that one person fills", r"FAIL.*TestMegabytesPerDay")
 def _(app):
-    app.replace(FILES, "megabytesOfPerson.By(person).Times(megabytes)", "megabytesOfPerson.By(person)")
+    app.replace(FILES, "ofPerson.Times, ofTeam.Times = int32(size>>20)+1, int32(size>>20)+1", "ofTeam.Times = int32(size>>20) + 1")
 
 
 @mistake("file whose content nobody looks at", r"FAIL.*TestFilesThatAreRefused")

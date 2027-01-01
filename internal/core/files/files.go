@@ -135,8 +135,9 @@ func (s *Store) Add(ctx context.Context, member teams.Member, name string, conte
 	if err != nil {
 		return File{}, err
 	}
-	megabytes := int32(size>>20) + 1
-	if err := limits.Count(ctx, s.database, megabytesOfPerson.By(person).Times(megabytes), megabytesOfTeam.By(team).Times(megabytes)); err != nil {
+	ofPerson, ofTeam := megabytesOfPerson.By(person), megabytesOfTeam.By(team)
+	ofPerson.Times, ofTeam.Times = int32(size>>20)+1, int32(size>>20)+1
+	if err := limits.Count(ctx, s.database, ofPerson, ofTeam); err != nil {
 		s.remove(id.String())
 		return File{}, err
 	}
