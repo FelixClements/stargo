@@ -40,6 +40,7 @@ ITEM_PAGE = "web/src/features/items/item-page.tsx"
 MIGRATION = "db/migrations/00099_x.sql"
 FILES = "internal/core/files/files.go"
 HISTORY = "db/migrations/00010_history.sql"
+REPAIRS = "db/migrations/00012_history_and_files.sql"
 SIGN_IN = "internal/core/auth/email.go"
 SIGN_IN_QUERIES = "internal/core/auth/email.sql"
 MEMBERS = "internal/core/members/members.go"
@@ -864,7 +865,22 @@ def _(app):
 
 @mistake("file from somebody who may not change the record", r"FAIL.*TestFileOfAnItem")
 def _(app):
-    app.replace(HANDLERS, "		if err := checkMayChange(ctx, tx, member, request.Id); err != nil {\n			return err\n		}\n		return addFile", "		return addFile")
+    app.replace(HANDLERS, "mayChange := func(tx db.Tx) error { return checkMayChange(ctx, tx, member, request.Id) }", "mayChange := func(db.Tx) error { return nil }")
+
+
+@mistake("file from somebody who lost the right halfway", r"FAIL.*TestRightsBeforeAndAfterTheContent")
+def _(app):
+    app.replace(FILES, "		if err := check(tx, size); err != nil {", "		if err := s.checkSpace(ctx, tx, member, size); err != nil {")
+
+
+@mistake("file that comes in before the app looks at the rights", r"FAIL.*TestRightsBeforeAndAfterTheContent")
+def _(app):
+    app.replace(FILES, "return struct{}{}, check(tx, 1) })", "return struct{}{}, s.checkSpace(ctx, tx, member, 1) })")
+
+
+@mistake("disk that one person fills", r"FAIL.*TestMegabytesPerDay")
+def _(app):
+    app.replace(FILES, "megabytesOfPerson.By(person).Times(megabytes)", "megabytesOfPerson.By(person)")
 
 
 @mistake("file whose content nobody looks at", r"FAIL.*TestFilesThatAreRefused")
@@ -899,12 +915,22 @@ def _(app):
 
 @mistake("cleanup removes a file in use", r"FAIL.*TestCleanup")
 def _(app):
-    app.replace(FILES, "		delete(old, id)\n", "		_ = id\n")
+    app.replace(FILES, "		inUse[id.String()] = true\n", "		_ = id\n")
 
 
 @mistake("cleanup removes a file that still has to be in a backup", r"FAIL.*TestCleanup")
 def _(app):
-    app.replace(FILES, "const keepAtLeast = 48 * time.Hour", "const keepAtLeast = time.Hour")
+    app.replace(FILES, "const keepUnused = 48 * time.Hour", "const keepUnused = time.Hour")
+
+
+@mistake("days of a deleted file that count from when it was added", r"FAIL.*TestContentStaysForTwoDays")
+def _(app):
+    app.replace(FILES, "err := s.folder.Chtimes(file, time.Time{}, time.Now())", "var err error")
+
+
+@mistake("file that goes when nothing changes", r"FAIL.*TestHistoryOfFiles")
+def _(app):
+    app.replace(REPAIRS, "IF NEW.file_id IS DISTINCT FROM OLD.file_id THEN", "IF true THEN")
 
 
 @mistake("everybody reads the names of all files", r"files: core_reads: only separate_teams makes policies")
@@ -922,6 +948,11 @@ def _(app):
     app.pattern(HANDLERS, r"Search: params.Search,( Sort: string\(\*params.Sort\), Descending: \*params.Direction == api.ItemsExport)", r"Search: nil,\1")
 
 
+@mistake("many Excel files at the same moment", r"FAIL.*TestTwoFilesAtTheSameMoment")
+def _(app):
+    app.replace("internal/core/excel/excel.go", "make(chan struct{}, 2)", "make(chan struct{}, 20)")
+
+
 @mistake("history without what is deleted", r"items: call keep_history for this table")
 def _(app):
     app.replace(HISTORY, "AFTER INSERT OR UPDATE OR DELETE ON", "AFTER INSERT OR UPDATE ON")
@@ -931,6 +962,16 @@ def _(app):
 def _(app):
     app.replace("internal/core/db/db.go", "ON river_migration, history FROM", "ON river_migration FROM")
     app.replace(HISTORY, "FOR SELECT USING (team_id = app_team())", "USING (team_id = app_team())")
+
+
+@mistake("history that a trigger of the app makes up", r"FAIL.*TestPostgresRefuses")
+def _(app):
+    app.replace(REPAIRS, "REVOKE EXECUTE ON FUNCTION record_history FROM PUBLIC;", "")
+
+
+@mistake("name of a hidden file in the history", r"FAIL.*TestHistoryOfFiles")
+def _(app):
+    app.replace(REPAIRS, "WHEN 'file_id' = ANY (hidden) THEN", "WHEN false THEN")
 
 
 @mistake("function with the rights of the owner changed", r"forget_history: this function has the rights of the owner")
@@ -991,6 +1032,36 @@ def _(app):
 
 
 # --- Frontend
+
+@mistake("success after an answer with nothing in it", r"FAIL.*an answer with nothing at all")
+def _(app):
+    app.replace("web/src/core/client.ts", "if (!response.ok) {", "if (error) {")
+
+
+@mistake("rows of another team for a moment", r"FAIL.*not those of another team")
+def _(app):
+    app.replace("web/src/core/queries.ts", "query?.queryKey[1] === teamId ? earlier", "query && teamId ? earlier")
+
+
+@mistake("rows of another team by the library", r"Use keepRowsOf\(teamId\)")
+def _(app):
+    app.replace(WEB, "import { queryOptions }", "import { keepPreviousData, queryOptions }")
+    app.replace(WEB, "placeholderData: keepRowsOf(teamId)", "placeholderData: keepPreviousData")
+
+
+@mistake("page with the name of somebody else", r"FAIL.*never gets the name of somebody else")
+def _(app):
+    app.pattern("web/src/core/queries.ts", r"      await new Promise\(\(\) => undefined\);[^\n]*\n", "")
+
+
+@mistake("two fast clicks that delete twice", r"FAIL.*asks first acts once")
+def _(app):
+    app.replace("web/src/core/dialog.tsx", "if (!acted.current) {", "if (acted) {")
+
+
+@mistake("two fast clicks that delete a team twice", r"FAIL.*needs a word acts once")
+def _(app):
+    app.replace("web/src/core/section.tsx", "if (!acting.current) {", "if (acting) {")
 
 @mistake("direct fetch", r"Unexpected use of 'fetch'")
 def _(app):

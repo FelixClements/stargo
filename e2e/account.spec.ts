@@ -17,6 +17,7 @@ test("somebody changes their name, address and password, and deletes the account
   await page.getByLabel("Your name").fill("Pia Peters");
   await page.getByRole("button", { name: "Save name" }).click();
   await expect(page.getByTitle("Your account")).toHaveText("Pia Peters");
+  await expect(page.getByLabel("Your name")).toHaveValue("Pia Peters");
 
   const background = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
   const light = await background();

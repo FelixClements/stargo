@@ -49,7 +49,7 @@ For a smaller change, edit the same files in the same order. `items` is the comp
 | Who changed what | `SELECT keep_history(...)` in the migration, required for each table. `history.OfRecord` and `<History>` show it |
 | Money | Whole cents: `money.Percent`, `formatMoney` and `parseMoney` |
 | Dates, numbers and amounts in a page | `web/src/core/format.ts`: the language and time zone of the app, not of the browser |
-| Lists | `...TableQuery` for a table that people sort, `...CursorQuery` with `db.DecodeCursor` for a long list |
+| Lists | `...TableQuery` for a table that people sort, `...CursorQuery` with `db.DecodeCursor` for a long list. `keepRowsOf(teamId)` keeps the rows in sight while the next page comes |
 | The team, the title, and no data yet in a page | `useTeam()`, `<Title>`, `<Waiting>` and `<Empty>` |
 | A form | `<Form>` and `<Field>`. They show what is wrong and send once |
 | Another change, such as a button | `useChange`, `<ErrorMessage>`, and `<ConfirmButton>` before deleting. `say` shows a short message |

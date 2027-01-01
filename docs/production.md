@@ -17,7 +17,7 @@ Then choose one way to install the app. After that, make [the first administrato
 
 ## Docker
 
-Ports 80 and 443 must be open, also in the firewall of your hosting provider. Building the app needs about 1.5 GB of memory. On a smaller server, add swap first; running the app needs far less.
+Ports 80 and 443 must be open, also in the firewall of your hosting provider. Building the app needs about 1.5 GB of memory. On a smaller server, add swap first; running the app needs far less: about 100 MB, and up to 600 MB more while people make Excel files of long lists.
 
 1. Copy `.env.example` to `.env` on the server and fill it in. Run `chmod 600 .env`.
 2. Start it: `docker compose up -d --build --wait`
@@ -85,7 +85,7 @@ A backup is made daily, of the data and of the files that people added. The file
 
 A restore takes the files from the folder `files` next to the backup. Keep the two together.
 
-Restoring replaces all data. The replaced data stays in a second database, whose name ends with `before_restore`, until the next restore. A restore also brings back sign-in sessions from the time of the backup.
+Restoring replaces all data. The replaced data stays in a second database, whose name ends with `before_restore`, until the next restore. Files that only the replaced data knows stay on the server for two days, so go back within that time. A restore also brings back sign-in sessions from the time of the backup.
 
 ## The first administrator
 

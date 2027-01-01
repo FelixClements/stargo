@@ -161,6 +161,7 @@ func TestPostgresRefuses(t *testing.T) {
 		"history that did not happen":   {"INSERT INTO history SELECT team_id, $1, 'x', id, NULL, 'created', '{}', NULL, true, now() FROM test_notes", []any{uuid.New()}, "permission denied"},
 		"history changed":               {"UPDATE history SET changes = '{}'", nil, "permission denied"},
 		"history deleted":               {"DELETE FROM history", nil, "permission denied"},
+		"history by a trigger":          {"CREATE TEMP TABLE false_notes (id uuid, name text); CREATE TRIGGER x AFTER INSERT ON false_notes FOR EACH ROW EXECUTE FUNCTION record_history('id', '{}')", nil, "permission denied for function record_history"},
 		"everything at once":            {"TRUNCATE test_notes", nil, "permission denied"},
 		"policy switched off":           {"ALTER TABLE test_notes DISABLE ROW LEVEL SECURITY", nil, "must be owner"},
 		"policy skipped":                {"SET LOCAL row_security = off; SELECT * FROM test_notes", nil, "row-level security"},
@@ -287,6 +288,50 @@ func TestHiddenColumn(t *testing.T) {
 	mustRun(t, a, `SELECT FROM history WHERE table_name = 'test_patients' AND changes = '{"illness": null}'`)
 	if count, err := run(t, a, "SELECT FROM history WHERE history::text LIKE '%Secret%'"); err != nil || count != 0 {
 		t.Errorf("got %d rows with the secret and error %v, want none", count, err)
+	}
+}
+
+// A file has a name that says much, and the history is the only place that keeps it.
+func TestHistoryOfFiles(t *testing.T) {
+	_, a, _ := twoTeamsWith(t, `
+		CREATE TABLE test_scans (
+			team_id uuid NOT NULL DEFAULT app_team() REFERENCES teams (id) ON DELETE CASCADE, id uuid, file_id uuid, page int, created_by uuid REFERENCES users ON DELETE SET NULL,
+			PRIMARY KEY (team_id, id)
+		);
+		CREATE TABLE test_secret_scans (LIKE test_scans INCLUDING ALL);
+		SELECT separate_teams(name), owns_files(name) FROM unnest('{test_scans,test_secret_scans}'::regclass[]) AS name;
+		SELECT keep_history('test_scans'), keep_history('test_secret_scans', hidden => '{file_id}');`)
+	for _, table := range []string{"test_scans", "test_secret_scans"} {
+		for _, name := range []string{"first.png", "second.png"} {
+			mustRun(t, a, "INSERT INTO files (id, name, type, size, created_at) VALUES (gen_random_uuid(), $1, 'image/png', 1, now())", name)
+		}
+		mustRun(t, a, "INSERT INTO "+table+" (id, file_id, page) SELECT gen_random_uuid(), id, 1 FROM files WHERE name = 'first.png'")
+		mustRun(t, a, "UPDATE "+table+" SET file_id = file_id") // nothing changes
+		mustRun(t, a, "SELECT FROM files WHERE name = 'first.png'")
+		mustRun(t, a, "UPDATE "+table+" SET page = 2, created_by = app_user()")
+		mustRun(t, a, "UPDATE "+table+" SET file_id = (SELECT id FROM files WHERE name = 'second.png')")
+		if left, err := run(t, a, "SELECT FROM files WHERE name = 'first.png'"); err != nil || left != 0 {
+			t.Errorf("%s: got %d files and error %v, want that the old file is gone", table, left, err)
+		}
+		mustRun(t, a, "DELETE FROM "+table)
+	}
+	got, err := db.InTx(t.Context(), a, func(tx db.Tx) (string, error) {
+		var all string
+		err := tx.QueryRow(t.Context(), `SELECT replace(string_agg(concat_ws(' ', table_name, action, changes), E'\n' ORDER BY id), app_user()::text, 'me') FROM history WHERE table_name LIKE '%scans'`).Scan(&all)
+		return all, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `test_scans created {"file": [null, "first.png"], "page": [null, 1]}
+test_scans changed {"page": [1, 2], "created_by": [null, "me"]}
+test_scans changed {"file": ["first.png", "second.png"]}
+test_scans deleted {"file": ["second.png", null], "page": [2, null]}
+test_secret_scans created {"file": null, "page": [null, 1]}
+test_secret_scans changed {"page": [1, 2], "created_by": [null, "me"]}
+test_secret_scans changed {"file": null}
+test_secret_scans deleted {"file": null, "page": [2, null]}`; got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }
 

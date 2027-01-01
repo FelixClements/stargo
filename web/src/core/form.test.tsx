@@ -31,6 +31,8 @@ test("sends a form once, also after two fast clicks", async () => {
   fireEvent.submit(form);
   await vi.waitFor(() => expect(screen.getByLabelText("Name")).toHaveProperty("value", ""));
   expect(send).toHaveBeenCalledOnce();
+  // What was filled in before, such as the name of a team, does not go back to how it was.
+  expect(screen.getByLabelText("Number")).toHaveProperty("value", "3");
 });
 
 test("tells next to each field what is wrong, until it is right", async () => {

@@ -28,30 +28,29 @@ func TestCleanup(t *testing.T) {
 		}
 		return name
 	}
-	used := uuid.New()
+	used, back := uuid.New(), uuid.New()
 	_, err := db.InTx(t.Context(), app.Database.Team(app.Owner.Team, app.Owner.UserID), func(tx db.Tx) (any, error) {
-		return tx.Exec(t.Context(), "INSERT INTO files (id, name, type, size, created_at) VALUES ($1, 'x.txt', 'text/plain', 1, now())", used)
+		return tx.Exec(t.Context(), "INSERT INTO files (id, name, type, size, created_at) SELECT id, 'x.txt', 'text/plain', 1, now() FROM unnest($1::uuid[]) AS id", []uuid.UUID{used, back})
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	stay := []string{save(used.String(), 99*time.Hour), save(uuid.NewString(), 47*time.Hour), save(uuid.NewString()+".part", time.Hour), save("of somebody else.txt", 99*time.Hour)}
-	save(uuid.NewString(), 49*time.Hour)
+	unused := uuid.NewString()
+	save(back.String()+".gone", 99*time.Hour)
+	save(unused, 99*time.Hour)
+	save(uuid.NewString()+".gone", 49*time.Hour)
 	save(uuid.NewString()+".part", 49*time.Hour)
+	stay := []string{
+		save(used.String(), 99*time.Hour), back.String(), save(uuid.NewString(), time.Minute), unused + ".gone", save(uuid.NewString()+".gone", 47*time.Hour),
+		save(uuid.NewString()+".part", 47*time.Hour), save("of somebody else.txt", 99*time.Hour),
+	}
 
 	app.StartJobs()
 	slices.Sort(stay)
 	var names []string
 	for range 100 {
-		entries, err := os.ReadDir(app.Files)
-		if err != nil {
-			t.Fatal(err)
-		}
-		names = names[:0]
-		for _, entry := range entries {
-			names = append(names, entry.Name())
-		}
-		if len(names) <= len(stay) {
+		names = onDisk(t, app)
+		if slices.Equal(names, stay) {
 			break
 		}
 		time.Sleep(50 * time.Millisecond)

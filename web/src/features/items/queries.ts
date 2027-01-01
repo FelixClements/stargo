@@ -1,5 +1,6 @@
-import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 import { api, type Schemas, unwrap } from "@/core/client";
+import { keepRowsOf } from "@/core/queries";
 import type { paths } from "@/core/schema.gen";
 
 export type Item = Schemas["Item"];
@@ -11,7 +12,7 @@ export const itemsQuery = (teamId: string, query: ItemsAddress) =>
   queryOptions({
     queryKey: ["items", teamId, query],
     queryFn: () => unwrap(api.GET("/api/v1/teams/{teamId}/items", { params: { path: { teamId }, query } })),
-    placeholderData: keepPreviousData,
+    placeholderData: keepRowsOf(teamId),
   });
 
 export const itemQuery = (teamId: string, id: string) =>

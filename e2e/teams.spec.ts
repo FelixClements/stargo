@@ -56,6 +56,7 @@ test("an owner invites people, changes their role and removes them", async ({ br
   await ada.getByLabel("Name of this team").fill(`Orchard ${now}`);
   await ada.getByRole("button", { name: "Save name" }).click();
   await expect(ada.getByRole("heading", { name: `Orchard ${now}` })).toBeVisible();
+  await expect(ada.getByLabel("Name of this team")).toHaveValue(`Orchard ${now}`);
   await expect(ada.getByRole("button", { name: "Delete team" })).toBeDisabled();
   await ada.getByLabel("This deletes the team").fill(`Orchard ${now}`);
   await ada.getByRole("button", { name: "Delete team" }).click();

@@ -84,7 +84,7 @@ var catalogRules = map[string]string{
 			('app_core', 'RETURN (COALESCE(current_setting(''app.core''::text, true), ''''::text) = ''on''::text)')) AS trusted (name, body)
 		WHERE pg_get_function_sqlbody(to_regproc(name)) IS DISTINCT FROM body`,
 	"this function has the rights of the owner, so it must stay the same": `
-		SELECT name FROM (VALUES ('record_history', 'ad031894f8530517720aaf5e8c400779'), ('forget_history', '4ad450f84729b736f46b7f9e5adde816')) AS trusted (name, hash)
+		SELECT name FROM (VALUES ('record_history', '461aab10b22393ae3fcbbd929bcacdb7'), ('forget_history', '4ad450f84729b736f46b7f9e5adde816')) AS trusted (name, hash)
 		WHERE (SELECT md5(prosrc || array_to_string(proconfig, ',')) FROM pg_proc WHERE oid = to_regproc(name)) IS DISTINCT FROM hash`,
 	"only core may see this table: ENABLE ROW LEVEL SECURITY": `
 		SELECT relname FROM pg_class WHERE (` + visibleInTeam + ` OR ` + onlyForCore + `) AND relkind = 'r' AND NOT relrowsecurity`,

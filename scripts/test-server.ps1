@@ -95,11 +95,12 @@ try {
   Stop-Process -Name app -Force
   Test-That 'app starts again after a crash' { Wait-For { (Get-Page '/api/v1/me') -eq '401' } }
   $file = "$app\files\00000000-0000-0000-0000-00000000000f"
-  Set-Content $file 'text'
+  Set-Content $file, "$app\files\deleted.gone" 'text'
   Remove-Item "$app\backups\*" -Recurse
   Start-ScheduledTask 'myapp backup'
   Test-That 'daily backup works' { Wait-For { Test-Path "$app\backups\*.dump" } }
   $backup = (Get-Item "$app\backups\*.dump").FullName
+  Test-That 'a backup has what was just deleted' { Test-Path "$app\backups\files\deleted" }
   Invoke-OwnerSql '-c', 'DELETE FROM teams'
   Remove-Item $file
   [IO.File]::WriteAllBytes("$work\damaged.dump", [IO.File]::ReadAllBytes($backup)[0..1999])

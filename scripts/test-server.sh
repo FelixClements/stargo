@@ -71,10 +71,11 @@ check "the first administrator gets a link" first_administrator
 systemctl kill -s KILL myapp
 check "app starts again after a crash" eventually status 401 /api/v1/me
 check "daily backup is planned" systemctl is-active myapp-backup.timer
-as_app bash -c "echo text >$app/$file"
+as_app bash -c "echo text >$app/$file; echo text >$app/files/deleted.gone"
 rm -r $app/backups/*
 check "backup works" systemctl start myapp-backup.service
 backup=$(ls $app/backups/*.dump)
+check "a backup has what was just deleted" [ -e $app/backups/files/deleted ]
 owner 'DELETE FROM teams'
 rm $app/$file
 head -c 2000 "$backup" >"$work/damaged.dump"

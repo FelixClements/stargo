@@ -35,16 +35,26 @@ export const meQuery = queryOptions({
   queryKey: ["me"],
   queryFn: async () => {
     const me = await unwrap(api.GET("/api/v1/me"));
-    setTimeZone(me.timeZone);
     shown ||= me.id;
     if (shown !== me.id) {
       window.location.reload();
+      await new Promise(() => undefined); // until then, no page with the data of the one gets the name of the other
     }
+    setTimeZone(me.timeZone);
     return me;
   },
   staleTime: 60_000,
   refetchOnWindowFocus: "always",
 });
+
+/**
+ * For a table: keeps the rows in sight while those of another page or search come. Never those of
+ * another team. The key of the query starts with the name of the feature and the team.
+ */
+export const keepRowsOf =
+  (teamId: string) =>
+  <T>(earlier: T | undefined, query?: { queryKey: readonly unknown[] }) =>
+    query?.queryKey[1] === teamId ? earlier : undefined;
 
 /** The page of the own account, also for how long this sign-in counts as recent. */
 export const accountQuery = queryOptions({

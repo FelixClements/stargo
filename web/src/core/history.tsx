@@ -51,6 +51,9 @@ type Entry = Pick<Schemas["HistoryEntry"], "action" | "table" | "recordName" | "
 export function tell(entry: Entry) {
   const verb = entry.action === "created" ? "added" : entry.action;
   const file = fileOf(entry);
+  if (file?.hidden) {
+    return `${verb} a file`;
+  }
   if (file) {
     return `${verb} the file “${String(file.after ?? file.before)}”`;
   }
@@ -68,7 +71,7 @@ const one = (kind: string) => kind.replace(/ies$/, "y").replace(/(ss|sh|ch|x)es$
 function describe(action: string, { field, before, after, hidden }: Schemas["HistoryChange"]) {
   const name = words(field.replace(/_(cents|percent|at|id)$/, ""));
   const label = name.charAt(0).toUpperCase() + name.slice(1);
-  if (hidden || field.endsWith("_id")) {
+  if (hidden || /_(id|by)$/.test(field)) {
     return `${label} changed`;
   }
   if (action === "changed") {

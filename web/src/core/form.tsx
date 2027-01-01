@@ -40,6 +40,12 @@ export function Form(props: {
     const data = new FormData(form);
     change.mutate((name) => String(data.get(name) ?? ""), {
       onSuccess: () => {
+        // Empty again for the next one. But a name that somebody changed stays as it is now.
+        for (const box of form.querySelectorAll<Box>("input, textarea")) {
+          if (box.defaultValue) {
+            box.defaultValue = box.value;
+          }
+        }
         form.reset();
         props.onDone?.();
       },

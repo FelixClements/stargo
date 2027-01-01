@@ -89,11 +89,12 @@ install_app() {
 }
 
 # Copies files that people added. They never change, so each one is copied once, for all backups together.
-# A copy gets the time of the last backup that needs it.
+# A copy gets the time of the last backup that needs it. What somebody deleted in the last two days ends
+# with .gone, and the database in this backup can still know it.
 copy_files() {
   local path copy
   find "$1" -type f ! -name '*.part' | while read -r path; do
-    copy=$2/${path##*/}
+    copy=$2/$(basename "$path" .gone)
     if [[ -e $copy ]]; then touch "$copy"; continue; fi
     # As root, so never through a link that the app made.
     cp --remove-destination "$path" "$copy.part"

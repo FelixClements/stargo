@@ -40,9 +40,17 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
 export function ConfirmButton(props: { question: string; explanation?: string; act: () => void } & Omit<ComponentProps<typeof Button>, "onClick">) {
   const { question, explanation, act, ...button } = props;
   const [asking, setAsking] = useState(false);
+  const acted = useRef(false); // the window closes only when React draws the page again, and two fast clicks are faster
   return (
     <>
-      <Button variant="outline" {...button} onClick={() => setAsking(true)} />
+      <Button
+        variant="outline"
+        {...button}
+        onClick={() => {
+          acted.current = false;
+          setAsking(true);
+        }}
+      />
       {asking && (
         <Dialog title={question} onClose={() => setAsking(false)}>
           {explanation && <p className="wrap-anywhere">{explanation}</p>}
@@ -54,7 +62,10 @@ export function ConfirmButton(props: { question: string; explanation?: string; a
               variant="destructive"
               onClick={() => {
                 setAsking(false);
-                act();
+                if (!acted.current) {
+                  acted.current = true;
+                  act();
+                }
               }}
             >
               {button.children}

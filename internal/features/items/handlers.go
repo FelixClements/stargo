@@ -103,16 +103,15 @@ func (a exportAnswer) VisitItemsExportResponse(w http.ResponseWriter) error { re
 
 func (h Items) ItemsExport(ctx context.Context, request api.ItemsExportRequestObject) (api.ItemsExportResponseObject, error) {
 	params := request.Params
-	found, err := db.InTx(ctx, teams.Current(ctx).Team, func(tx db.Tx) (table, error) {
-		return list(ctx, tx, tableQuery{
-			Search: params.Search, Sort: string(*params.Sort), Descending: *params.Direction == api.ItemsExportParamsDirectionDesc,
-			Page: 1, PageSize: excel.MaxRows + 1,
+	file, err := excel.New("Items", columns(h.Zone), func() ([]item, error) {
+		found, err := db.InTx(ctx, teams.Current(ctx).Team, func(tx db.Tx) (table, error) {
+			return list(ctx, tx, tableQuery{
+				Search: params.Search, Sort: string(*params.Sort), Descending: *params.Direction == api.ItemsExportParamsDirectionDesc,
+				Page: 1, PageSize: excel.MaxRows + 1,
+			})
 		})
+		return found.Items, err
 	})
-	if err != nil {
-		return nil, err
-	}
-	file, err := excel.New("Items", columns(h.Zone), found.Items)
 	return exportAnswer{file}, err
 }
 
@@ -163,12 +162,9 @@ func (h Items) ItemsFiles(ctx context.Context, request api.ItemsFilesRequestObje
 
 func (h Items) ItemsAddFile(ctx context.Context, request api.ItemsAddFileRequestObject) (api.ItemsAddFileResponseObject, error) {
 	member := teams.Current(ctx)
-	file, err := h.Files.Add(ctx, member, request.Params.Name, request.Body, func(tx db.Tx, file files.File) error {
-		if err := checkMayChange(ctx, tx, member, request.Id); err != nil {
-			return err
-		}
-		return addFile(ctx, tx, request.Id, file.ID)
-	})
+	mayChange := func(tx db.Tx) error { return checkMayChange(ctx, tx, member, request.Id) }
+	link := func(tx db.Tx, file files.File) error { return addFile(ctx, tx, request.Id, file.ID) }
+	file, err := h.Files.Add(ctx, member, request.Params.Name, request.Body, mayChange, link)
 	if err != nil {
 		return nil, err
 	}

@@ -159,6 +159,13 @@
         "no-restricted-imports": [
           "error",
           {
+            "paths": [
+              {
+                "name": "@tanstack/react-query",
+                "importNames": ["keepPreviousData"],
+                "message": "This would show the rows of another team for a moment. Use keepRowsOf(teamId) of web/src/core/queries.ts."
+              }
+            ],
             "patterns": [
               {
                 "group": ["../*", "@/routes/**"],
