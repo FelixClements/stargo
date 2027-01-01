@@ -1,5 +1,9 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { expectToFit, signInAs } from "./sign-in";
+
+// One dot.
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
 test("a member adds, changes, finds and deletes an item", async ({ page }) => {
   const name = `Bicycle ${Date.now()}`;
@@ -33,7 +37,35 @@ test("a member adds, changes, finds and deletes an item", async ({ page }) => {
     expect((await mail.json()).messages_count).toBe(1);
   }).toPass({ timeout: 10_000 });
 
+  // The Excel file has what the table shows.
+  const [excel] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save as Excel" }).click()]);
+  expect(excel.suggestedFilename()).toBe("Items.xlsx");
+  expect((await readFile(await excel.path())).subarray(0, 2).toString()).toBe("PK");
+
   page.on("dialog", (dialog) => dialog.accept());
+  await page.getByRole("link", { name }).click();
+  await page.getByLabel("Add a file").setInputFiles({ name: "photo.png", mimeType: "image/png", buffer: png });
+  const files = page.getByRole("list", { name: "Files" });
+  await expect(files).toContainText("photo.png");
+  // The browser really shows the image, although it is sent as a download.
+  await expect(async () => expect(await files.locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1)).toPass();
+  const [photo] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "photo.png" }).click()]);
+  expect(await readFile(await photo.path())).toEqual(png);
+  await page.getByLabel("Add a file").setInputFiles({ name: "page.pdf", mimeType: "application/pdf", buffer: Buffer.from("<html>") });
+  await expect(page.getByRole("alert")).toContainText("Files of this type are not possible");
+  await expectToFit(page);
+  await page.getByRole("button", { name: "Delete photo.png" }).click();
+  await expect(files).not.toContainText("photo.png");
+
+  const history = page.getByRole("list", { name: "History" });
+  await expect(history).toContainText("File: photo.png");
+  await expect(history).toContainText("Discount: 15% → 0%");
+  await page.getByRole("link", { name: "All items" }).click();
+
   await page.getByRole("button", { name: `Delete ${name}` }).click();
   await expect(page.getByText(name)).toHaveCount(0);
+
+  // Uma owns this team, so she sees what is gone.
+  await page.getByRole("link", { name: "History" }).click();
+  await expect(page.getByRole("list", { name: "History" })).toContainText(`deleted items “${name}”`);
 });

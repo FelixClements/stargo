@@ -1,10 +1,13 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { api, unwrap } from "@/core/client";
 import { ErrorMessage } from "@/core/error-message";
+import { save } from "@/core/files";
 import { formatMoney } from "@/core/money";
 import { Pages } from "@/core/pages";
 import { useTeam } from "@/core/team/team";
@@ -22,6 +25,12 @@ export function ItemsPage() {
   const [query, setQuery] = useState<TableQuery>({ sort: "createdAt", direction: "desc", page: 1, pageSize: 25, search: "" });
   const items = useQuery(itemsQuery(team.id, query));
 
+  const { page: _page, pageSize: _pageSize, ...shown } = query;
+  const toExcel = useMutation({
+    mutationFn: () => unwrap(api.GET("/api/v1/teams/{teamId}/items/export", { params: { path: { teamId: team.id }, query: shown }, parseAs: "blob" })),
+    onSuccess: (file) => save(file, "Items.xlsx"),
+  });
+
   function sortBy(sort: TableQuery["sort"]) {
     const direction = query.sort === sort && query.direction === "asc" ? "desc" : "asc";
     setQuery({ ...query, sort, direction, page: 1 });
@@ -38,15 +47,20 @@ export function ItemsPage() {
           <ItemForm />
         </CardContent>
       </Card>
-      <Input
-        type="search"
-        aria-label="Search"
-        placeholder="Search by name"
-        maxLength={200}
-        value={query.search}
-        onChange={(event) => setQuery({ ...query, search: event.target.value, page: 1 })}
-      />
-      <ErrorMessage error={items.error} />
+      <div className="flex gap-2">
+        <Input
+          type="search"
+          aria-label="Search"
+          placeholder="Search by name"
+          maxLength={200}
+          value={query.search}
+          onChange={(event) => setQuery({ ...query, search: event.target.value, page: 1 })}
+        />
+        <Button variant="outline" disabled={toExcel.isPending} onClick={() => toExcel.mutate()}>
+          Save as Excel
+        </Button>
+      </div>
+      <ErrorMessage error={items.error ?? toExcel.error} />
       {items.isPending && <p>Loading…</p>}
       {items.data?.count === 0 && (
         <p className="text-muted-foreground">{query.search ? "Nothing found." : "There are no items yet."}</p>
@@ -81,6 +95,7 @@ export function ItemsPage() {
 }
 
 function ItemRow({ item }: { item: Item }) {
+  const team = useTeam();
   const [editing, setEditing] = useState(false);
   const remove = useDeleteItem();
 
@@ -97,7 +112,9 @@ function ItemRow({ item }: { item: Item }) {
   return (
     <TableRow>
       <TableCell className="min-w-40 whitespace-normal wrap-anywhere">
-        <p className="font-medium">{item.name}</p>
+        <Link to="/t/$teamId/items/$itemId" params={{ teamId: team.id, itemId: item.id }} className="font-medium underline underline-offset-4">
+          {item.name}
+        </Link>
         <p className="text-muted-foreground whitespace-pre-wrap">{item.note}</p>
         <ErrorMessage error={remove.error} />
       </TableCell>

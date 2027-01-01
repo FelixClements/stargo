@@ -12,7 +12,9 @@ Restart=on-failure
 RestartSec=2
 TimeoutStopSec=30
 
-# The app only needs the network and its own folder, which it can read but not change.
+# The app only needs the network and its own folder, which it can read but not change. Only the files
+# that people add are in a folder where it can write.
+ReadWritePaths=/opt/myapp/files
 CapabilityBoundingSet=
 LockPersonality=yes
 MemoryDenyWriteExecute=yes

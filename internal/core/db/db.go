@@ -198,7 +198,7 @@ BEGIN
         OR relname LIKE 'river\_%%' AND relkind = 'r' OR relkind = 'v' AND reloptions && '{security_invoker=true,security_invoker=on}') LOOP
         EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON %%s TO %%I', target, role);
     END LOOP;
-    EXECUTE format('REVOKE INSERT, UPDATE, DELETE ON river_migration FROM %%I', role);
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE ON river_migration, history FROM %%I', role);
     EXECUTE format('GRANT SELECT ON goose_db_version TO %%I', role);
 END $$`
 

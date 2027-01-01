@@ -86,13 +86,7 @@ func update(ctx context.Context, tx db.Tx, id uuid.UUID, version int32, name str
 
 func remove(ctx context.Context, tx db.Tx, id uuid.UUID) error {
 	count, err := queries.New(tx).Delete[[.Type]](ctx, id)
-	if err != nil {
-		return fmt.Errorf("delete [[.LabelOne]]: %w", err)
-	}
-	if count == 0 {
-		return db.ErrNotFound
-	}
-	return nil
+	return db.Changed(count, err, "delete [[.LabelOne]]")
 }
 
 func fromRow(row queries.[[.Type]]) [[.Var]] {

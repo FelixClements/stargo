@@ -503,6 +503,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teams/{teamId}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What happened in the team, newest first. */
+        get: operations["HistoryApi_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams/{teamId}/invitations": {
         parameters: {
             query?: never;
@@ -554,6 +571,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/teams/{teamId}/items/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The same table, with all pages together, as an Excel file. */
+        get: operations["Items_export"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/teams/{teamId}/items/{id}": {
         parameters: {
             query?: never;
@@ -567,6 +601,57 @@ export interface paths {
         post?: never;
         /** @description Only the author or a manager. */
         delete: operations["Items_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{teamId}/items/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["Items_files"];
+        put?: never;
+        /** @description Only the author of the item or a manager. */
+        post: operations["Items_addFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{teamId}/items/{id}/files/{fileId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["Items_getFile"];
+        put?: never;
+        post?: never;
+        /** @description Only the author of the item or a manager. */
+        delete: operations["Items_deleteFile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/teams/{teamId}/items/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Who changed what in this item and its files, newest first. */
+        get: operations["Items_history"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -642,16 +727,6 @@ export interface components {
          * @enum {string}
          */
         AfterDeletion: "stays" | "goes" | "needsOwner";
-        /** @description Query parameters for a list with cursor paging, the default for lists. */
-        CursorQuery: {
-            /** @description `nextCursor` from the previous page. Do not build or read this value. */
-            cursor?: string;
-            /**
-             * Format: int32
-             * @default 50
-             */
-            limit: number;
-        };
         EmailAddress: {
             email: string;
         };
@@ -660,9 +735,56 @@ export interface components {
             /** @description A new account needs a name and a password, and a reset only a password. */
             newAccount: boolean;
         };
+        /** @description What people see of a file. Each feature has its own operations for the files of its records. */
+        File: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description What is in it. The page shows only the types that start with image/. */
+            type: string;
+            /**
+             * Format: int64
+             * @description In bytes.
+             */
+            size: number;
+            /** Format: date-time */
+            createdAt: string;
+        };
         /** @description Where to send the browser. The cookie lets only this browser come back. */
         GoToSignIn: {
             url: string;
+        };
+        HistoryChange: {
+            /** @description The name of the column. */
+            field: string;
+            before?: unknown;
+            after?: unknown;
+            /** @description The history does not keep the values of this column. */
+            hidden: boolean;
+        };
+        /** @description One change of one record. */
+        HistoryEntry: {
+            /** Format: uuid */
+            id: string;
+            /** @description The kind of record: the name of its table. */
+            table: string;
+            /** Format: uuid */
+            recordId: string;
+            /** @description The name that the record had then, if it has one. */
+            recordName?: string;
+            /** @enum {string} */
+            action: "created" | "changed" | "deleted";
+            changes: components["schemas"]["HistoryChange"][];
+            /** @description Who did it. Missing when that person is no longer in the team. */
+            personName?: string;
+            /** @description The app did it by itself, at a fixed time. */
+            byApp: boolean;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        HistoryPage: {
+            entries: components["schemas"]["HistoryEntry"][];
+            nextCursor?: string;
         };
         Invitation: {
             /** Format: uuid */
@@ -718,6 +840,10 @@ export interface components {
             unitPriceCents: number;
             /** Format: int32 */
             discountPercent: number;
+        };
+        ItemFiles: {
+            /** @description The oldest first. */
+            files: components["schemas"]["File"][];
         };
         ItemTable: {
             items: components["schemas"]["Item"][];
@@ -944,11 +1070,17 @@ export interface components {
     };
     responses: never;
     parameters: {
+        /** @description `nextCursor` from the previous page. Do not build or read this value. */
+        "CursorQuery.cursor": string;
+        "CursorQuery.limit": number;
+        "FileUpload.name": string;
         InTeam: string;
+        "ItemFilter.search": string;
+        "ItemFilter.sort": "name" | "author" | "createdAt";
         "SearchQuery.page": number;
         "SearchQuery.pageSize": number;
         "SearchQuery.search": string;
-        "TableQuery.direction": "asc" | "desc";
+        SortQuery: "asc" | "desc";
         "TableQuery.page": number;
         "TableQuery.pageSize": number;
     };
@@ -2006,6 +2138,41 @@ export interface operations {
             };
         };
     };
+    HistoryApi_list: {
+        parameters: {
+            query?: {
+                /** @description `nextCursor` from the previous page. Do not build or read this value. */
+                cursor?: components["parameters"]["CursorQuery.cursor"];
+                limit?: components["parameters"]["CursorQuery.limit"];
+            };
+            header?: never;
+            path: {
+                teamId: components["parameters"]["InTeam"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryPage"];
+                };
+            };
+            /** @description An unexpected error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     InvitationsApi_list: {
         parameters: {
             query?: never;
@@ -2103,11 +2270,11 @@ export interface operations {
     Items_list: {
         parameters: {
             query?: {
+                direction?: components["parameters"]["SortQuery"];
                 page?: components["parameters"]["TableQuery.page"];
                 pageSize?: components["parameters"]["TableQuery.pageSize"];
-                direction?: components["parameters"]["TableQuery.direction"];
-                search?: string;
-                sort?: "name" | "author" | "createdAt";
+                search?: components["parameters"]["ItemFilter.search"];
+                sort?: components["parameters"]["ItemFilter.sort"];
             };
             header?: never;
             path: {
@@ -2159,6 +2326,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Item"];
+                };
+            };
+            /** @description An unexpected error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    Items_export: {
+        parameters: {
+            query?: {
+                direction?: components["parameters"]["SortQuery"];
+                search?: components["parameters"]["ItemFilter.search"];
+                sort?: components["parameters"]["ItemFilter.sort"];
+            };
+            header?: never;
+            path: {
+                teamId: components["parameters"]["InTeam"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description For an operation that gives a file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             /** @description An unexpected error response. */
@@ -2258,6 +2460,176 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An unexpected error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    Items_files: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: components["parameters"]["InTeam"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemFiles"];
+                };
+            };
+            /** @description An unexpected error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    Items_addFile: {
+        parameters: {
+            query: {
+                name: components["parameters"]["FileUpload.name"];
+            };
+            header?: never;
+            path: {
+                teamId: components["parameters"]["InTeam"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description The request has succeeded and a new resource has been created as a result. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["File"];
+                };
+            };
+            /** @description An unexpected error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    Items_getFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: components["parameters"]["InTeam"];
+                id: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description For an operation that gives a file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description An unexpected error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    Items_deleteFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                teamId: components["parameters"]["InTeam"];
+                id: string;
+                fileId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description There is no content to send for this request, but the headers may be useful. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An unexpected error response. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    Items_history: {
+        parameters: {
+            query?: {
+                /** @description `nextCursor` from the previous page. Do not build or read this value. */
+                cursor?: components["parameters"]["CursorQuery.cursor"];
+                limit?: components["parameters"]["CursorQuery.limit"];
+            };
+            header?: never;
+            path: {
+                teamId: components["parameters"]["InTeam"];
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The request has succeeded. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryPage"];
+                };
             };
             /** @description An unexpected error response. */
             default: {

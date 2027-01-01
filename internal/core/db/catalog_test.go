@@ -16,7 +16,7 @@ import (
 const tablesOfCore = `(` + visibleInTeam + ` OR ` + onlyForCore + ` OR relname = 'goose_db_version' OR relname LIKE 'river\_%')`
 
 // A team can read its own part of these.
-const visibleInTeam = `relname IN ('users', 'teams', 'team_members')`
+const visibleInTeam = `relname IN ('users', 'teams', 'team_members', 'history')`
 
 // These tell how people get in, and which rights they have. A team never sees them.
 const onlyForCore = `relname IN ('identities', 'passwords', 'administrators', 'sessions', 'email_links', 'invitations', 'attempts', 'sign_in_starts', 'notices')`
@@ -35,7 +35,16 @@ var catalogRules = map[string]string{
 		SELECT relname || ': ' || polname FROM feature_tables JOIN pg_policy ON polrelid = tab
 		WHERE polname <> 'team' OR NOT polpermissive OR polcmd <> '*' OR polroles <> '{0}'
 			OR pg_get_expr(polqual, polrelid) <> '(team_id = app_team())'
-			OR pg_get_expr(polwithcheck, polrelid) <> '(team_id = app_team())'`,
+			OR pg_get_expr(polwithcheck, polrelid) <> '(team_id = app_team())'
+		EXCEPT SELECT relname || ': ' || polname FROM feature_tables JOIN pg_policy ON polrelid = tab
+		WHERE relname = 'files' AND polname = 'core_reads' AND polcmd = 'r' AND pg_get_expr(polqual, polrelid) = 'app_core()'`,
+	"call keep_history for this table": `
+		SELECT relname FROM feature_tables WHERE relname <> 'files' AND NOT EXISTS (
+			SELECT FROM pg_trigger WHERE tgrelid = tab AND tgfoid = to_regproc('record_history') AND tgenabled = 'O' AND tgtype = 29 -- after each INSERT, UPDATE and DELETE
+				AND tgqual IS NULL AND tgattr = '')`,
+	"call owns_files for this table, or the app keeps files of records that are gone": `
+		SELECT relname FROM feature_tables WHERE EXISTS (SELECT FROM pg_constraint WHERE conrelid = tab AND confrelid = 'files'::regclass)
+			AND NOT EXISTS (SELECT FROM pg_trigger WHERE tgrelid = tab AND tgfoid = to_regproc('remove_file') AND tgenabled = 'O' AND tgtype = 25)`,
 	"start with team_id uuid NOT NULL DEFAULT app_team() REFERENCES teams (id) ON DELETE CASCADE": `
 		SELECT relname FROM feature_tables WHERE NOT EXISTS (
 			SELECT FROM pg_attribute a JOIN pg_constraint c ON c.conrelid = a.attrelid AND c.conkey = ARRAY[a.attnum]
@@ -66,7 +75,7 @@ var catalogRules = map[string]string{
 		SELECT relname FROM pg_class WHERE ` + ownSchema("relnamespace") + `
 			AND (relkind = 'm' OR relkind = 'v' AND NOT coalesce(reloptions, '{}') && '{security_invoker=true,security_invoker=on}')`,
 	"a function must not get the rights of the owner (SECURITY DEFINER) or choose the team": `
-		SELECT proname FROM pg_proc WHERE ` + ownSchema("pronamespace") + ` AND prokind <> 'a' AND proname NOT IN ('app_team', 'app_user', 'app_core')
+		SELECT proname FROM pg_proc WHERE ` + ownSchema("pronamespace") + ` AND prokind <> 'a' AND proname NOT IN ('app_team', 'app_user', 'app_core', 'record_history', 'forget_history')
 			AND (prosecdef OR pg_get_functiondef(oid) ~* 'set_config|app\.(team_id|user_id|core)')`,
 	"the policies trust this function, so it must stay the same": `
 		SELECT name FROM (VALUES
@@ -74,6 +83,9 @@ var catalogRules = map[string]string{
 			('app_user', 'RETURN (NULLIF(current_setting(''app.user_id''::text, true), ''''::text))::uuid'),
 			('app_core', 'RETURN (COALESCE(current_setting(''app.core''::text, true), ''''::text) = ''on''::text)')) AS trusted (name, body)
 		WHERE pg_get_function_sqlbody(to_regproc(name)) IS DISTINCT FROM body`,
+	"this function has the rights of the owner, so it must stay the same": `
+		SELECT name FROM (VALUES ('record_history', 'ad031894f8530517720aaf5e8c400779'), ('forget_history', '4ad450f84729b736f46b7f9e5adde816')) AS trusted (name, hash)
+		WHERE (SELECT md5(prosrc || array_to_string(proconfig, ',')) FROM pg_proc WHERE oid = to_regproc(name)) IS DISTINCT FROM hash`,
 	"only core may see this table: ENABLE ROW LEVEL SECURITY": `
 		SELECT relname FROM pg_class WHERE (` + visibleInTeam + ` OR ` + onlyForCore + `) AND relkind = 'r' AND NOT relrowsecurity`,
 	"this policy lets a feature see or change what belongs to core": `
@@ -116,6 +128,7 @@ func TestCatalogRulesFindMistakes(t *testing.T) {
 	database := testdb.NewWith(t, tables+`
 CREATE TABLE test_extra (
 	team_id   uuid, id uuid PRIMARY KEY, note_id uuid, note_team uuid,
+	file_id   uuid, FOREIGN KEY (team_id, file_id) REFERENCES files,
 	made_by   uuid REFERENCES users, sent_by uuid NOT NULL REFERENCES users ON DELETE SET NULL, read_by uuid REFERENCES users ON DELETE SET NULL,
 	FOREIGN KEY (note_team, note_id) REFERENCES test_notes ON DELETE SET NULL
 );
@@ -129,6 +142,7 @@ CREATE FUNCTION peek() RETURNS SETOF test_notes LANGUAGE sql SECURITY DEFINER AS
 CREATE FUNCTION switch(id text) RETURNS text LANGUAGE sql AS $$SELECT set_config('app.team_id', id, true)$$;
 CREATE FUNCTION switch_too(id text) RETURNS text LANGUAGE sql RETURN set_config('app.team_id', id, true);
 CREATE OR REPLACE FUNCTION app_team() RETURNS uuid LANGUAGE sql STABLE RETURN (SELECT id FROM teams LIMIT 1);
+CREATE OR REPLACE FUNCTION forget_history() RETURNS void LANGUAGE sql SECURITY DEFINER AS 'DELETE FROM history';
 CREATE RULE also AS ON INSERT TO test_notes DO ALSO DELETE FROM test_notes;
 CREATE POLICY open ON passwords FOR SELECT USING (true);
 CREATE POLICY team_reads ON sessions FOR SELECT USING (true);
@@ -138,7 +152,7 @@ CREATE TABLE hidden.corner (id uuid);`)
 	want := [][]string{
 		{"corner", "test_forgotten"}, {"test_extra: open", "test_notes: also_open"}, {"corner", "test_extra", "test_forgotten"}, {"corner", "test_extra", "test_forgotten"}, {"test_extra_pkey"},
 		{"test_extra: test_extra_note_team_note_id_fkey"}, {"test_extra: test_extra_note_team_note_id_fkey"}, {"copied", "everything"}, {"peek", "switch", "switch_too"},
-		{"test_extra: test_extra_made_by_fkey", "test_extra: test_extra_sent_by_fkey"},
+		{"test_extra"}, {"forget_history"}, {"test_extra: test_extra_made_by_fkey", "test_extra: test_extra_sent_by_fkey"},
 		{"app_team"}, {"also"}, {"invitations"}, {"passwords: open", "sessions: team_reads"},
 	}
 	for rule, sql := range catalogRules {

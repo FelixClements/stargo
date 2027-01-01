@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/files"
 	"example.com/myapp/internal/features/items/internal/queries"
 )
 
@@ -54,7 +55,8 @@ type table struct {
 }
 
 type tableQuery struct {
-	Search, Sort   string
+	Search         *string
+	Sort           string
 	Descending     bool
 	Page, PageSize int32
 }
@@ -96,13 +98,38 @@ func update(ctx context.Context, tx db.Tx, id uuid.UUID, version int32, f fields
 
 func remove(ctx context.Context, tx db.Tx, id uuid.UUID) error {
 	count, err := queries.New(tx).DeleteItem(ctx, id)
+	return db.Changed(count, err, "delete item")
+}
+
+func listFiles(ctx context.Context, tx db.Tx, id uuid.UUID) ([]files.File, error) {
+	if _, err := get(ctx, tx, id); err != nil {
+		return nil, err
+	}
+	rows, err := queries.New(tx).ListItemFiles(ctx, id)
 	if err != nil {
-		return fmt.Errorf("delete item: %w", err)
+		return nil, fmt.Errorf("list files of item: %w", err)
 	}
-	if count == 0 {
-		return db.ErrNotFound
+	found := make([]files.File, len(rows))
+	for i, row := range rows {
+		found[i] = files.File(row.File)
 	}
-	return nil
+	return found, nil
+}
+
+func getFile(ctx context.Context, tx db.Tx, id, fileID uuid.UUID) (files.File, error) {
+	row, err := queries.New(tx).GetItemFile(ctx, queries.GetItemFileParams{ItemID: id, FileID: fileID})
+	return files.File(row.File), db.Found(err, "get file of item")
+}
+
+func addFile(ctx context.Context, tx db.Tx, id, fileID uuid.UUID) error {
+	count, err := queries.New(tx).AddItemFile(ctx, queries.AddItemFileParams{ItemID: id, FileID: fileID})
+	return db.Changed(count, err, "add file to item")
+}
+
+// removeFile also removes what the app knows about the file: owns_files in the migration does that.
+func removeFile(ctx context.Context, tx db.Tx, id, fileID uuid.UUID) error {
+	count, err := queries.New(tx).DeleteItemFile(ctx, queries.DeleteItemFileParams{ItemID: id, FileID: fileID})
+	return db.Changed(count, err, "delete file of item")
 }
 
 func fromRow(row queries.Item, authorName *string) item {

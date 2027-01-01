@@ -23,6 +23,7 @@ import (
 	validator "github.com/oapi-codegen/nethttp-middleware"
 
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/files"
 	"example.com/myapp/internal/core/problem"
 	"example.com/myapp/internal/core/server"
 	"example.com/myapp/internal/core/teams"
@@ -49,7 +50,7 @@ type SignIn interface {
 // NewHandler returns the handler for /api/. Each request passes these checks in
 // order: signed in (401), member of the team (404), allowed (403), valid (400), and then the handler.
 func NewHandler(handlers api.StrictServerInterface, database *db.Database, signIn SignIn) (http.Handler, error) {
-	contract, err := Load(signIn.Offers)
+	contract, uploads, err := Load(signIn.Offers)
 	if err != nil {
 		return nil, err
 	}
@@ -57,7 +58,9 @@ func NewHandler(handlers api.StrictServerInterface, database *db.Database, signI
 		RequestErrorHandlerFunc:  writeBadRequest,
 		ResponseErrorHandlerFunc: writeError,
 	})
-	routes := api.HandlerWithOptions(strict, api.StdHTTPServerOptions{ErrorHandlerFunc: writeBadRequest})
+	routes := api.HandlerWithOptions(strict, api.StdHTTPServerOptions{
+		ErrorHandlerFunc: writeBadRequest, Middlewares: []api.MiddlewareFunc{giveFile(uploads)},
+	})
 	checked := validator.OapiRequestValidatorWithOptions(contract, &validator.Options{
 		Options: openapi3filter.Options{AuthenticationFunc: checkAccess(database)},
 		ErrorHandlerWithOpts: func(_ context.Context, err error, w http.ResponseWriter, r *http.Request, opts validator.ErrorHandlerOpts) {
@@ -72,9 +75,37 @@ func NewHandler(handlers api.StrictServerInterface, database *db.Database, signI
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
+		if r.Header.Get("Content-Type") == fileType {
+			// The validator reads a whole request in memory, so it does not get a file.
+			ctx = context.WithValue(ctx, fileKey{}, r.Body)
+			r.Body = http.NoBody
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, MaxBodyBytes)
 		checked.ServeHTTP(w, r.WithContext(teams.WithSeat(ctx)))
 	}), nil
+}
+
+// fileType is the type of a request that is a file, whatever is in it.
+const fileType = "application/octet-stream"
+
+type fileKey struct{}
+
+// giveFile gives the operations that accept a file its content, after all checks of the contract.
+func giveFile(uploads map[string]bool) api.MiddlewareFunc {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if uploads[r.Pattern] {
+				content, isFile := r.Context().Value(fileKey{}).(io.ReadCloser)
+				if !isFile {
+					writeProblem(w, r, http.StatusUnsupportedMediaType, "not_a_file", "Send the content of the file as "+fileType, nil)
+					return
+				}
+				server.AllowTime(w)
+				r.Body = http.MaxBytesReader(w, content, files.MaxBytes)
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 }
 
 // refuseUnusableText refuses text that Postgres cannot store: the character with number 0, and
@@ -124,16 +155,18 @@ func isUsableJSON(body []byte) bool {
 
 // Load reads the contract and turns each x-access level into a security
 // requirement. The app does not start when an operation has no valid level. An operation that
-// needs something that the app does not offer is left out, so its address does not exist.
-func Load(offers func(what string) bool) (*openapi3.T, error) {
+// needs something that the app does not offer is left out, so its address does not exist. It also
+// returns the operations that accept a file, as "POST /api/v1/...".
+func Load(offers func(what string) bool) (*openapi3.T, map[string]bool, error) {
 	contract, err := openapi3.NewLoader().LoadFromData(spec.OpenAPI)
 	if err != nil {
-		return nil, fmt.Errorf("read API contract: %w", err)
+		return nil, nil, fmt.Errorf("read API contract: %w", err)
 	}
 	contract.Servers = nil
 	contract.Components.SecuritySchemes = openapi3.SecuritySchemes{"session": &openapi3.SecuritySchemeRef{
 		Value: &openapi3.SecurityScheme{Type: "apiKey", In: "cookie", Name: "session"},
 	}}
+	uploads := map[string]bool{}
 	for path, item := range contract.Paths.Map() {
 		for method, operation := range item.Operations() {
 			if needed, _ := operation.Extensions["x-needs"].(string); needed != "" && !offers(needed) {
@@ -146,14 +179,18 @@ func Load(offers func(what string) bool) (*openapi3.T, error) {
 			case "user", "member", "manager", "owner", "admin":
 				operation.Security = &openapi3.SecurityRequirements{{"session": []string{level}}}
 			default:
-				return nil, fmt.Errorf("%s %s has no valid access level", method, path)
+				return nil, nil, fmt.Errorf("%s %s has no valid access level", method, path)
+			}
+			if body := operation.RequestBody; body != nil && body.Value.Content.Get(fileType) != nil {
+				uploads[method+" "+path] = true
+				operation.RequestBody = nil
 			}
 		}
 		if len(item.Operations()) == 0 {
 			contract.Paths.Delete(path)
 		}
 	}
-	return contract, nil
+	return contract, uploads, nil
 }
 
 // checkAccess decides who may call an operation. It leaves the member of the team for the handler.

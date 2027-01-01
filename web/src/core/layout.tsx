@@ -25,7 +25,7 @@ export function Layout() {
   const team = teams.find(({ id }) => id === params.teamId) ?? teams[0];
   const pages = Object.values(router.routesById)
     .map((route) => ({ path: route.fullPath, nav: route.options.staticData?.nav }))
-    .filter(({ path, nav }) => nav && (!nav.adminOnly || isAdmin) && (team || !path.includes("$teamId")))
+    .filter(({ path, nav }) => nav && (!nav.adminOnly || isAdmin) && (!nav.managersOnly || team?.role !== "member") && (team || !path.includes("$teamId")))
     .sort((a, b) => (a.nav?.order ?? 0) - (b.nav?.order ?? 0));
 
   return (

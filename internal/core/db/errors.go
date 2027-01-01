@@ -48,3 +48,11 @@ func Now() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }
 
 // NewID returns an ID that sorts by creation time.
 func NewID() uuid.UUID { return uuid.Must(uuid.NewV7()) }
+
+// Changed turns "no rows" of a query that changes one record into ErrNotFound, and explains other errors.
+func Changed(count int64, err error, doing string) error {
+	if err == nil && count == 0 {
+		err = ErrNotFound
+	}
+	return Found(err, doing)
+}

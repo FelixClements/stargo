@@ -383,7 +383,7 @@ func TestSignUpLinkEndsWithOpenSignUp(t *testing.T) {
 func restarted(t *testing.T, app apptest.App, who auth.Config, welcome teams.Welcome) http.Handler {
 	t.Helper()
 	settings := config.Config{PublicURL: "http://localhost"}
-	handler, err := wholeapp.NewHandler(settings, app.Database, auth.New(settings, who, welcome, app.Database, app.Queue), welcome, app.Queue)
+	handler, err := wholeapp.NewHandler(settings, app.Database, auth.New(settings, who, welcome, app.Database, app.Queue), welcome, app.Queue, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

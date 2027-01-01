@@ -93,16 +93,22 @@ try {
 
   Stop-Process -Name app -Force
   Test-That 'app starts again after a crash' { Wait-For { (Get-Page '/api/v1/me') -eq '401' } }
-  Remove-Item "$app\backups\*"
+  $file = "$app\files\00000000-0000-0000-0000-00000000000f"
+  Set-Content $file 'text'
+  Remove-Item "$app\backups\*" -Recurse
   Start-ScheduledTask 'myapp backup'
   Test-That 'daily backup works' { Wait-For { Test-Path "$app\backups\*.dump" } }
   $backup = (Get-Item "$app\backups\*.dump").FullName
   Invoke-OwnerSql '-c', 'DELETE FROM teams'
+  Remove-Item $file
   [IO.File]::WriteAllBytes("$work\damaged.dump", [IO.File]::ReadAllBytes($backup)[0..1999])
   Test-That 'a damaged backup is refused' { -not (Invoke-Server "$app\server.ps1" restore "$work\damaged.dump" -Yes) }
   Test-That 'app works after a refused backup' { Wait-For { (Get-Page '/api/v1/me') -eq '401' } }
   Test-That 'restore works' { Invoke-Server "$app\server.ps1" restore $backup -Yes }
   Test-That 'data of both teams is back after restoring' { (Invoke-OwnerSql '-c', 'SELECT count(*) FROM test_records') -eq '2' }
+  Test-That 'the file is back' { (Get-Content $file) -eq 'text' }
+  Test-That 'the app can read and change its files' { (Get-Access $file) -contains 'NT SERVICE\myapp Modify, Synchronize' }
+  Test-That 'other users cannot read the files' { (Get-Access $file).Count -eq 3 }
   Test-That 'app role still sees one team at a time' { Test-OneTeam }
   Test-That 'app works after restoring' { (Get-Page '/api/v1/me') -eq '401' }
   Test-That 'app role is still restricted' { Invoke-Sql 'CREATE TABLE x (y int)'; $LASTEXITCODE -ne 0 }

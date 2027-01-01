@@ -11,7 +11,7 @@ export DOMAIN=localhost HTTP_PORT=8480 HTTPS_PORT=8443 PUBLIC_URL=https://localh
 export DB_OWNER_PASSWORD=owner-test DB_APP_PASSWORD=app-test DB_BACKUP_PASSWORD=backup-test
 export SMTP_HOST=mail.invalid SMTP_FROM=app@example.com
 # Always the whole of compose.yaml: the last part of this test leaves Caddy out.
-trap 'COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "rm -f /b/*.dump"; rmdir "$BACKUP_DIR"' EXIT
+trap 'COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "rm -rf /b/*"; rmdir "$BACKUP_DIR"' EXIT
 
 check() { if "${@:2}" >/dev/null 2>&1; then echo "ok      $1"; else echo "FAILED  $1"; docker compose logs --tail 30 app migrate backup caddy; exit 1; fi; }
 refuses() { ! "$@"; }
@@ -19,6 +19,9 @@ eventually() { for _ in {1..20}; do "$@" && return; sleep 0.5; done; return 1; }
 sql() { docker compose exec -T -e PGPASSWORD="$2" postgres psql -h 127.0.0.1 -U "$1" -d app -v ON_ERROR_STOP=1 -Atqc "$3"; }
 owner() { sql app_owner "$DB_OWNER_PASSWORD" "$1"; }
 app_role() { sql app_user "$DB_APP_PASSWORD" "$1"; }
+in_files() { docker run --rm --user 65532 --volumes-from "$(docker compose ps -q app)" postgres:18.1-alpine sh -c "cd /files && $1"; }
+file=00000000-0000-0000-0000-00000000000f
+file_is_back() { [[ $(in_files "cat $file") == text ]]; }
 status() { [[ $(curl -sk -o /dev/null -w '%{http_code}' "https://localhost:8443$2") == "$1" ]]; }
 records() { [[ $(owner 'SELECT count(*) FROM test_records') == "$1" ]]; }
 # What the app sees of the records of two teams: without a team, and with one.
@@ -40,17 +43,21 @@ check "app role cannot change the schema" refuses app_role 'CREATE TABLE x (y in
 check "the first administrator gets a link" bash -c "docker compose exec -T app /app admin create first@example.com | grep -q '$PUBLIC_URL/link#'"
 check "app role cannot fake migrations" refuses app_role 'DELETE FROM goose_db_version'
 
+in_files "echo text >$file"
 docker compose restart backup >/dev/null 2>&1
 sleep 3
 backup=$(docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c 'ls -1 /b/*.dump | tail -n 1 | xargs basename')
 check "backup is private" docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "[ \$(stat -c %a /b/$backup) = 600 ]"
 owner 'DELETE FROM teams'
+in_files "rm $file"
 check "data is gone" records 0
-copy=$(mktemp)
-docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine cat "/b/$backup" >"$copy"
+# As on another server: the whole folder, which belongs to somebody else.
+copies=$(mktemp -d) copy=$copies/$backup
+docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine tar -C /b -c . | tar -x -C "$copies"
 scripts/restore.sh "$copy" --yes >/dev/null
 check "a damaged backup is refused" refuses scripts/restore.sh <(head -c 2000 "$copy") --yes
-rm -f "$copy"
+rm -r "$copies"
+check "the app can read the file again" file_is_back
 check "data of both teams is back after restoring" records 2
 check "replaced data is kept" docker compose exec -T postgres psql -U app_owner -d before_restore -c 'SELECT 1 FROM test_records'
 check "app works after restoring" status 401 /api/v1/me

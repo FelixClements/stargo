@@ -2,12 +2,24 @@
 # Makes a backup now and then every day. Only the owner can read the files.
 set -eu
 umask 077
+
+# The files that people add never change, so each one is copied once, for all backups together. A copy
+# gets the time of the last backup that needs it.
+copy_files() {
+  mkdir -p /backups/files
+  find /files -type f ! -name '*.part' | while read -r path; do
+    copy=/backups/files/${path##*/}
+    if [ -e "$copy" ]; then touch "$copy"; else cp "$path" "$copy.part" && mv "$copy.part" "$copy"; fi || exit 1
+  done
+}
+
 while true; do
   file="/backups/$(date -u +%Y-%m-%dT%H%M%SZ).dump"
-  if pg_dump --format=custom --file="$file.part"; then
+  # The database first: then the files are at least those that it knows.
+  if pg_dump --format=custom --file="$file.part" && copy_files; then
     mv "$file.part" "$file"
     echo "backup made: $file"
-    find /backups -name '*.dump' -mtime "+$BACKUP_DAYS" -delete
+    find /backups -type f -mtime "+$BACKUP_DAYS" -delete
   else
     # Old backups stay when a new one fails. The health check reports it after 26 hours.
     echo "backup FAILED" >&2

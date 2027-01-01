@@ -63,6 +63,7 @@ install_app() {
   id $name &>/dev/null || useradd --system --user-group --no-create-home --home-dir $folder --shell /usr/sbin/nologin $name
   install -d -m 755 $folder
   install -d -m 700 $folder/backups
+  install -d -m 700 -o $name -g $name $folder/files
   install -d -m 700 $folder/new
   install -m 755 "$here/server.sh" "$here/app" -t $folder/new
   if [[ ! -e $PGPASSFILE ]]; then
@@ -87,18 +88,34 @@ install_app() {
   echo "The app runs at $(sed -n 's/^ADDR=//p' $folder/app.env), for the web server on this computer."
 }
 
+# Copies files that people added. They never change, so each one is copied once, for all backups together.
+# A copy gets the time of the last backup that needs it.
+copy_files() {
+  local path copy
+  find "$1" -type f ! -name '*.part' | while read -r path; do
+    copy=$2/${path##*/}
+    if [[ -e $copy ]]; then touch "$copy"; continue; fi
+    cp "$path" "$copy.part"
+    mv "$copy.part" "$copy"
+  done
+}
+
 backup() {
   local file days
   file=$folder/backups/$(date -u +%Y-%m-%dT%H%M%SZ).dump
   days=$(sed -n 's/^BACKUP_DAYS=//p' $folder/app.env)
   pg_dump -U ${database}_backup -d $database --format=custom --file="$file.part"
+  # After the database: then the files are at least those that it knows.
+  install -d -m 700 $folder/backups/files
+  copy_files $folder/files $folder/backups/files
   mv "$file.part" "$file"
   echo "backup made: $file"
-  find $folder/backups -name '*.dump*' -mtime "+${days:-14}" -delete
+  find $folder/backups -type f -mtime "+${days:-14}" -delete
 }
 
 restore() {
-  local file=$1 answer
+  local file=$1 answer files
+  files=$(dirname "$1")/files
   [[ -r $file ]] || stop "cannot read $file"
   if [[ ${2:-} != --yes ]]; then
     read -rp "This replaces ALL current data with $file. Type yes to continue: " answer
@@ -112,6 +129,12 @@ restore() {
   local sql=(psql -q -U "${database}_owner" -d postgres -v ON_ERROR_STOP=1)
   "${sql[@]}" -c "DROP DATABASE IF EXISTS ${database}_restoring" -c "CREATE DATABASE ${database}_restoring"
   pg_restore -U ${database}_owner -d ${database}_restoring --no-owner --no-privileges --exit-on-error "$file"
+  if [[ -d $files ]]; then
+    copy_files "$files" $folder/files
+    chown $name:$name $folder/files/*
+  else
+    echo "warning: there is no folder $files, so only the data is restored" >&2
+  fi
   # Swap only after the backup was loaded completely. Both names change together or not at all.
   "${sql[@]}" -c "DROP DATABASE IF EXISTS ${database}_before_restore" \
     -c "ALTER DATABASE $database RENAME TO ${database}_before_restore; ALTER DATABASE ${database}_restoring RENAME TO $database"

@@ -10,3 +10,5 @@ CREATE TABLE test_records (
 );
 SELECT separate_teams('test_records');
 INSERT INTO test_records SELECT id, gen_random_uuid() FROM teams;
+-- The tests put the content of this file in the folder themselves.
+INSERT INTO files SELECT id, '00000000-0000-0000-0000-00000000000f', 'x.txt', 'text/plain', 5, now() FROM teams WHERE name = 'A';

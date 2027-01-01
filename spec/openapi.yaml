@@ -754,6 +754,28 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
       x-access: owner
+  /api/v1/teams/{teamId}/history:
+    get:
+      operationId: HistoryApi_list
+      description: What happened in the team, newest first.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - $ref: '#/components/parameters/CursorQuery.cursor'
+        - $ref: '#/components/parameters/CursorQuery.limit'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryPage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: manager
   /api/v1/teams/{teamId}/invitations:
     get:
       operationId: InvitationsApi_list
@@ -823,27 +845,11 @@ paths:
       description: The items of the team, as a table.
       parameters:
         - $ref: '#/components/parameters/InTeam'
+        - $ref: '#/components/parameters/SortQuery'
         - $ref: '#/components/parameters/TableQuery.page'
         - $ref: '#/components/parameters/TableQuery.pageSize'
-        - $ref: '#/components/parameters/TableQuery.direction'
-        - name: search
-          in: query
-          required: false
-          schema:
-            type: string
-            maxLength: 200
-          explode: false
-        - name: sort
-          in: query
-          required: false
-          schema:
-            type: string
-            enum:
-              - name
-              - author
-              - createdAt
-            default: createdAt
-          explode: false
+        - $ref: '#/components/parameters/ItemFilter.search'
+        - $ref: '#/components/parameters/ItemFilter.sort'
       responses:
         '200':
           description: The request has succeeded.
@@ -881,6 +887,30 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/ItemFields'
+      x-access: member
+  /api/v1/teams/{teamId}/items/export:
+    get:
+      operationId: Items_export
+      description: The same table, with all pages together, as an Excel file.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - $ref: '#/components/parameters/SortQuery'
+        - $ref: '#/components/parameters/ItemFilter.search'
+        - $ref: '#/components/parameters/ItemFilter.sort'
+      responses:
+        '200':
+          description: For an operation that gives a file.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
       x-access: member
   /api/v1/teams/{teamId}/items/{id}:
     get:
@@ -959,6 +989,151 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
       x-access: member
+  /api/v1/teams/{teamId}/items/{id}/files:
+    get:
+      operationId: Items_files
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemFiles'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: member
+    post:
+      operationId: Items_addFile
+      description: Only the author of the item or a manager.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/FileUpload.name'
+      responses:
+        '201':
+          description: The request has succeeded and a new resource has been created as a result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/File'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      x-access: member
+  /api/v1/teams/{teamId}/items/{id}/files/{fileId}:
+    get:
+      operationId: Items_getFile
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: fileId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: For an operation that gives a file.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: member
+    delete:
+      operationId: Items_deleteFile
+      description: Only the author of the item or a manager.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: fileId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: member
+  /api/v1/teams/{teamId}/items/{id}/history:
+    get:
+      operationId: Items_history
+      description: Who changed what in this item and its files, newest first.
+      parameters:
+        - $ref: '#/components/parameters/InTeam'
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/CursorQuery.cursor'
+        - $ref: '#/components/parameters/CursorQuery.limit'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HistoryPage'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: member
   /api/v1/teams/{teamId}/members:
     get:
       operationId: MembersApi_list
@@ -1029,6 +1204,35 @@ paths:
       x-access: member
 components:
   parameters:
+    CursorQuery.cursor:
+      name: cursor
+      in: query
+      required: false
+      description: '`nextCursor` from the previous page. Do not build or read this value.'
+      schema:
+        type: string
+        maxLength: 200
+      explode: false
+    CursorQuery.limit:
+      name: limit
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 100
+        default: 50
+      explode: false
+    FileUpload.name:
+      name: name
+      in: query
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+      explode: false
     InTeam:
       name: teamId
       in: path
@@ -1036,6 +1240,26 @@ components:
       schema:
         type: string
         format: uuid
+    ItemFilter.search:
+      name: search
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 200
+      explode: false
+    ItemFilter.sort:
+      name: sort
+      in: query
+      required: false
+      schema:
+        type: string
+        enum:
+          - name
+          - author
+          - createdAt
+        default: createdAt
+      explode: false
     SearchQuery.page:
       name: page
       in: query
@@ -1066,7 +1290,7 @@ components:
         type: string
         maxLength: 200
       explode: false
-    TableQuery.direction:
+    SortQuery:
       name: direction
       in: query
       required: false
@@ -1177,21 +1401,6 @@ components:
         - goes
         - needsOwner
       description: What happens to a team when the account of this person is deleted.
-    CursorQuery:
-      type: object
-      properties:
-        cursor:
-          type: string
-          maxLength: 200
-          description: '`nextCursor` from the previous page. Do not build or read this value.'
-        limit:
-          type: integer
-          format: int32
-          minimum: 1
-          maximum: 100
-          default: 50
-      additionalProperties: false
-      description: Query parameters for a list with cursor paging, the default for lists.
     EmailAddress:
       type: object
       required:
@@ -1213,6 +1422,32 @@ components:
           type: boolean
           description: A new account needs a name and a password, and a reset only a password.
       additionalProperties: false
+    File:
+      type: object
+      required:
+        - id
+        - name
+        - type
+        - size
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        type:
+          type: string
+          description: What is in it. The page shows only the types that start with image/.
+        size:
+          type: integer
+          format: int64
+          description: In bytes.
+        createdAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+      description: What people see of a file. Each feature has its own operations for the files of its records.
     GoToSignIn:
       type: object
       required:
@@ -1222,6 +1457,77 @@ components:
           type: string
       additionalProperties: false
       description: Where to send the browser. The cookie lets only this browser come back.
+    HistoryChange:
+      type: object
+      required:
+        - field
+        - hidden
+      properties:
+        field:
+          type: string
+          description: The name of the column.
+        before: {}
+        after: {}
+        hidden:
+          type: boolean
+          description: The history does not keep the values of this column.
+      additionalProperties: false
+    HistoryEntry:
+      type: object
+      required:
+        - id
+        - table
+        - recordId
+        - action
+        - changes
+        - byApp
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        table:
+          type: string
+          description: 'The kind of record: the name of its table.'
+        recordId:
+          type: string
+          format: uuid
+        recordName:
+          type: string
+          description: The name that the record had then, if it has one.
+        action:
+          type: string
+          enum:
+            - created
+            - changed
+            - deleted
+        changes:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryChange'
+        personName:
+          type: string
+          description: Who did it. Missing when that person is no longer in the team.
+        byApp:
+          type: boolean
+          description: The app did it by itself, at a fixed time.
+        createdAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+      description: One change of one record.
+    HistoryPage:
+      type: object
+      required:
+        - entries
+      properties:
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryEntry'
+        nextCursor:
+          type: string
+      additionalProperties: false
     Invitation:
       type: object
       required:
@@ -1351,6 +1657,17 @@ components:
           format: int32
           minimum: 0
           maximum: 100
+      additionalProperties: false
+    ItemFiles:
+      type: object
+      required:
+        - files
+      properties:
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/File'
+          description: The oldest first.
       additionalProperties: false
     ItemTable:
       type: object

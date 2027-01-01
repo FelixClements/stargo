@@ -10,6 +10,28 @@ import (
 	"github.com/google/uuid"
 )
 
+type File struct {
+	TeamID    uuid.UUID
+	ID        uuid.UUID
+	Name      string
+	Type      string
+	Size      int64
+	CreatedAt time.Time
+}
+
+type History struct {
+	TeamID     uuid.UUID
+	ID         uuid.UUID
+	TableName  string
+	RecordID   uuid.UUID
+	RecordName *string
+	Action     string
+	Changes    []byte
+	UserID     *uuid.UUID
+	ByApp      bool
+	CreatedAt  time.Time
+}
+
 type Notice struct {
 	ID        uuid.UUID
 	Email     string

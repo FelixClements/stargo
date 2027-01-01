@@ -14,6 +14,7 @@ CREATE TABLE [[.Table]] (
 CREATE INDEX [[.Table]]_newest ON [[.Table]] (team_id, created_at DESC, id DESC);
 CREATE INDEX [[.Table]]_created_by ON [[.Table]] (created_by);
 SELECT separate_teams('[[.Table]]');
+SELECT keep_history('[[.Table]]');
 
 -- +goose Down
 DROP TABLE [[.Table]];

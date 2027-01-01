@@ -36,6 +36,8 @@ services:
       # Caddy is in this network, so the app believes its X-Forwarded-For header.
       TRUSTED_PROXIES: 172.30.77.0/24
       METRICS_ADDR: ":9090"
+      TIME_ZONE: ${TIME_ZONE:-}
+      FILES_PER_TEAM_GB: ${FILES_PER_TEAM_GB:-}
       SIGN_IN: ${SIGN_IN:-}
       SIGN_UP: ${SIGN_UP:-}
       OIDC_ISSUER: ${OIDC_ISSUER:-}
@@ -51,6 +53,8 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-}
       SMTP_TLS: ${SMTP_TLS:-}
+    volumes:
+      - files:/files
     networks: [web, database]
     stop_grace_period: 30s
     healthcheck:
@@ -108,6 +112,7 @@ services:
     volumes:
       - ./deploy/backup.sh:/backup.sh:ro
       - ${BACKUP_DIR:-./backups}:/backups
+      - files:/files:ro
     networks: [database]
     healthcheck:
       # Unhealthy when the newest backup is older than 26 hours.
@@ -128,4 +133,5 @@ networks:
 
 volumes:
   caddy:
+  files:
   postgres:

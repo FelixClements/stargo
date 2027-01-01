@@ -36,7 +36,9 @@ JOB = "internal/features/items/jobs.go"
 CONTRACT = "internal/features/items/items.tsp"
 CLEANUP = "internal/core/auth/cleanup.go"
 WEB = "web/src/features/items/queries.ts"
-MIGRATION = "db/migrations/00009_x.sql"
+MIGRATION = "db/migrations/00099_x.sql"
+FILES = "internal/core/files/files.go"
+HISTORY = "db/migrations/00010_history.sql"
 SIGN_IN = "internal/core/auth/email.go"
 SIGN_IN_QUERIES = "internal/core/auth/email.sql"
 MEMBERS = "internal/core/members/members.go"
@@ -253,7 +255,7 @@ def _(app):
 @mistake("table without a team", r"notes: start with team_id uuid NOT NULL")
 def _(app):
     app.migration("CREATE TABLE notes (id uuid PRIMARY KEY);\nALTER TABLE notes ENABLE ROW LEVEL SECURITY;", "DROP TABLE notes;")
-    app.replace(QUERIES, "-- owns: items", "-- owns: items, notes")
+    app.replace(QUERIES, "-- owns: items,", "-- owns: items, notes,")
 
 
 @mistake("table without an index on the team", r"notes: this table needs an index that starts with team_id")
@@ -281,15 +283,26 @@ def _(app):
     new_table(app, more="item_id uuid,\n    FOREIGN KEY (team_id, item_id) REFERENCES items ON DELETE SET NULL,")
 
 
-def new_table(app, more="", key="PRIMARY KEY (team_id, id)", separate="SELECT separate_teams('notes');", before=""):
+@mistake("table without a history", r"notes: call keep_history for this table")
+def _(app):
+    new_table(app, history="")
+
+
+@mistake("table that forgets its files", r"notes: call owns_files for this table")
+def _(app):
+    new_table(app, more="file_id uuid,\n    FOREIGN KEY (team_id, file_id) REFERENCES files,")
+
+
+def new_table(app, more="", key="PRIMARY KEY (team_id, id)", separate="SELECT separate_teams('notes');", before="", history="SELECT keep_history('notes');"):
     app.migration(f"""{before}CREATE TABLE notes (
     team_id uuid NOT NULL DEFAULT app_team() REFERENCES teams (id) ON DELETE CASCADE,
     id      uuid NOT NULL,
     {more}
     {key}
 );
-{separate}""", "DROP TABLE notes;")
-    app.replace(QUERIES, "-- owns: items", "-- owns: items, notes")
+{separate}
+{history}""", "DROP TABLE notes;")
+    app.replace(QUERIES, "-- owns: items,", "-- owns: items, notes,")
 
 
 for name, expected, statements in [
@@ -309,8 +322,8 @@ for name, expected, statements in [
 
 @mistake("feature with the whole database", r"only core works outside a team")
 def _(app):
-    app.replace(HANDLERS, "type Items struct{ Queue *jobs.Queue }", "type Items struct {\n\tQueue    *jobs.Queue\n\tDatabase *db.Database\n}")
-    app.replace("internal/app/features.go", "items.Items{Queue: queue}", "items.Items{Queue: queue, Database: database}")
+    app.replace(HANDLERS, "type Items struct {\n", "type Items struct {\n\tDatabase *db.Database\n")
+    app.replace("internal/app/features.go", "items.Items{Queue: queue,", "items.Items{Database: database, Queue: queue,")
     app.replace(HANDLERS, "db.InTx(ctx, member.Team, func(tx db.Tx) (item, error) { return get(", "db.InTx(ctx, h.Database.Team(request.TeamId, member.UserID), func(tx db.Tx) (item, error) { return get(")
 
 
@@ -841,6 +854,99 @@ def _(app):
     app.append("internal/core/users/users.go", "\nfunc CountPeople(ctx context.Context, tx db.Tx) (int64, error) { return queries.New(tx).CountPeople(ctx) }\n")
 
 
+# --- Files, Excel and history
+
+@mistake("file of another record", r"FAIL.*TestFileOfAnItem")
+def _(app):
+    app.replace(QUERIES, "WHERE item_id = @item_id AND file_id = @file_id;", "WHERE item_id = @item_id AND file_id = @file_id OR file_id = @file_id;")
+
+
+@mistake("file from somebody who may not change the record", r"FAIL.*TestFileOfAnItem")
+def _(app):
+    app.replace(HANDLERS, "		if err := checkMayChange(ctx, tx, member, request.Id); err != nil {\n			return err\n		}\n		return addFile", "		return addFile")
+
+
+@mistake("file whose content nobody looks at", r"FAIL.*TestFilesThatAreRefused")
+def _(app):
+    app.replace(FILES, "if !isOfType(start[:n], kind) {", "if !isOfType(start[:n], kind) && n == 0 {")
+
+
+@mistake("file larger than the limit", r"FAIL.*TestFilesThatAreRefused")
+def _(app):
+    app.replace("internal/core/contract/contract.go", "http.MaxBytesReader(w, content, files.MaxBytes)", "http.MaxBytesReader(w, content, 2*files.MaxBytes)")
+
+
+@mistake("file over the space of the team", r"FAIL.*TestFilesThatAreRefused")
+def _(app):
+    app.replace(FILES, "s.checkSpace(ctx, tx, member, size)", "s.checkSpace(ctx, tx, member, 0)")
+
+
+@mistake("file that stays when it is refused", r"FAIL.*(TestFileOfAnItem|TestFilesThatAreRefused)")
+def _(app):
+    app.replace(FILES, "	if err != nil && refused {\n		s.remove(id.String())\n	}\n", "	_ = refused\n")
+
+
+@mistake("type of a file that a browser may run", r"FAIL.*TestCleanName")
+def _(app):
+    app.replace(FILES, '".pdf": "application/pdf",', '".pdf": "application/pdf", ".svg": "image/svg+xml",')
+
+
+@mistake("file that opens in the app", r"FAIL.*TestFileOfAnItem")
+def _(app):
+    app.replace("internal/core/server/download.go", '"attachment"', '"inline"')
+
+
+@mistake("cleanup removes a file in use", r"FAIL.*TestCleanup")
+def _(app):
+    app.replace(FILES, "		delete(old, id)\n", "		_ = id\n")
+
+
+@mistake("cleanup removes a file that still has to be in a backup", r"FAIL.*TestCleanup")
+def _(app):
+    app.replace(FILES, "const keepAtLeast = 48 * time.Hour", "const keepAtLeast = time.Hour")
+
+
+@mistake("everybody reads the names of all files", r"files: core_reads: only separate_teams makes policies")
+def _(app):
+    app.replace("db/migrations/00009_files.sql", "USING (app_core())", "USING (true)")
+
+
+@mistake("amount that is a text in Excel", r"FAIL.*TestEachCellHasItsType")
+def _(app):
+    app.replace("internal/core/excel/excel.go", "return float64(value(row)) / 100 }}\n}\n\n// Percent", "return strconv.FormatInt(value(row), 10) }}\n}\n\n// Percent")
+
+
+@mistake("Excel file with more than the table shows", r"FAIL.*TestExport")
+def _(app):
+    app.pattern(HANDLERS, r"Search: params.Search,( Sort: string\(\*params.Sort\), Descending: \*params.Direction == api.ItemsExport)", r"Search: nil,\1")
+
+
+@mistake("history without what is deleted", r"items: call keep_history for this table")
+def _(app):
+    app.replace(HISTORY, "AFTER INSERT OR UPDATE OR DELETE ON", "AFTER INSERT OR UPDATE ON")
+
+
+@mistake("history that the app can change", r"FAIL.*TestPostgresRefuses")
+def _(app):
+    app.replace("internal/core/db/db.go", "ON river_migration, history FROM", "ON river_migration FROM")
+    app.replace(HISTORY, "FOR SELECT USING (team_id = app_team())", "USING (team_id = app_team())")
+
+
+@mistake("function with the rights of the owner changed", r"forget_history: this function has the rights of the owner")
+def _(app):
+    app.replace(HISTORY, "interval '1 year'", "interval '1 hour'")
+
+
+@mistake("history of a record that somebody may not see", r"FAIL.*TestHistoryOfAnItem")
+def _(app):
+    app.pattern(HANDLERS, r"		if _, err := get\(ctx, tx, request.Id\); err != nil \{\n			return api.HistoryPage\{\}, err\n		\}\n", "")
+
+
+@mistake("history of the team for everybody in it", r"FAIL.*TestHistoryOfAnItem")
+def _(app):
+    app.replace("internal/core/history/history.tsp", "@access(Access.manager)", "@access(Access.member)")
+
+
 # --- Database
 
 @mistake("old migration changed", r"old migration changed")
@@ -932,7 +1038,7 @@ def _(app):
 
 @mistake("feature uses a page", r"A feature uses its own folder, core and what another feature exports")
 def _(app):
-    app.append(WEB, '\nexport { Route } from "@/routes/t/$teamId/items";\n')
+    app.append(WEB, '\nexport { Route } from "@/routes/t/$teamId/items.index";\n')
 
 
 # --- The checks themselves
@@ -1017,12 +1123,12 @@ def _(app):
 
 @correct("search with OR")
 def _(app):
-    app.write(QUERIES, app.read(QUERIES).replace("lower(@search::text)) > 0\nORDER", "lower(@search::text)) > 0 OR items.note = @search\nORDER"))
+    app.replace(QUERIES, "::text, ''))) > 0\nORDER", "::text, ''))) > 0 OR items.note = sqlc.narg('search')\nORDER")
 
 
 @correct("job at a fixed time for each team, that writes to the log")
 def _(app):
-    app.append(JOB, '\ntype reminder struct{}\n\nfunc (reminder) Kind() string { return "reminder" }\n\nfunc init() {\n\tjobs.Register(remind)\n\tjobs.EveryTeam(river.PeriodicInterval(time.Hour), reminder{})\n}\n\nfunc remind(ctx context.Context, job jobs.Job, _ reminder) error {\n\tfound, err := db.InTx(ctx, job.Team, func(tx db.Tx) (table, error) {\n\t\treturn list(ctx, tx, tableQuery{Search: "", Sort: "name", Descending: false, Page: 1, PageSize: 1})\n\t})\n\tslog.InfoContext(ctx, "counted items", "count", found.Count)\n\treturn err\n}\n')
+    app.append(JOB, '\ntype reminder struct{}\n\nfunc (reminder) Kind() string { return "reminder" }\n\nfunc init() {\n\tjobs.Register(remind)\n\tjobs.EveryTeam(river.PeriodicInterval(time.Hour), reminder{})\n}\n\nfunc remind(ctx context.Context, job jobs.Job, _ reminder) error {\n\tfound, err := db.InTx(ctx, job.Team, func(tx db.Tx) (table, error) {\n\t\treturn list(ctx, tx, tableQuery{Search: nil, Sort: "name", Descending: false, Page: 1, PageSize: 1})\n\t})\n\tslog.InfoContext(ctx, "counted items", "count", found.Count)\n\treturn err\n}\n')
     for name in ("github.com/riverqueue/river", "log/slog", "time"):
         app.add_import(JOB, name)
 

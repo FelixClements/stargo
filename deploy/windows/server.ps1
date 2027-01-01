@@ -101,7 +101,7 @@ function Wait-UntilReady {
 function Install-App {
   if ($PSScriptRoot -eq $folder) { throw 'Run this from the folder of the version that you downloaded.' }
   Get-PostgresProgram psql | Out-Null
-  New-Item -ItemType Directory -Force $folder, "$folder\logs", "$folder\backups" | Out-Null
+  New-Item -ItemType Directory -Force $folder, "$folder\logs", "$folder\files", "$folder\backups\files" | Out-Null
   # Only administrators (S-1-5-32-544) and Windows itself (S-1-5-18).
   Invoke-Program icacls @($folder, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/q') | Out-Null
   if (-not (Test-Path $passwords)) {
@@ -126,11 +126,12 @@ function Install-App {
   }
   Move-Item "$folder\app.new.exe" $app -Force
   Copy-Item "$PSScriptRoot\server.ps1" $folder -Force
-  # The app can read its program and settings, and write only its log.
+  # The app can read its program and settings, and write only its log and the files that people add.
   Invoke-Program icacls @($folder, '/grant:r', "NT SERVICE\${name}:(RX)", '/q') | Out-Null
   Invoke-Program icacls @($app, '/grant:r', "NT SERVICE\${name}:(RX)", '/q') | Out-Null
   Invoke-Program icacls @("$folder\app.env", '/grant:r', "NT SERVICE\${name}:(R)", '/q') | Out-Null
   Invoke-Program icacls @("$folder\logs", '/grant:r', "NT SERVICE\${name}:(OI)(CI)M", '/q') | Out-Null
+  Invoke-Program icacls @("$folder\files", '/grant:r', "NT SERVICE\${name}:(OI)(CI)M", '/q') | Out-Null
   Start-Service $name
 
   $run = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$folder\server.ps1`" backup"
@@ -141,14 +142,29 @@ function Install-App {
   Write-Host 'The app runs at 127.0.0.1:8080, for the web server on this computer.'
 }
 
+# Copies files that people added. They never change, so each one is copied once, for all backups together.
+# A copy gets the time of the last backup that needs it.
+function Copy-Files([string]$From, [string]$To) {
+  Get-ChildItem $From -File -Exclude *.part -Recurse | ForEach-Object {
+    $copy = "$To\$($_.Name)"
+    if (-not (Test-Path $copy)) {
+      Copy-Item $_.FullName "$copy.part"
+      Move-Item "$copy.part" $copy
+    }
+    (Get-Item $copy).LastWriteTime = Get-Date
+  }
+}
+
 function Backup-Database {
   $file = "$folder\backups\$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHHmmssZ')).dump"
   Invoke-Program (Get-PostgresProgram pg_dump) @('-U', "${database}_backup", '-d', $database, '--format=custom', "--file=$file.part")
+  # After the database: then the files are at least those that it knows.
+  Copy-Files "$folder\files" "$folder\backups\files"
   Move-Item "$file.part" $file
   Write-Host "backup made: $file"
   $days = (Get-Content "$folder\app.env") -match '^BACKUP_DAYS=\d+' -replace '\D' | Select-Object -Last 1
   if (-not $days) { $days = 14 }
-  Get-ChildItem "$folder\backups\*.dump*" | Where-Object LastWriteTime -lt (Get-Date).AddDays(-$days) | Remove-Item
+  Get-ChildItem "$folder\backups" -File -Recurse | Where-Object LastWriteTime -lt (Get-Date).AddDays(-$days) | Remove-Item
 }
 
 function Restore-Database([string]$File) {
@@ -163,6 +179,8 @@ function Restore-Database([string]$File) {
   try {
     Invoke-Program $psql ($sql + @('-c', "DROP DATABASE IF EXISTS ${database}_restoring", '-c', "CREATE DATABASE ${database}_restoring"))
     Invoke-Program $restore @('-U', "${database}_owner", '-d', "${database}_restoring", '--no-owner', '--no-privileges', '--exit-on-error', $File)
+    $files = "$(Split-Path $File)\files"
+    if (Test-Path $files) { Copy-Files $files "$folder\files" } else { Write-Warning "There is no folder $files, so only the data is restored." }
     # Swap only after the backup was loaded completely. Both names change together or not at all.
     Invoke-Program $psql ($sql + @('-c', "DROP DATABASE IF EXISTS ${database}_before_restore", '-c',
         "ALTER DATABASE $database RENAME TO ${database}_before_restore; ALTER DATABASE ${database}_restoring RENAME TO $database"))

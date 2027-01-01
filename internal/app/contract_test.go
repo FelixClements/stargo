@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/apptest"
@@ -23,12 +24,12 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 
 type operation struct {
 	id, method, path, access string
-	hasBody                  bool
+	hasBody, hasQuery        bool // that it cannot do without
 }
 
 func operations(t *testing.T) []operation {
 	t.Helper()
-	document, err := contract.Load(func(string) bool { return true })
+	document, _, err := contract.Load(func(string) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +37,8 @@ func operations(t *testing.T) []operation {
 	for path, item := range document.Paths.Map() {
 		for method, op := range item.Operations() {
 			access, _ := op.Extensions["x-access"].(string)
-			all = append(all, operation{op.OperationID, method, path, access, op.RequestBody != nil})
+			hasQuery := slices.ContainsFunc(op.Parameters, func(p *openapi3.ParameterRef) bool { return p.Value.In == "query" && p.Value.Required })
+			all = append(all, operation{op.OperationID, method, path, access, op.RequestBody != nil, hasQuery})
 		}
 	}
 	if len(all) == 0 {
@@ -103,7 +105,7 @@ func TestAccess(t *testing.T) {
 				if op.hasBody {
 					body = `{"made up":`
 				}
-				if !isRefused && op.hasBody {
+				if !isRefused && (op.hasBody || op.hasQuery) {
 					want = http.StatusBadRequest
 				} else if !isRefused {
 					want = reached
