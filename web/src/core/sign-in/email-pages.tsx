@@ -1,10 +1,8 @@
-import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { api, unwrap } from "@/core/client";
-import { ErrorMessage } from "@/core/error-message";
-import { Field, onSubmit } from "@/core/field";
+import { Field, Form } from "@/core/form";
 import { Panel } from "./public-layout";
 
 export function NewAccountPage() {
@@ -31,28 +29,30 @@ export function ForgottenPasswordPage() {
 
 /** Never tells whether there is an account: only the owner of the address may know. */
 function EmailPage(props: { title: string; explanation: string; sent: ReactNode; send: (email: string) => Promise<unknown> }) {
-  const request = useMutation({ mutationFn: props.send });
+  const [sentTo, setSentTo] = useState("");
   return (
-    <Panel title={request.isSuccess ? "Look at your email" : props.title}>
-      {request.isSuccess ? (
+    <Panel title={sentTo ? "Look at your email" : props.title}>
+      {sentTo ? (
         <>
           <p>
-            We sent an email to <strong className="wrap-anywhere">{request.variables}</strong>. {props.sent}
+            We sent an email to <strong className="wrap-anywhere">{sentTo}</strong>. {props.sent}
           </p>
           <p className="text-muted-foreground text-sm">Nothing after a few minutes? Look in the folder for spam, and check the address.</p>
-          <Button variant="outline" onClick={() => request.reset()}>
+          <Button variant="outline" onClick={() => setSentTo("")}>
             Use another address
           </Button>
         </>
       ) : (
-        <form onSubmit={onSubmit((read) => request.mutate(read("email")))} className="space-y-4">
+        <Form
+          button="Send email"
+          send={async (read) => {
+            await props.send(read("email"));
+            setSentTo(read("email"));
+          }}
+        >
           <p className="text-muted-foreground text-sm">{props.explanation}</p>
           <Field label="Email address" name="email" type="email" autoComplete="username" maxLength={254} required />
-          <ErrorMessage error={request.error} />
-          <Button type="submit" className="w-full" disabled={request.isPending}>
-            Send email
-          </Button>
-        </form>
+        </Form>
       )}
       <BackToSignIn />
     </Panel>

@@ -36,6 +36,7 @@ JOB = "internal/features/items/jobs.go"
 CONTRACT = "internal/features/items/items.tsp"
 CLEANUP = "internal/core/auth/cleanup.go"
 WEB = "web/src/features/items/queries.ts"
+ITEM_PAGE = "web/src/features/items/item-page.tsx"
 MIGRATION = "db/migrations/00099_x.sql"
 FILES = "internal/core/files/files.go"
 HISTORY = "db/migrations/00010_history.sql"
@@ -998,7 +999,7 @@ def _(app):
 
 @mistake("fetch through window", r"no-restricted-properties")
 def _(app):
-    app.replace(WEB, "mutationFn: (id: string) =>", "onMutate: () => window.fetch('/api/v1/me'),\n    mutationFn: (id: string) =>")
+    app.replace(ITEM_PAGE, "const remove = useChange(async () => {", "const remove = useChange(async () => {\n    await window.fetch('/api/v1/me');")
 
 
 @mistake("button without a name", r"control-has-associated-label")
@@ -1008,12 +1009,12 @@ def _(app):
 
 @mistake("any in TypeScript", r"no-explicit-any")
 def _(app):
-    app.replace(WEB, "mutationFn: (id: string) =>", "mutationFn: (id: any) =>")
+    app.replace(WEB, "(teamId: string, id: string) =>", "(teamId: string, id: any) =>")
 
 
 @mistake("TypeScript error silenced", r"switches a check off")
 def _(app):
-    app.replace(WEB, "export function useDeleteItem() {", "export function useDeleteItem() {\n  // @ts-ignore")
+    app.replace(ITEM_PAGE, "  const path = { teamId, id };", "  // @ts-ignore\n  const path = { teamId, id };")
 
 
 @mistake("page inserts HTML", r"no-danger")
@@ -1023,7 +1024,42 @@ def _(app):
 
 @mistake("promise forgotten", r"no-floating-promises")
 def _(app):
-    app.replace(WEB, "onSettled: () => client.invalidateQueries", "onSettled: () => void 0,\n    onSuccess: () => {\n      client.invalidateQueries({ queryKey: [] });\n    },\n    onMutate: () => client.invalidateQueries")
+    app.replace(ITEM_PAGE, "await navigate(", "navigate(")
+
+
+@mistake("date in the language of the browser", r"Use web/src/core/format.ts")
+def _(app):
+    app.replace(ITEM_PAGE, "{formatNumber(quantity)}", "{new Date(item.data.createdAt).toLocaleDateString()} {formatNumber(quantity)}")
+
+
+@mistake("amount in the language of the browser", r"Use web/src/core/format.ts")
+def _(app):
+    app.replace(ITEM_PAGE, "{formatNumber(quantity)}", "{new Intl.NumberFormat().format(quantity)} {formatNumber(quantity)}")
+
+
+@mistake("question in a window of the browser", r"no-alert")
+def _(app):
+    app.replace(ITEM_PAGE, "act={() => remove.mutate()}", "act={() => window.confirm(name) && remove.mutate()}")
+
+
+@mistake("form that somebody can send twice", r"FAIL.*form\.test\.tsx > sends a form once")
+def _(app):
+    app.replace("web/src/core/form.tsx", "sending.current = true;", "sending.current = false;")
+
+
+@mistake("form that hides what is wrong", r"FAIL.*form\.test\.tsx > tells next to each field")
+def _(app):
+    app.replace("web/src/core/form.tsx", "setProblem(problemOf(event.currentTarget));\n      if", "if")
+
+
+@mistake("moment in the time zone of the browser", r"FAIL.*format\.test\.ts > shows moments in the time zone")
+def _(app):
+    app.replace("web/src/core/format.ts", '{ timeZone, dateStyle: "medium" }', '{ dateStyle: "medium" }')
+
+
+@mistake("anything from the address in a table", r"FAIL.*table\.test\.ts > reads")
+def _(app):
+    app.replace("web/src/core/table.tsx", "...(sorts.includes(sort as T[\"sort\"]) && { sort }),", "...(sort !== undefined && { sort }),")
 
 
 @mistake("unused frontend code", r"Unused exports")
@@ -1033,7 +1069,7 @@ def _(app):
 
 @mistake("frontend core uses a feature", r"Core never uses a feature or a page")
 def _(app):
-    app.append("web/src/core/error-message.tsx", '\nexport { useDeleteItem } from "@/features/items/queries";\n')
+    app.append("web/src/core/error-message.tsx", '\nexport { itemQuery } from "@/features/items/queries";\n')
 
 
 @mistake("feature uses a page", r"A feature uses its own folder, core and what another feature exports")

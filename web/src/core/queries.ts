@@ -1,5 +1,7 @@
 import { QueryCache, MutationCache, QueryClient, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, signIn, unwrap } from "./client";
+import { setTimeZone } from "./format";
+import { say } from "./messages";
 
 function onError(error: Error) {
   if (error instanceof ApiError && error.problem.status === 401) {
@@ -23,7 +25,7 @@ export const queryClient = new QueryClient({
 export const signInQuery = queryOptions({
   queryKey: ["sign-in"],
   queryFn: () => unwrap(api.GET("/api/v1/sign-in")),
-  staleTime: Number.POSITIVE_INFINITY,
+  staleTime: "static",
 });
 
 let shown = "";
@@ -33,6 +35,7 @@ export const meQuery = queryOptions({
   queryKey: ["me"],
   queryFn: async () => {
     const me = await unwrap(api.GET("/api/v1/me"));
+    setTimeZone(me.timeZone);
     shown ||= me.id;
     if (shown !== me.id) {
       window.location.reload();
@@ -49,8 +52,15 @@ export const accountQuery = queryOptions({
   queryFn: () => unwrap(api.GET("/api/v1/account")),
 });
 
-/** Changes something, and then shows how everything is now. Also after an error: maybe somebody else changed it. */
-export function useChange<T = void>(change: (value: T) => Promise<unknown>) {
+/**
+ * Changes something, and then shows how everything is now. Also after an error: maybe somebody else changed it.
+ * When it worked, `done` is shown for a few seconds.
+ */
+export function useChange<T = void>(change: (value: T) => Promise<unknown>, done?: string) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: change, onSettled: () => client.invalidateQueries() });
+  return useMutation({
+    mutationFn: change,
+    onSuccess: () => done && say(done),
+    onSettled: () => client.invalidateQueries(),
+  });
 }

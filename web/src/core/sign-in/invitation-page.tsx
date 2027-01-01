@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ApiError, api, forgetInvitation, invitationToken, signIn, signOut, unwrap } from "@/core/client";
-import { ErrorMessage } from "@/core/error-message";
+import { ErrorMessage, Waiting } from "@/core/error-message";
 import { signInQuery } from "@/core/queries";
 import { roleNames } from "@/core/team/roles";
 import { OpenLinkAgain, PasswordForm } from "./link-page";
@@ -15,6 +15,7 @@ export function InvitationPage() {
   const invitation = useQuery({
     queryKey: ["invitation", token],
     queryFn: () => unwrap(api.POST("/api/v1/invitation", { body: { token } })),
+    staleTime: "static",
     enabled: token !== "",
   });
   const accept = useMutation({
@@ -38,16 +39,14 @@ export function InvitationPage() {
     return <OpenLinkAgain />;
   }
   if (!invitation.data || !options.data) {
-    const error = invitation.error ?? options.error;
-    return error ? (
-      <Panel title="This does not work">
-        <ErrorMessage error={error} />
+    const waiting = invitation.data ? options : invitation;
+    return (
+      <Panel title={waiting.error ? "This does not work" : "One moment"}>
+        <Waiting on={waiting} />
         <a href="/" className="text-sm underline">
           Go to the app
         </a>
       </Panel>
-    ) : (
-      <p>Loading…</p>
     );
   }
   const { team, invitedBy, role, email, hasAccount, signedInAs } = invitation.data;

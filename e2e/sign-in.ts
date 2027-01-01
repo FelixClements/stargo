@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import AxeBuilder from "@axe-core/playwright";
 import { type Browser, expect, type Page } from "@playwright/test";
 
 export const password = "a long password for tests";
@@ -8,7 +9,7 @@ export const addressOf = (name: string) => `${name.toLowerCase().replaceAll(" ",
 
 /** Opens the app in a browser of its own, as somebody with this name. */
 export async function openAs(browser: Browser, name: string): Promise<Page> {
-  const page = await browser.newPage();
+  const page = await (await browser.newContext()).newPage();
   await signInAs(page, name);
   return page;
 }
@@ -88,7 +89,35 @@ export function forgetProofs() {
   execFileSync("docker", ["compose", "-f", "../compose.dev.yaml", "exec", "-T", "postgres", ...change]);
 }
 
-/** Only a table may be wider than the screen, because it scrolls by itself. */
-export async function expectToFit(page: Page) {
+/** The page fits on the screen, and somebody who cannot see or use a mouse can use it. In light and in dark. */
+export async function expectGoodPage(page: Page) {
+  await page.locator("h1").waitFor({ state: "attached" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    // Buttons change colour slowly.
+    await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((one) => one instanceof CSSTransition).map((one) => one.finished)));
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map(({ help, nodes }) => [colorScheme, help, ...nodes.map(({ html }) => html)])).toEqual([]);
+  }
+}
+
+/** Goes to a page of the menu, which is behind a button on a phone. */
+export async function openFromMenu(page: Page, name: string) {
+  await openMenu(page);
+  await page.getByRole("link", { name, exact: true }).click();
+}
+
+export async function openMenu(page: Page) {
+  await page.getByRole("banner").waitFor();
+  const menu = page.getByRole("button", { name: "Menu", expanded: false });
+  if (await menu.isVisible()) {
+    await menu.click();
+  }
+}
+
+/** Does something that first asks whether somebody is sure. */
+export async function confirm(page: Page, name: string) {
+  await page.getByRole("button", { name, exact: true }).click();
+  await page.getByRole("dialog").getByRole("button").last().click();
 }

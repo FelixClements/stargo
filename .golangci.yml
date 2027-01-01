@@ -41,7 +41,7 @@ linters:
         - { pattern: '^db\.Tx\.', pkg: 'internal/core/db$', msg: "write the query in the .sql file of the feature" }
         - { pattern: '^queries\.DBTX\.', pkg: '/internal/queries$', msg: "write the query in the .sql file of the feature" }
         - { pattern: '^db\.(Database(\..+)?|(Do)?InCore|Open|Migrate)$', pkg: 'internal/core/db$', msg: "only core works outside a team; use teams.Current(ctx).Team" }
-        - { pattern: '^teams\.(Add|Create|Delete|Find|IDs|LeaveAll|Lock|Others|Remove|Rename|SetRole|Sit|WithSeat|Welcome)$', pkg: 'internal/core/teams$', msg: "only core decides who is in a team" }
+        - { pattern: '^teams\.(Add|Create|Delete|Find|IDs|LeaveAll|Lock|Remove|Rename|SetRole|Sit|WithSeat|Welcome)$', pkg: 'internal/core/teams$', msg: "only core decides who is in a team" }
         - { pattern: '^users\.(Block|Create|Delete|Find(Actor|ForRights|UseOfAddress)|Hold(ForChange)?|Lock(Accounts)?|MakeAdministrator|RemoveAdministrator|Rename|SaveSignIn|SetAddress|TakeAddress|Unblock|UpdateIdentity|WithActor|WithAddress)$', pkg: 'internal/core/users$', msg: "only signing in decides who somebody is" }
         - { pattern: '^jobs\.(RegisterCore|Schedule)$', pkg: 'internal/core/jobs$', msg: "a job of a feature works for a team; use jobs.Register or jobs.EveryTeam" }
         # Everywhere else.
@@ -53,7 +53,7 @@ linters:
     # What may be in the log. Personal data and secrets may not. A new name needs the approval of the user.
     sloglint:
       static-msg: true
-      allowed-keys: [addr, admin, admin_id, bytes, cause, count, error, file, ip, method, ms, path, request_id, status, team_id, user_id]
+      allowed-keys: [addr, admin, admin_id, bytes, cause, count, error, file, ip, method, ms, path, request_id, status, user_id]
   exclusions:
     rules:
       - { linters: [forbidigo], path: '^(internal/(core|app|apptest)|cmd)/', text: "of the feature|only core|only signing|works for a team" }

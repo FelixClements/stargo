@@ -33,7 +33,8 @@ func LoadConfig(env *Env) Config {
 		PublicURL:   strings.TrimSuffix(env.Required("PUBLIC_URL"), "/"),
 	}
 	var err error
-	if config.TimeZone, err = time.LoadLocation(env.Optional("TIME_ZONE", "UTC")); err != nil {
+	// "Local" is a name that only Go knows, and browsers do not.
+	if config.TimeZone, err = time.LoadLocation(env.Optional("TIME_ZONE", "UTC")); err != nil || config.TimeZone == time.Local {
 		env.Fail("TIME_ZONE", "must be a time zone such as Europe/Amsterdam")
 	}
 	if u, err := url.Parse(config.PublicURL); err != nil || u.Host == "" || u.Path != "" {

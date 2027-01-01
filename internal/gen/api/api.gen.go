@@ -92,11 +92,10 @@ func (e HistoryEntryAction) Valid() bool {
 
 // Defines values for Needs.
 const (
-	NeedsEmail      Needs = "email"
-	NeedsMail       Needs = "mail"
-	NeedsSharedTeam Needs = "sharedTeam"
-	NeedsSignUp     Needs = "signUp"
-	NeedsSso        Needs = "sso"
+	NeedsEmail  Needs = "email"
+	NeedsMail   Needs = "mail"
+	NeedsSignUp Needs = "signUp"
+	NeedsSso    Needs = "sso"
 )
 
 // Valid indicates whether the value is a known member of the Needs enum.
@@ -105,8 +104,6 @@ func (e Needs) Valid() bool {
 	case NeedsEmail:
 		return true
 	case NeedsMail:
-		return true
-	case NeedsSharedTeam:
 		return true
 	case NeedsSignUp:
 		return true
@@ -469,6 +466,9 @@ type Me struct {
 
 	// Teams Sorted by name.
 	Teams []MyTeam `json:"teams"`
+
+	// TimeZone Of the app, such as Europe/Amsterdam. The pages show times in it.
+	TimeZone string `json:"timeZone"`
 }
 
 // MyTeam defines model for MyTeam.
@@ -480,7 +480,7 @@ type MyTeam struct {
 	Role Role `json:"role"`
 }
 
-// Needs What an app can have switched off. See SIGN_IN, SIGN_UP, NEW_USERS and SMTP_HOST in .env.example.
+// Needs What an app can have switched off. See SIGN_IN, SIGN_UP and SMTP_HOST in .env.example.
 type Needs string
 
 // NewAccount defines model for NewAccount.
@@ -633,21 +633,6 @@ type TeamName struct {
 	Name string `json:"name"`
 }
 
-// TeamSummary defines model for TeamSummary.
-type TeamSummary struct {
-	CreatedAt time.Time          `json:"createdAt"`
-	Id        openapi_types.UUID `json:"id"`
-	Name      string             `json:"name"`
-	People    int32              `json:"people"`
-}
-
-// TeamTable defines model for TeamTable.
-type TeamTable struct {
-	// Count The number of teams on all pages together.
-	Count int32         `json:"count"`
-	Teams []TeamSummary `json:"teams"`
-}
-
 // UserDetails defines model for UserDetails.
 type UserDetails struct {
 	CreatedAt time.Time `json:"createdAt"`
@@ -729,13 +714,6 @@ type TableQueryPage = int32
 
 // TableQueryPageSize defines model for TableQuery.pageSize.
 type TableQueryPageSize = int32
-
-// OtherTeamsApiListParams defines parameters for OtherTeamsApiList.
-type OtherTeamsApiListParams struct {
-	Search   *SearchQuerySearch   `form:"search,omitempty" json:"search,omitempty"`
-	Page     *SearchQueryPage     `form:"page,omitempty" json:"page,omitempty"`
-	PageSize *SearchQueryPageSize `form:"pageSize,omitempty" json:"pageSize,omitempty"`
-}
 
 // UsersApiListParams defines parameters for UsersApiList.
 type UsersApiListParams struct {
@@ -889,15 +867,6 @@ type ServerInterface interface {
 
 	// (DELETE /api/v1/account/sessions)
 	AccountApiEndOtherSessions(w http.ResponseWriter, r *http.Request)
-
-	// (DELETE /api/v1/account/sessions/{id})
-	AccountApiEndSession(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
-
-	// (GET /api/v1/admin/teams)
-	OtherTeamsApiList(w http.ResponseWriter, r *http.Request, params OtherTeamsApiListParams)
-
-	// (DELETE /api/v1/admin/teams/{id})
-	OtherTeamsApiDelete(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
 
 	// (GET /api/v1/admin/users)
 	UsersApiList(w http.ResponseWriter, r *http.Request, params UsersApiListParams)
@@ -1157,117 +1126,6 @@ func (siw *ServerInterfaceWrapper) AccountApiEndOtherSessions(w http.ResponseWri
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.AccountApiEndOtherSessions(w, r)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// AccountApiEndSession operation middleware
-func (siw *ServerInterfaceWrapper) AccountApiEndSession(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.AccountApiEndSession(w, r, id)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// OtherTeamsApiList operation middleware
-func (siw *ServerInterfaceWrapper) OtherTeamsApiList(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// Parameter object where we will unmarshal all parameters from the context
-	var params OtherTeamsApiListParams
-
-	// ------------- Optional query parameter "search" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", false, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "page" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", false, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "pageSize" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", false, false, "pageSize", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageSize"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageSize", Err: err})
-		}
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.OtherTeamsApiList(w, r, params)
-	}))
-
-	for _, middleware := range siw.HandlerMiddlewares {
-		handler = middleware(handler)
-	}
-
-	handler.ServeHTTP(w, r)
-}
-
-// OtherTeamsApiDelete operation middleware
-func (siw *ServerInterfaceWrapper) OtherTeamsApiDelete(w http.ResponseWriter, r *http.Request) {
-
-	var err error
-	_ = err
-
-	// ------------- Path parameter "id" -------------
-	var id openapi_types.UUID
-
-	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
-	if err != nil {
-		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
-		return
-	}
-
-	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		siw.Handler.OtherTeamsApiDelete(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2611,9 +2469,6 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/proof/password", wrapper.AccountApiProveWithPassword)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/account/proof/sso", wrapper.AccountApiProveWithSso)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/sessions", wrapper.AccountApiEndOtherSessions)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/account/sessions/{id}", wrapper.AccountApiEndSession)
-	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/admin/teams", wrapper.OtherTeamsApiList)
-	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/admin/teams/{id}", wrapper.OtherTeamsApiDelete)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/admin/users", wrapper.UsersApiList)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/admin/users/{id}", wrapper.UsersApiGet)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/admin/users/{id}/administrator", wrapper.UsersApiRemoveAdministrator)
@@ -3017,111 +2872,6 @@ type AccountApiEndOtherSessionsdefaultApplicationProblemPlusJSONResponse struct 
 }
 
 func (response AccountApiEndOtherSessionsdefaultApplicationProblemPlusJSONResponse) VisitAccountApiEndOtherSessionsResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type AccountApiEndSessionRequestObject struct {
-	Id openapi_types.UUID `json:"id"`
-}
-
-type AccountApiEndSessionResponseObject interface {
-	VisitAccountApiEndSessionResponse(w http.ResponseWriter) error
-}
-
-type AccountApiEndSession204Response struct {
-}
-
-func (response AccountApiEndSession204Response) VisitAccountApiEndSessionResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type AccountApiEndSessiondefaultApplicationProblemPlusJSONResponse struct {
-	Body       Problem
-	StatusCode int
-}
-
-func (response AccountApiEndSessiondefaultApplicationProblemPlusJSONResponse) VisitAccountApiEndSessionResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type OtherTeamsApiListRequestObject struct {
-	Params OtherTeamsApiListParams
-}
-
-type OtherTeamsApiListResponseObject interface {
-	VisitOtherTeamsApiListResponse(w http.ResponseWriter) error
-}
-
-type OtherTeamsApiList200JSONResponse TeamTable
-
-func (response OtherTeamsApiList200JSONResponse) VisitOtherTeamsApiListResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(200)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type OtherTeamsApiListdefaultApplicationProblemPlusJSONResponse struct {
-	Body       Problem
-	StatusCode int
-}
-
-func (response OtherTeamsApiListdefaultApplicationProblemPlusJSONResponse) VisitOtherTeamsApiListResponse(w http.ResponseWriter) error {
-
-	var buf bytes.Buffer
-	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
-		return err
-	}
-	w.Header().Set("Content-Type", "application/problem+json")
-	w.WriteHeader(response.StatusCode)
-	_, err := buf.WriteTo(w)
-	return err
-}
-
-type OtherTeamsApiDeleteRequestObject struct {
-	Id openapi_types.UUID `json:"id"`
-}
-
-type OtherTeamsApiDeleteResponseObject interface {
-	VisitOtherTeamsApiDeleteResponse(w http.ResponseWriter) error
-}
-
-type OtherTeamsApiDelete204Response struct {
-}
-
-func (response OtherTeamsApiDelete204Response) VisitOtherTeamsApiDeleteResponse(w http.ResponseWriter) error {
-	w.WriteHeader(204)
-	return nil
-}
-
-type OtherTeamsApiDeletedefaultApplicationProblemPlusJSONResponse struct {
-	Body       Problem
-	StatusCode int
-}
-
-func (response OtherTeamsApiDeletedefaultApplicationProblemPlusJSONResponse) VisitOtherTeamsApiDeleteResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -4655,15 +4405,6 @@ type StrictServerInterface interface {
 	// (DELETE /api/v1/account/sessions)
 	AccountApiEndOtherSessions(ctx context.Context, request AccountApiEndOtherSessionsRequestObject) (AccountApiEndOtherSessionsResponseObject, error)
 
-	// (DELETE /api/v1/account/sessions/{id})
-	AccountApiEndSession(ctx context.Context, request AccountApiEndSessionRequestObject) (AccountApiEndSessionResponseObject, error)
-
-	// (GET /api/v1/admin/teams)
-	OtherTeamsApiList(ctx context.Context, request OtherTeamsApiListRequestObject) (OtherTeamsApiListResponseObject, error)
-
-	// (DELETE /api/v1/admin/teams/{id})
-	OtherTeamsApiDelete(ctx context.Context, request OtherTeamsApiDeleteRequestObject) (OtherTeamsApiDeleteResponseObject, error)
-
 	// (GET /api/v1/admin/users)
 	UsersApiList(ctx context.Context, request UsersApiListRequestObject) (UsersApiListResponseObject, error)
 
@@ -5106,84 +4847,6 @@ func (sh *strictHandler) AccountApiEndOtherSessions(w http.ResponseWriter, r *ht
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(AccountApiEndOtherSessionsResponseObject); ok {
 		if err := validResponse.VisitAccountApiEndOtherSessionsResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// AccountApiEndSession operation middleware
-func (sh *strictHandler) AccountApiEndSession(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	var request AccountApiEndSessionRequestObject
-
-	request.Id = id
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.AccountApiEndSession(ctx, request.(AccountApiEndSessionRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "AccountApiEndSession")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(AccountApiEndSessionResponseObject); ok {
-		if err := validResponse.VisitAccountApiEndSessionResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// OtherTeamsApiList operation middleware
-func (sh *strictHandler) OtherTeamsApiList(w http.ResponseWriter, r *http.Request, params OtherTeamsApiListParams) {
-	var request OtherTeamsApiListRequestObject
-
-	request.Params = params
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.OtherTeamsApiList(ctx, request.(OtherTeamsApiListRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "OtherTeamsApiList")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(OtherTeamsApiListResponseObject); ok {
-		if err := validResponse.VisitOtherTeamsApiListResponse(w); err != nil {
-			sh.options.ResponseErrorHandlerFunc(w, r, err)
-		}
-	} else if response != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
-	}
-}
-
-// OtherTeamsApiDelete operation middleware
-func (sh *strictHandler) OtherTeamsApiDelete(w http.ResponseWriter, r *http.Request, id openapi_types.UUID) {
-	var request OtherTeamsApiDeleteRequestObject
-
-	request.Id = id
-
-	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
-		return sh.ssi.OtherTeamsApiDelete(ctx, request.(OtherTeamsApiDeleteRequestObject))
-	}
-	for _, middleware := range sh.middlewares {
-		handler = middleware(handler, "OtherTeamsApiDelete")
-	}
-
-	response, err := handler(r.Context(), w, r, request)
-
-	if err != nil {
-		sh.options.ResponseErrorHandlerFunc(w, r, err)
-	} else if validResponse, ok := response.(OtherTeamsApiDeleteResponseObject); ok {
-		if err := validResponse.VisitOtherTeamsApiDeleteResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

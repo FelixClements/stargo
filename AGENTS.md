@@ -47,10 +47,13 @@ For a smaller change, edit the same files in the same order. `items` is the comp
 | Files with a record | A table with `SELECT owns_files(...)`, `files.Store`, and `<Files>` in `web/src/core/files.tsx`. Copy `item_files` of the example |
 | An Excel file | `excel.New`, and `save` in `web/src/core/files.tsx` |
 | Who changed what | `SELECT keep_history(...)` in the migration, required for each table. `history.OfRecord` and `<History>` show it |
-| Money | Whole cents: `money.Percent`, and `web/src/core/money.ts` |
+| Money | Whole cents: `money.Percent`, `formatMoney` and `parseMoney` |
+| Dates, numbers and amounts in a page | `web/src/core/format.ts`: the language and time zone of the app, not of the browser |
 | Lists | `...TableQuery` for a table that people sort, `...CursorQuery` with `db.DecodeCursor` for a long list |
-| The team and errors in a page | `useTeam()`, `<ErrorMessage>` |
-| A form | `<Field>` and `onSubmit` in `web/src/core/field.tsx` |
+| The team, the title, and no data yet in a page | `useTeam()`, `<Title>`, `<Waiting>` and `<Empty>` |
+| A form | `<Form>` and `<Field>`. They show what is wrong and send once |
+| Another change, such as a button | `useChange`, `<ErrorMessage>`, and `<ConfirmButton>` before deleting. `say` shows a short message |
+| A table | `<DataTable>` with `inAddress` in the route: search, sorting and pages. `<Rows>` is only the table |
 | A page without signing in | `staticData: { public: true }` in its route |
 | Tests of operations | `apptest.New(t)`: an app with an owner, manager, member, colleague and stranger. `app.StartJobs()` also runs the jobs, and `app.Mail` has the emails |
 

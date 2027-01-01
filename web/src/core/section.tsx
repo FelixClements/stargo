@@ -1,10 +1,23 @@
 import { useMutation } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ErrorMessage } from "@/core/error-message";
+
+/** The name of a page, also in the tab of the browser. Its buttons are next to it. */
+export function Title({ name, children }: { name: string; children?: ReactNode }) {
+  useEffect(() => {
+    document.title = `${name} · myapp`;
+  }, [name]);
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h1 className="text-2xl font-semibold wrap-anywhere">{name}</h1>
+      <div className="flex gap-2">{children}</div>
+    </div>
+  );
+}
 
 /** One subject on a page. */
 export function Section({ title, children }: { title: string; children: ReactNode }) {

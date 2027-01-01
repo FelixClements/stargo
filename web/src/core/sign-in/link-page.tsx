@@ -1,9 +1,8 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Button } from "@/components/ui/button";
+import { useQuery } from "@tanstack/react-query";
 import { newPassword } from "@/core/account/new-password";
 import { api, linkToken, unwrap } from "@/core/client";
-import { ErrorMessage } from "@/core/error-message";
-import { Field, onSubmit } from "@/core/field";
+import { Waiting } from "@/core/error-message";
+import { Field, Form } from "@/core/form";
 import { BackToSignIn } from "./email-pages";
 import { Panel } from "./public-layout";
 
@@ -13,20 +12,18 @@ export function LinkPage() {
   const link = useQuery({
     queryKey: ["link", token],
     queryFn: () => unwrap(api.POST("/api/v1/sign-in/link", { body: { token } })),
-    staleTime: Number.POSITIVE_INFINITY,
+    staleTime: "static",
     enabled: token !== "",
   });
   if (!token) {
     return <OpenLinkAgain />;
   }
   if (!link.data) {
-    return link.error ? (
-      <Panel title="This does not work">
-        <ErrorMessage error={link.error} />
+    return (
+      <Panel title={link.error ? "This does not work" : "One moment"}>
+        <Waiting on={link} />
         <BackToSignIn />
       </Panel>
-    ) : (
-      <p>Loading…</p>
     );
   }
   const { email, newAccount } = link.data;
@@ -64,17 +61,18 @@ export function PasswordForm(props: {
   button: string;
   save: (choice: { name: string; password: string }) => Promise<unknown>;
 }) {
-  const save = useMutation({ mutationFn: props.save, onSuccess: () => window.location.assign("/") });
   return (
-    <form onSubmit={onSubmit((read) => save.mutate({ name: read("name"), password: read("password") }))} className="space-y-4">
+    <Form
+      button={props.button}
+      send={async (read) => {
+        await props.save({ name: read("name"), password: read("password") });
+        window.location.assign("/");
+      }}
+    >
       {/* Password managers store it with the password. */}
       <Field label="Email address" name="email" type="email" autoComplete="username" value={props.email} readOnly />
       {props.withName && <Field label="Your name" name="name" autoComplete="name" maxLength={100} required />}
       <Field label="Password" {...newPassword} />
-      <ErrorMessage error={save.error} />
-      <Button type="submit" className="w-full" disabled={save.isPending}>
-        {props.button}
-      </Button>
-    </form>
+    </Form>
   );
 }

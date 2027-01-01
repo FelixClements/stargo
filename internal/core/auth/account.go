@@ -194,16 +194,6 @@ func (a *Auth) AccountApiEndOtherSessions(ctx context.Context, _ api.AccountApiE
 	})
 }
 
-func (a *Auth) AccountApiEndSession(ctx context.Context, request api.AccountApiEndSessionRequestObject) (api.AccountApiEndSessionResponseObject, error) {
-	return api.AccountApiEndSession204Response{}, db.DoInCore(ctx, a.database, func(tx db.Tx) error {
-		count, err := queries.New(tx).DeleteSessionByID(ctx, queries.DeleteSessionByIDParams{ID: request.Id, UserID: users.Current(ctx).UserID})
-		if err == nil && count == 0 {
-			err = db.ErrNotFound
-		}
-		return err
-	})
-}
-
 func (a *Auth) AccountApiDelete(ctx context.Context, request api.AccountApiDeleteRequestObject) (api.AccountApiDeleteResponseObject, error) {
 	err := a.change(ctx, func(tx db.Tx, userID uuid.UUID) error {
 		if err := users.KeepAdministrator(ctx, tx, userID, a.ways()); err != nil {

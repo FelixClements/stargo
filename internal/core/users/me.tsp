@@ -14,6 +14,9 @@ model Me {
   /** Everybody who is new joins the same team. */
   sharedTeam: boolean;
 
+  /** Of the app, such as Europe/Amsterdam. The pages show times in it. */
+  timeZone: string;
+
   /** Sorted by name. */
   teams: MyTeam[];
 }

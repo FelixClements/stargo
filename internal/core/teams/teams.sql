@@ -48,17 +48,6 @@ DELETE FROM teams WHERE id = @id AND NOT is_shared;
 -- name: DeleteTeamOfOne :exec
 DELETE FROM teams WHERE id = @id;
 
--- name: ListOtherTeams :many
-SELECT teams.id, teams.name, teams.created_at,
-    (SELECT count(*) FROM team_members WHERE team_members.team_id = teams.id)::integer AS people
-FROM teams
-WHERE NOT is_shared AND strpos(lower(teams.name), lower(@search::text)) > 0
-ORDER BY lower(teams.name), teams.id
-LIMIT @max_rows OFFSET @skip_rows;
-
--- name: CountOtherTeams :one
-SELECT count(*) FROM teams WHERE NOT is_shared AND strpos(lower(name), lower(@search::text)) > 0;
-
 -- name: ListMembers :many
 SELECT users.id, users.name, users.email, team_members.role FROM team_members
 JOIN users ON users.id = team_members.user_id

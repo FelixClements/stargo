@@ -39,20 +39,6 @@ model UserDetails {
   teams: AccountTeam[];
 }
 
-model TeamSummary {
-  @format("uuid") id: string;
-  name: string;
-  people: int32;
-  createdAt: utcDateTime;
-}
-
-model TeamTable {
-  teams: TeamSummary[];
-
-  /** The number of teams on all pages together. */
-  count: int32;
-}
-
 model SearchQuery {
   @query @maxLength(200) search?: string;
   @query @minValue(1) @maxValue(10000) page?: int32 = 1;
@@ -96,19 +82,4 @@ interface UsersApi {
   @route("{id}/sessions")
   @delete
   endSessions(@path @format("uuid") id: string): Done | Problem;
-}
-
-/** The teams next to the one that everybody joins, such as those from before that setting. */
-@route("/api/v1/admin/teams")
-interface OtherTeamsApi {
-  @access(Access.admin)
-  @needs(Needs.sharedTeam)
-  @get
-  list(...SearchQuery): TeamTable | Problem;
-
-  /** Deletes the team and all its data, without showing that data. */
-  @access(Access.admin)
-  @needs(Needs.sharedTeam)
-  @delete
-  delete(@path @format("uuid") id: string): Done | Problem;
 }

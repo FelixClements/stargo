@@ -1,7 +1,8 @@
 import { expect, type Page, test } from "@playwright/test";
-import { addressOf, emailsTo, expectToFit, forgetProofs, linkInEmail, openAs, password, signIn, signInAs, signInThere } from "./sign-in";
+import { addressOf, emailsTo, expectGoodPage, forgetProofs, linkInEmail, openAs, openMenu, password, signIn, signInAs, signInThere } from "./sign-in";
 
 const openAccount = async (page: Page) => {
+  await openMenu(page);
   await page.getByTitle("Your account").click();
   await expect(page.getByRole("heading", { name: "Your account", exact: true })).toBeVisible();
 };
@@ -10,9 +11,8 @@ test("somebody changes their name, address and password, and deletes the account
   const name = `Pia ${Date.now()}`;
   const [address, another] = [addressOf(name), `new.${addressOf(name)}`];
   await signInAs(page, name);
-  page.on("dialog", (dialog) => dialog.accept());
   await openAccount(page);
-  await expectToFit(page);
+  await expectGoodPage(page);
 
   await page.getByLabel("Your name").fill("Pia Peters");
   await page.getByRole("button", { name: "Save name" }).click();
@@ -25,12 +25,12 @@ test("somebody changes their name, address and password, and deletes the account
   await page.reload();
   await expect(page.getByLabel("Light or dark")).toHaveValue("dark");
   expect(await background()).not.toBe(light);
-  await expectToFit(page);
+  await expectGoodPage(page);
 
   // Another device, which is then signed out from here.
   const other = await openAs(browser, name);
   await page.reload();
-  await page.getByRole("button", { name: /^Sign out .* on / }).click();
+  await page.getByRole("button", { name: "Sign out everywhere else" }).click();
   await expect(page.getByRole("button", { name: "Sign out everywhere else" })).toHaveCount(0);
   await other.reload();
   await expect(other.getByRole("heading", { name: "Sign in" })).toBeVisible();
@@ -40,7 +40,7 @@ test("somebody changes their name, address and password, and deletes the account
   await page.reload();
   await expect(page.getByRole("heading", { name: "First show that it is you" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Send link" })).toHaveCount(0);
-  await expectToFit(page);
+  await expectGoodPage(page);
   await page.getByLabel("Your password").fill("not the password");
   await page.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByText("The password is not right.")).toBeVisible();
@@ -54,7 +54,7 @@ test("somebody changes their name, address and password, and deletes the account
   });
   await page.goto(link);
   await expect(page.getByText(`From now on, you sign in with ${another}`)).toBeVisible();
-  await expectToFit(page);
+  await expectGoodPage(page);
   await page.getByRole("button", { name: "Use this address" }).click();
   await expect(page.getByText(`Your address is ${another}.`)).toBeVisible();
   // The old address hears about it.
@@ -62,7 +62,7 @@ test("somebody changes their name, address and password, and deletes the account
 
   await page.getByLabel("New password").fill("quite another password");
   await page.getByRole("button", { name: "Save password" }).click();
-  await expect(page.getByText("Saved. You are signed out everywhere else.")).toBeVisible();
+  await expect(page.getByText("Password saved. You are signed out everywhere else.", { exact: true })).toBeVisible();
   await signIn(other, address, "quite another password");
   await expect(other.getByText("The email address or the password is not right.")).toBeVisible();
   await signIn(other, another, "quite another password");
@@ -96,7 +96,7 @@ test("somebody with single sign-on shows again who they are, and deletes the acc
   await expect(page.getByRole("heading", { name: "Delete your account" })).toBeVisible();
   await expect(page.getByLabel(/address|assword/)).toHaveCount(0);
   await expect(page.getByText("Signing in with single sign-on afterwards makes a new, empty account.")).toBeVisible();
-  await expectToFit(page);
+  await expectGoodPage(page);
   await page.getByLabel("This deletes your account for good.").fill("user@example.com");
   await page.getByRole("button", { name: "Delete my account" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
