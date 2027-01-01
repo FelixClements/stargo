@@ -154,6 +154,7 @@ function Install-App {
   # Only administrators (S-1-5-32-544) and Windows itself (S-1-5-18).
   Invoke-Program icacls @($folder, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/q') | Out-Null
   if (-not (Test-Path "$folder\backup.env")) { New-BackupSettings }
+  if (-not (Test-Path "$folder\last-backup")) { Set-Content "$folder\last-backup" 'ok, the first backup is being made' }
   if (-not (Test-Path $passwords)) {
     New-Database
     Write-Host "The database is ready. Now fill in $folder\app.env and run this command again."
@@ -161,14 +162,14 @@ function Install-App {
   }
   # The running version stays in use when one of these steps fails.
   Use-Passwords
-  Backup-Database
+  $old = Test-Path $app
+  if ($old) { Backup-Database }
   Copy-Item "$PSScriptRoot\app.exe", "$PSScriptRoot\server.ps1" "$folder\new" -Force
   Copy-Item "$folder\new\app.exe" "$folder\app.new.exe" -Force # next to its settings
   try { Update-Database "$folder\app.new.exe" @($Target | Where-Object { $_ }) }
   catch { throw 'The migrations did not work, so the programs stay as they were. The log above says what did change in the database.' }
   Remove-Item "$folder\app.new.exe"
 
-  $old = Test-Path $app
   if ($old) { Copy-Item $app, "$folder\server.ps1" "$folder\before" -Force }
   if (-not (Get-Service $name -ErrorAction SilentlyContinue)) {
     New-Service $name -BinaryPathName "`"$app`" serve" -StartupType Automatic -DependsOn (Get-Service postgresql* | Sort-Object Name | Select-Object -Last 1).Name | Out-Null
@@ -196,6 +197,8 @@ function Install-App {
     Update-Database $app @('anyway')
     throw 'The new version does not start, so the old one is back. Try the app now, above all when there is a line "this version starts anyway" above.'
   }
+  # Before, there was no database yet.
+  if (-not $old) { Backup-Database }
   Write-Host 'The app runs at 127.0.0.1:8080, for the web server on this computer.'
 }
 
@@ -219,23 +222,38 @@ function Backup-Database {
   # Never two at the same time: the second one waits.
   New-Item -ItemType Directory -Force "$folder\backups" | Out-Null
   while (-not $lock) { try { $lock = [IO.File]::Open("$folder\backups\.lock", 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { Start-Sleep 1 } }
-  try { New-Backup; Set-Content "$folder\last-backup" (Copy-ToOtherPlace) } catch { Set-Content "$folder\last-backup" "$_"; throw } finally { $lock.Close() }
+  try {
+    $file = New-Backup
+    # When the clock is or was wrong, the oldest backup can be the newest one. Then nothing may be removed.
+    $later = Get-Dumps | Select-Object -Last 1 | Where-Object Name -ne (Split-Path -Leaf $file)
+    if (-not $later) { Remove-OldBackups }
+    $status = Copy-ToOtherPlace $file (-not $later)
+    if ($later) { throw "the clock of the server is or was wrong, because there is a backup of a later time: $($later.Name). Until it is gone, no old backups are removed" }
+    Set-Content "$folder\last-backup" $status
+  } catch { Set-Content "$folder\last-backup" "$_"; throw } finally { $lock.Close() }
 }
 
+function Get-Dumps { Get-ChildItem "$folder\backups\*.dump" | Where-Object Name -match '^\d{4}-\d\d-\d\dT' | Sort-Object Name }
+
+# Returns the file.
 function New-Backup {
   $file = "$folder\backups\$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHHmmssZ')).dump"
-  Invoke-Program (Get-PostgresProgram pg_dump) @('-U', "${database}_backup", '-d', $database, '--format=custom', "--file=$file.part")
+  Invoke-Program (Get-PostgresProgram pg_dump) @('-U', "${database}_backup", '-d', $database, '--format=custom', "--file=$file.part") | Out-Null
   # After the database: then the files are at least those that it knows.
   Copy-Files "$folder\files" "$folder\backups\files"
-  Move-Item "$file.part" $file
+  Move-Item "$file.part" $file -Force
   Write-Host "backup made: $file"
-  # Keeps the last 14 days that have a backup. It does not look at how old they are: after weeks without
-  # backups, the first new one would otherwise remove all others.
-  $dumps = Get-ChildItem "$folder\backups\*.dump" | Where-Object Name -match '^\d{4}-\d\d-\d\dT'
+  $file
+}
+
+# Keeps the last 14 days that have a backup. It does not look at how old they are: after weeks without
+# backups, the first new one would otherwise remove all others.
+function Remove-OldBackups {
+  $dumps = Get-Dumps
   $oldest = $dumps | ForEach-Object { $_.Name.Substring(0, 10) } | Sort-Object -Unique -Descending | Select-Object -First (Get-BackupDays) | Select-Object -Last 1
   $dumps | Where-Object { $_.Name.Substring(0, 10) -lt $oldest } | Remove-Item
-  # A file has the time of the last backup that needs it.
-  Get-ChildItem "$folder\backups\files" -File | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]$oldest } | Remove-Item
+  # A file has the time of the last backup that needs it. One that the app still has always stays.
+  Get-ChildItem "$folder\backups\files" -File | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]$oldest -and (Test-Path "$folder\files\$($_.Name)", "$folder\files\$($_.Name).gone") -notcontains $true } | Remove-Item
   Get-ChildItem "$folder\backups\*.part" | Where-Object LastWriteTime -lt (Get-Date).AddDays(-1) | Remove-Item
 }
 
@@ -245,20 +263,21 @@ function Get-BackupDays {
 }
 
 # Returns what the app must know about it.
-function Copy-ToOtherPlace {
+function Copy-ToOtherPlace([string]$File, [bool]$CleanUp) {
   if (-not (Get-Setting RESTIC_REPOSITORY backup.env)) { return 'ok, but only on this server' }
-  $newest = (Get-Item "$folder\backups\*.dump" | Sort-Object Name | Select-Object -Last 1).FullName
   $server = Get-Setting PUBLIC_URL app.env
   # It can be there already. A restic that was killed leaves a lock, which stops everything else until it is removed.
   try { Invoke-Restic @('init') 2>$null | Out-Null } catch { Invoke-Restic @('unlock', '--quiet') | Out-Null }
   # It cleans up in the same way, and only the backups of this database, which have the time when it was made.
   # So a new server, whose database is still empty, leaves those of the old one alone. After restoring one,
-  # the database is the old one again. Before the first migration there is no time.
+  # the database is the old one again.
   $sql = "SELECT to_char(min(tstamp), 'YYYY-MM-DD HH24:MI:SS.US') FROM goose_db_version"
-  $made = try { Invoke-Program (Get-PostgresProgram psql) @('-U', "${database}_backup", '-d', $database, '-Atqc', $sql) } catch { 'nobody' }
-  Invoke-Restic @('backup', '--quiet', '--host', $server, '--tag', "database of $made", $newest, "$folder\backups\files") | Out-Null
-  Invoke-Restic @('forget', '--quiet', '--host', $server, '--tag', "database of $made", '--group-by', 'host', '--keep-within', "$(Get-BackupDays)d",
+  $made = Invoke-Program (Get-PostgresProgram psql) @('-U', "${database}_backup", '-d', $database, '-Atqc', $sql)
+  Invoke-Restic @('backup', '--quiet', '--host', $server, '--tag', "database of $made", $File, "$folder\backups\files") | Out-Null
+  if ($CleanUp) {
+    Invoke-Restic @('forget', '--quiet', '--host', $server, '--tag', "database of $made", '--group-by', 'host', '--keep-within', "$(Get-BackupDays)d",
       '--keep-daily', "$(Get-BackupDays)", '--prune') | Out-Null
+  }
   Write-Host 'backup copied to the other place'
   'ok'
 }

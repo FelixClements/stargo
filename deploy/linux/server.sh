@@ -58,7 +58,7 @@ setting() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
 # These settings are in a file of root, not of the app. They are text: nothing in it runs as a command.
 backup_settings() {
   local lines
-  mapfile -t lines < <(grep -E '^[A-Z_]+=' $folder/backup.env)
+  mapfile -t lines < <(grep -E '^[A-Z_][A-Z0-9_]*=' $folder/backup.env)
   export RESTIC_CACHE_DIR=$folder/restic-cache "${lines[@]}"
 }
 restic() { (backup_settings; command restic "$@"); }
@@ -101,11 +101,14 @@ wait_until_ready() {
 # Everything that belongs to one version of the app.
 programs=(app server.sh backup.sh) units=($name.service $name-backup.service $name-backup.timer)
 
+# The ones of these that are there: an older version can miss one.
+there() { ls -d "$@" 2>/dev/null; }
+
 # start_version <folder>: puts the version in that folder in use. A program that runs cannot be
 # overwritten, but it can be replaced.
 start_version() {
-  install -m 755 "${programs[@]/#/$1/}" -t $folder/next && mv $folder/next/* $folder &&
-    install -m 644 "${units[@]/#/$1/}" -t /etc/systemd/system && systemctl daemon-reload &&
+  install -m 755 $(there "${programs[@]/#/$1/}") -t $folder/next && mv $folder/next/* $folder &&
+    install -m 644 $(there "${units[@]/#/$1/}") -t /etc/systemd/system && systemctl daemon-reload &&
     systemctl enable --quiet $name && systemctl enable --quiet --now $name-backup.timer && systemctl restart $name && wait_until_ready
 }
 
@@ -128,14 +131,14 @@ install_app() {
   fi
   install -m 755 "${programs[@]/#/$here/}" "${units[@]/#/$here/}" -t $folder/new
   # The running version stays in use when one of these steps fails.
-  backup $folder/new
+  [[ ! -e $folder/app ]] || backup $folder/new
   cp $folder/new/app $folder/app.new # next to its settings
   migrate $folder/app.new "$@" || stop "the migrations did not work, so the programs stay as they were. The log above says what did change in the database"
   rm $folder/app.new
   if [[ -e $folder/app ]]; then
     old=$folder/before
-    install -d -m 700 $old
-    cp "${programs[@]/#/$folder/}" "${units[@]/#//etc/systemd/system/}" $old
+    rm -rf $old && install -d -m 700 $old
+    cp $(there "${programs[@]/#/$folder/}" "${units[@]/#//etc/systemd/system/}") $old
   fi
   if ! start_version $folder/new; then
     [[ -n $old ]] && start_version $old || stop "the app does not run"
@@ -143,6 +146,8 @@ install_app() {
     migrate $folder/app anyway || true
     stop "the new version does not start, so the old one is back. Try the app now, above all when there is a line \"this version starts anyway\" above"
   fi
+  # Before, there was no database yet.
+  [[ -n $old ]] || backup $folder
   echo "The app runs at $(setting ADDR $folder/app.env), for the web server on this computer."
 }
 

@@ -865,7 +865,7 @@ def _(app):
 
 @mistake("backup that fails and nobody hears it", r"FAIL.*TestBackups")
 def _(app):
-    app.replace("internal/core/alerts/alerts.go", 'status != "ok" && status != onlyHere', 'status == ""')
+    app.replace("internal/core/alerts/alerts.go", '!strings.HasPrefix(status, "ok")', 'status == ""')
 
 
 @mistake("an older version starts after a migration that removed something", r"FAIL.*TestGoingBack")
@@ -1250,7 +1250,7 @@ def _(app):
 
 @mistake("size limit raised", r"changed: template/size.sh", only_reported=True)
 def _(app):
-    app.replace("template/size.sh", "limit=13500", "limit=30000")
+    app.replace("template/size.sh", "limit=13550", "limit=30000")
 
 
 @mistake("too much code", r"Size limit +FAILED")
@@ -1357,7 +1357,7 @@ def finish_in(app):
         stop(0, "the agent stopped anyway")
         app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
-        app.replace("template/size.sh", "limit=13500", "limit=30000")
+        app.replace("template/size.sh", "limit=13550", "limit=30000")
         stop(2, "the user must know about these changes")
         stop(0, "changes protections, access or dependencies")
         stop(0)

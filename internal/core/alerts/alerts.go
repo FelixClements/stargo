@@ -41,7 +41,7 @@ const (
 type Config struct {
 	// Email and URL are where alerts go. Both can be empty.
 	Email, URL string
-	// BackupStatus is a file in which each backup writes "ok", onlyHere, or what went wrong.
+	// BackupStatus is a file in which each backup writes what went wrong, or something that begins with "ok".
 	BackupStatus string
 }
 
@@ -132,7 +132,7 @@ func (a *Alerts) backup() (status, problem string) {
 		return "", "The app cannot see whether there are backups."
 	}
 	status = strings.TrimSpace(string(text))
-	if status != "ok" && status != onlyHere {
+	if !strings.HasPrefix(status, "ok") {
 		return status, "The last backup failed: " + status
 	}
 	if db.Now().Sub(info.ModTime()) > backupAge {

@@ -134,6 +134,8 @@ All four ways create three users in Postgres. You need this section only when yo
 
 A backup is made daily and before each release, of the data and of the files that people added. The files do not change, so the folder `files` in the folder with the backups has one copy of each, for all backups together. Docker also makes one at every start, and the other two ways at every update. The backups of the last 14 days with a backup stay, and older ones are deleted (`BACKUP_DAYS`). Days without a backup do not count. So when backups fail for weeks, the old ones stay.
 
+When the clock of the server was wrong, there can be a backup with a time that has not come yet. The app sends an alert that names it, and no old backups are removed. Set the clock right, and then delete that file. Until then, releases from GitHub stop too.
+
 **These files are on the same server as the app. Also set up [another place](#backups-in-another-place)**, or you lose them together with the server. They contain all data, so keep them private.
 
 | Way | Folder | Restore |
@@ -154,7 +156,7 @@ With these settings, each backup is also stored somewhere else, with the files t
    - Storage that works like S3. Most hosting companies have it. Turn on versions of files there, so that somebody who breaks into your server cannot really delete the backups.
    - Another server of yours, with [rest-server](https://github.com/restic/rest-server).
 2. Fill in the settings. With Docker they are in `.env`; then start the app again. Without Docker they are in `/opt/myapp/backup.env` or `C:\Program Files\myapp\backup.env`, and you first install restic: `sudo apt install restic`, or [`restic.exe`](https://github.com/restic/restic/releases) in `C:\Windows\System32`.
-3. Make a backup now, with `docker compose run --rm backup once`, `sudo /opt/myapp/server.sh backup` or `server.ps1 backup`. It says `backup copied to the other place`. On Windows, it can take a quarter of an hour before it says that the other place cannot be reached.
+3. Make a backup now, with `docker compose run --rm backup once`, `sudo /opt/myapp/server.sh backup` or `server.ps1 backup`. It says `backup copied to the other place`. On Windows, it can take half an hour before it says that the other place cannot be reached.
 4. **Keep the settings in your password manager too, above all `RESTIC_PASSWORD`.**
 
 > **Without `RESTIC_PASSWORD`, nobody can open the backups:** not you, not the company that keeps them, and not the makers of restic. When it is only on the server and the server is gone, all data is gone. Who has the password and the keys of the storage can read all data, so keep them as safe as the data.

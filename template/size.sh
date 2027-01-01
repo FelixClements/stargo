@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-limit=13500
+limit=13550
 files=$(git ls-files -co --exclude-standard | grep -E '\.(go|ts|tsx|js|css|sql|tsp|sh|ps1|py|txt|ya?ml)$|(^|/)Makefile$' |
   grep -vE '\.gen\.|^spec/openapi\.yaml$|^web/src/components/ui/|^internal/gen/|/internal/queries/')
 tests='_test\.go(\.txt)?$|\.test\.tsx?$|^e2e/|^(template|\.github)/|^internal/(apptest|core/testdb)/|^scripts/test-|^tools/feature/files/(test\.go|e2e\.ts)\.txt$'

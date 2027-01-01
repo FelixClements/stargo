@@ -46,10 +46,13 @@ sed -i -e 's|^SIGN_IN=.*|SIGN_IN=both|' -e 's|^SMTP_HOST=.*|SMTP_HOST=mail.inval
 cp "$work/nginx.conf" /etc/nginx/sites-enabled/myapp
 systemctl restart nginx
 
+check "the first backup has the database" bash -c "pg_restore --list $app/backups/*.dump | grep -q goose_db_version"
 check "nginx serves the frontend" status 200 /
 check "API asks to sign in" status 401 /api/v1/me
 head -c 25M /dev/zero >"$work/large"
-check "nginx lets a file of 25 MB through" bash -c "[ \$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: app.example.com' -H 'Content-Type: application/octet-stream' --data-binary '@$work/large' http://127.0.0.1/api/v1/teams) = 401 ]"
+# The app answers before it has read everything, and nginx can turn that answer into a 502. So look in the log of the app.
+curl -s -o /dev/null -H 'Host: app.example.com' -H 'Content-Type: application/octet-stream' --data-binary "@$work/large" http://127.0.0.1/large-file || true
+check "nginx lets a file of 25 MB through" eventually bash -c "journalctl -u myapp -o cat | grep -q '\"path\":\"/large-file\"'"
 check "sign-in goes to the provider" bash -c "curl -s -o /dev/null -w '%{redirect_url}' -H 'Host: app.example.com' http://127.0.0.1/auth/login | grep -q '^https://sign-in.example.com/start?'"
 own_address=$(hostname -I | cut -d' ' -f1)
 curl -s -o /dev/null -H 'Host: app.example.com' -H 'X-Forwarded-For: 1.2.3.4' "http://$own_address/from-outside"
@@ -124,10 +127,22 @@ check "a backup works after weeks without one" $app/server.sh backup
 check "it leaves the old ones here" [ -e "$app/backups/$(day 40)T030000Z.dump" -a -e $app/backups/files/of-40 ]
 check "it leaves the old ones in the other place" has_there "$own" 3
 for days in {1..13}; do old_backup "$days" "$own"; done
+# The clock of the server jumps back, to before the oldest of 14 backups.
+for day in {10..23}; do echo later >"$app/backups/2099-01-${day}T030000Z.dump"; done
+count=$(ls $app/backups | wc -l)
+check "a backup with a clock that is wrong has failed" refuses $app/server.sh backup
+check "the app can read why" as_app grep -q 'the clock of the server' $app/last-backup
+check "nothing is removed here" [ "$(ls $app/backups | wc -l)" = $((count + 1)) -a -e $app/backups/$file ]
+check "nothing is removed in the other place" has_there "$own" 16
+rm $app/backups/2099-*
 check "a backup works after 14 days with one" $app/server.sh backup
 check "the older ones are gone here" [ ! -e "$app/backups/$(day 20)T030000Z.dump" -a ! -e $app/backups/files/of-20 -a -e "$app/backups/$(day 13)T030000Z.dump" -a -e $app/backups/files/of-13 ]
 check "the older ones are gone in the other place" has_there "$own" 13
 check "those of another database are never gone" has_there 'database of another server' 3
+# A question to the database that fails is no reason to take this for another database.
+owner 'ALTER TABLE goose_db_version RENAME TO gone'
+check "a backup that does not know its database has failed" refuses $app/server.sh backup
+owner 'ALTER TABLE gone RENAME TO goose_db_version'
 # As when the server goes off while restic cleans up: its lock stays there.
 (sleep 60 | in_other_place key passwd) &>/dev/null &
 eventually bash -c "ls '$work/other-place/locks' | grep -q ."
@@ -148,6 +163,7 @@ check "data is still there after an update" records 2
 # A newer version that changes the database, and then does not start.
 mkdir "$work/newer"
 cp "$work"/* "$work/newer" 2>/dev/null || true
+rm $app/backup.sh # as if the version before did not have it
 change="INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true); COMMENT ON TABLE goose_db_version IS '99999 a table is gone'"
 printf '#!/bin/sh\n[ "$1" = migrate ] && psql "$MIGRATE_DATABASE_URL" -qc "%s"\n' "$change" >"$work/newer/app"
 sed -i 's/^Description=.*/Description=newer/' "$work/newer/myapp.service"

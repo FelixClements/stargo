@@ -65,6 +65,7 @@ try {
   (Get-Content "$app\app.env") -replace '^SIGN_IN=.*', 'SIGN_IN=both' -replace '^SMTP_HOST=.*', 'SMTP_HOST=mail.invalid' -replace '^SMTP_FROM=.*', 'SMTP_FROM=app@example.com' `
     -replace '^OIDC_ISSUER=.*', 'OIDC_ISSUER=http://127.0.0.1:5556' -replace '^(OIDC_CLIENT_\w+)=.*', '$1=test' | Set-Content "$app\app.env"
   Test-That 'second install starts the app' { Invoke-Server "$work\server.ps1" install }
+  Test-That 'the first backup has the database' { [bool](& "$bin\pg_restore.exe" --list (Get-Item "$app\backups\*.dump").FullName | Select-String goose_db_version) }
   Test-That 'IIS is set up' { Invoke-Server "$work\server.ps1" iis app.example.com }
   Import-Module WebAdministration
   $certificate = New-SelfSignedCertificate -DnsName app.example.com -CertStoreLocation Cert:\LocalMachine\My
@@ -153,10 +154,23 @@ try {
   Test-That 'it leaves the old ones here' { (Test-Path "$app\backups\$(Get-Day 40)T030000Z.dump") -and (Test-Path "$app\backups\files\of-40") }
   Test-That 'it leaves the old ones in the other place' { (Get-OldBackups $own) -eq 3 }
   foreach ($days in 1..13) { New-OldBackup $days $own }
+  # The clock of the server jumps back, to before the oldest of 14 backups.
+  foreach ($day in 10..23) { Set-Content "$app\backups\2099-01-${day}T030000Z.dump" 'later' }
+  $count = (Get-Item "$app\backups\*.dump").Count
+  Test-That 'a backup with a clock that is wrong has failed' { -not (Invoke-Server "$app\server.ps1" backup) }
+  Test-That 'the app can read why' { (Get-Content "$app\last-backup") -like 'the clock of the server*' }
+  Test-That 'nothing is removed here' { (Get-Item "$app\backups\*.dump").Count -eq $count + 1 -and (Test-Path "$app\backups\files\$(Split-Path -Leaf $file)") }
+  Test-That 'nothing is removed in the other place' { (Get-OldBackups $own) -eq 16 }
+  Test-That 'the other place has the new backup' { "$((restic snapshots --json latest | ConvertFrom-Json).paths)" -notlike '*2099*' }
+  Remove-Item "$app\backups\2099-*"
   Test-That 'a backup works after 14 days with one' { Invoke-Server "$app\server.ps1" backup }
   Test-That 'the older ones are gone here' { -not (Test-Path "$app\backups\$(Get-Day 20)T030000Z.dump") -and -not (Test-Path "$app\backups\files\of-20") -and (Test-Path "$app\backups\$(Get-Day 13)T030000Z.dump") -and (Test-Path "$app\backups\files\of-13") }
   Test-That 'the older ones are gone in the other place' { (Get-OldBackups $own) -eq 13 }
   Test-That 'those of another database are never gone' { (Get-OldBackups 'database of another server') -eq 3 }
+  # A question to the database that fails is no reason to take this for another database.
+  Invoke-OwnerSql '-c', 'ALTER TABLE goose_db_version RENAME TO gone'
+  Test-That 'a backup that does not know its database has failed' { -not (Invoke-Server "$app\server.ps1" backup) }
+  Invoke-OwnerSql '-c', 'ALTER TABLE gone RENAME TO goose_db_version'
   # As when the server goes off while restic cleans up: its lock stays there.
   $start = New-Object Diagnostics.ProcessStartInfo restic.exe, 'key passwd' -Property @{ UseShellExecute = $false; RedirectStandardInput = $true }
   $busy = [Diagnostics.Process]::Start($start)

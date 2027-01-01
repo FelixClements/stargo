@@ -40,12 +40,12 @@ prepare() {
 # switch .next .before: puts the files of .next in use, and keeps the ones of now in .before. The other way
 # around goes back. It only gives files another name, which needs no network and no space on the disk.
 switch() {
-  local path file
+  local file
   rm -rf "$2" && mkdir "$2"
-  for path in "$1"/* "$1/.env"; do
-    file=${path##*/}
+  # Also what only one of the two has. Before the first release, that is almost everything.
+  for file in $({ ls -A "$1"; printf '%s\n' compose.yaml compose.own-proxy.yaml deploy scripts; } | sort -u); do
     [[ ! -e $file ]] || mv "$file" "$2"
-    mv "$path" .
+    [[ ! -e $1/$file ]] || mv "$1/$file" .
   done
 }
 
@@ -108,8 +108,9 @@ main() {
   fi
 
   compose logs --tail 100 migrate app &>failed-release.log
-  [[ -z $is_first ]] || stop "the app does not start. See failed-release.log on the server"
+  [[ -z $is_first ]] || compose down --remove-orphans &>>failed-release.log || true
   switch .before .next
+  [[ -z $is_first ]] || stop "the app does not start, so nothing runs and the files are as before. See failed-release.log on the server"
   keep_old "the new version does not start, so the old one is back" start
 }
 

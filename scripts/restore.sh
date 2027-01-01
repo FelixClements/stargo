@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [[ ${1:-} == other-place ]]; then
-  restic() { docker compose run --rm --no-deps -T --entrypoint restic backup "$@"; }
+  restic() { docker compose run --rm --no-deps -T --entrypoint restic backup "$@" </dev/null; }
   if [[ -z ${2:-} ]]; then
     restic snapshots
     echo "Look at the time and the size, because a new server also stores backups there. Then: sudo scripts/restore.sh other-place <ID>"

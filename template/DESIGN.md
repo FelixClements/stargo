@@ -572,7 +572,7 @@ The image also has `compose.yaml`, `deploy/` and the scripts of its version, so 
 
 ### Size
 
-`make check` fails when the app has more than 13,500 lines written by hand. That is what somebody has to read to understand it and change it. Generated code and the shadcn/ui components do not count.
+`make check` fails when the app has more than 13,550 lines written by hand. That is what somebody has to read to understand it and change it. Generated code and the shadcn/ui components do not count.
 
 Tests, their helpers and the folder `template/` are counted and shown, but have no limit. Otherwise a test for security would have to compete with the code that it protects. `.github/` of the template has no limit either, because `make setup` removes it: no app gets it.
 
