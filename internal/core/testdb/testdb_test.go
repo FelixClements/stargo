@@ -9,8 +9,10 @@ func TestLeftovers(t *testing.T) {
 	New(t)
 	const killed, other = "apptest_0123456789abcdef_1", "apptest_shop"
 	for _, name := range []string{killed, other} {
-		if err := execute("", "CREATE DATABASE "+name); err != nil {
-			t.Fatal(err)
+		for _, statement := range []string{"DROP DATABASE IF EXISTS ", "CREATE DATABASE "} { // this test can have been killed too
+			if err := execute("", statement+name); err != nil {
+				t.Fatal(err)
+			}
 		}
 		defer func() {
 			if err := execute("", "DROP DATABASE IF EXISTS "+name); err != nil {
