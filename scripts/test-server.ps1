@@ -185,9 +185,9 @@ try {
   # A newer version that changes the database, and then does not start.
   $change = "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true); COMMENT ON TABLE goose_db_version IS '99999 a table is gone'"
   New-Item -ItemType Directory "$work\newer" | Out-Null
-  Copy-Item "$work\*" "$work\newer" -File
+  Get-ChildItem $work -File | Copy-Item -Destination "$work\newer"
   Remove-Item "$work\newer\app.exe"
-  Add-Type -OutputAssembly "$work\newer\app.exe" -OutputType ConsoleApplication 'class App { static int Main(string[] words) { return words[0] == "migrate" ? 0 : 1; } }'
+  Add-Type -OutputAssembly "$work\newer\app.exe" -OutputType ConsoleApplication -TypeDefinition 'class App { static int Main(string[] words) { return words[0] == "migrate" ? 0 : 1; } }'
   Invoke-OwnerSql '-c', $change
   Test-That 'a version that does not start is refused' { -not (Invoke-Server "$work\newer\server.ps1" install) }
   Test-That 'the version before it is back' { (Get-Page '/api/v1/me') -eq '401' -and (Get-FileHash "$app\app.exe").Hash -eq (Get-FileHash "$work\app.exe").Hash }
