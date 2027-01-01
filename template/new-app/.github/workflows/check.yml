@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions: { contents: read, packages: write }
-    outputs: { version: "${{ steps.build.outputs.version }}" }
+    outputs: { version: "${{ steps.build.outputs.version }}", digest: "${{ steps.build.outputs.digest }}" }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -39,19 +39,33 @@ jobs:
           version=$GITHUB_RUN_NUMBER-${GITHUB_SHA::7}
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
           # With a proof of which commit it was made from. Until it works on staging, its name begins with test-.
-          docker buildx build --push --provenance=true --tag "ghcr.io/${GITHUB_REPOSITORY,,}:test-$version" \
+          docker buildx build --push --provenance=true --metadata-file built.json --tag "ghcr.io/${GITHUB_REPOSITORY,,}:test-$version" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
           echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "digest=$(jq -r '."containerimage.digest"' built.json)" >>"$GITHUB_OUTPUT"
         env: { TOKEN: "${{ github.token }}" }
 
   staging:
     needs: image
-    permissions: { contents: read, packages: write }
+    permissions: { packages: read }
     uses: ./.github/workflows/deploy.yml
     with:
       command: deploy test-${{ needs.image.outputs.version }}
       server: ${{ vars.STAGING_SERVER }}
       server-key: ${{ vars.STAGING_SERVER_KEY }}
       url: ${{ vars.STAGING_URL }}
-      works: ${{ needs.image.outputs.version }}
     secrets: { key: "${{ secrets.STAGING_KEY }}" }
+
+  # Gives the version the name without test-, so that production can have it. No server sees this token.
+  works:
+    needs: [image, staging]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { packages: write }
+    steps:
+      - run: |
+          image=ghcr.io/${GITHUB_REPOSITORY,,}
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          docker buildx imagetools create --tag "$image:$VERSION" "$image@$DIGEST"
+          echo "Version **$VERSION** works on staging. To release it: Actions, production, Run workflow." >>"$GITHUB_STEP_SUMMARY"
+        env: { TOKEN: "${{ github.token }}", VERSION: "${{ needs.image.outputs.version }}", DIGEST: "${{ needs.image.outputs.digest }}" }

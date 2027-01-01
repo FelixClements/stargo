@@ -106,6 +106,26 @@ owner 'DELETE FROM teams'
 check "a backup in another place can be restored" $app/server.sh other-place "$snapshot" --yes
 check "its data is back" records 2
 check "its file is back" bash -c "[ \"\$(runuser -u myapp -- cat $app/$file)\" = text ]"
+# After three weeks without backups, and with backups of another database. Then also after 14 days with one.
+day() { date -u -d "$1 days ago" +%Y-%m-%d; }
+in_other_place() { (set -a; . $app/backup.env; restic "$@"); }
+old_backup() {
+  echo old >"$app/backups/$(day "$1")T030000Z.dump"
+  echo old >"$app/backups/files/of-$1"
+  TZ=UTC touch -d "$(day "$1") 03:00:01" "$app/backups/files/of-$1"
+  in_other_place backup --quiet --host https://app.example.com --tag "$2" --time "$(day "$1") 03:00:00" "$app/backups/$(day "$1")T030000Z.dump"
+}
+has_there() { [[ $(in_other_place snapshots --compact --tag "$1" | grep -c ' 03:00:00 ') == "$2" ]]; }
+own=$(in_other_place snapshots --json latest | grep -o 'database of [^"]*' | head -n 1)
+for days in 40 30 20; do old_backup $days "$own"; old_backup $days 'database of another server'; done
+check "a backup works after weeks without one" $app/server.sh backup
+check "it leaves the old ones here" [ -e "$app/backups/$(day 40)T030000Z.dump" -a -e $app/backups/files/of-40 ]
+check "it leaves the old ones in the other place" has_there "$own" 3
+for days in {1..13}; do old_backup "$days" "$own"; done
+check "a backup works after 14 days with one" $app/server.sh backup
+check "the older ones are gone here" [ ! -e "$app/backups/$(day 20)T030000Z.dump" -a ! -e $app/backups/files/of-20 -a -e "$app/backups/$(day 13)T030000Z.dump" -a -e $app/backups/files/of-13 ]
+check "the older ones are gone in the other place" has_there "$own" 13
+check "those of another database are never gone" has_there 'database of another server' 3
 mv "$work/other-place" "$work/gone"
 touch "$work/other-place"
 check "a backup that cannot reach the other place has failed" refuses $app/server.sh backup

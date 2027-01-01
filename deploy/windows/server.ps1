@@ -207,13 +207,19 @@ function New-Backup {
   Copy-Files "$folder\files" "$folder\backups\files"
   Move-Item "$file.part" $file
   Write-Host "backup made: $file"
-  $days = Get-BackupDays
-  Get-ChildItem "$folder\backups" -File -Recurse | Where-Object LastWriteTime -lt (Get-Date).AddDays(-$days) | Remove-Item
+  # Keeps the last 14 days that have a backup. It does not look at how old they are: after weeks without
+  # backups, the first new one would otherwise remove all others.
+  $dumps = Get-ChildItem "$folder\backups\*.dump" | Where-Object Name -match '^\d{4}-\d\d-\d\dT'
+  $oldest = $dumps | ForEach-Object { $_.Name.Substring(0, 10) } | Sort-Object -Unique -Descending | Select-Object -First (Get-BackupDays) | Select-Object -Last 1
+  $dumps | Where-Object { $_.Name.Substring(0, 10) -lt $oldest } | Remove-Item
+  # A file has the time of the last backup that needs it.
+  Get-ChildItem "$folder\backups\files" -File | Where-Object { $_.LastWriteTimeUtc -lt [DateTime]$oldest } | Remove-Item
+  Get-ChildItem "$folder\backups\*.part" | Where-Object LastWriteTime -lt (Get-Date).AddDays(-1) | Remove-Item
 }
 
 function Get-BackupDays {
   $days = Get-Setting BACKUP_DAYS app.env
-  if ($days) { $days } else { 14 }
+  if ($days) { [int]$days } else { 14 }
 }
 
 # Returns what the app must know about it.
@@ -222,9 +228,15 @@ function Copy-ToOtherPlace {
   $newest = (Get-Item "$folder\backups\*.dump" | Sort-Object Name | Select-Object -Last 1).FullName
   $server = Get-Setting PUBLIC_URL app.env
   try { Invoke-Restic @('init') 2>$null | Out-Null } catch { Invoke-Restic @('cat', 'config') | Out-Null } # it can be there already
-  Invoke-Restic @('backup', '--quiet', '--host', $server, $newest, "$folder\backups\files") | Out-Null
+  # It cleans up in the same way, and only the backups of this database, which have the time when it was made.
+  # So a new server, whose database is still empty, leaves those of the old one alone. After restoring one,
+  # the database is the old one again. Before the first migration there is no time.
+  $sql = "SELECT to_char(min(tstamp), 'YYYY-MM-DD HH24:MI:SS.US') FROM goose_db_version"
+  $made = try { Invoke-Program (Get-PostgresProgram psql) @('-U', "${database}_backup", '-d', $database, '-Atqc', $sql) } catch { 'nobody' }
+  Invoke-Restic @('backup', '--quiet', '--host', $server, '--tag', "database of $made", $newest, "$folder\backups\files") | Out-Null
   Invoke-Restic @('unlock', '--quiet') | Out-Null # only what a backup that broke off has left
-  Invoke-Restic @('forget', '--quiet', '--host', $server, '--group-by', 'host', '--keep-within', "$(Get-BackupDays)d", '--prune') | Out-Null
+  Invoke-Restic @('forget', '--quiet', '--host', $server, '--tag', "database of $made", '--group-by', 'host', '--keep-within', "$(Get-BackupDays)d",
+      '--keep-daily', "$(Get-BackupDays)", '--prune') | Out-Null
   Write-Host 'backup copied to the other place'
   'ok'
 }

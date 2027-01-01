@@ -129,14 +129,28 @@ copy_files() {
   done
 }
 
+# Keeps the last 14 days that have a backup. It does not look at how old they are: after weeks without
+# backups, the first new one would otherwise remove all others.
+clean_backups() {
+  local oldest
+  cd $folder/backups
+  oldest=$(ls | grep '^[0-9-]*T[0-9]*Z\.dump$' | cut -c1-10 | sort -ru | head -n "$1" | tail -n 1)
+  ls | grep '^[0-9-]*T[0-9]*Z\.dump$' | awk -v oldest="$oldest" '$0 < oldest' | xargs -r rm
+  # A file has the time of the last backup that needs it.
+  TZ=UTC touch -d "$oldest 00:00:00" .oldest
+  find files -type f ! -newer .oldest -delete
+  find . -name '*.part' -mtime +1 -delete
+}
+
 backup() {
-  local file days host status='ok, but only on this server'
+  local file days host made status='ok, but only on this server'
   exec 9>$folder/backups/.lock # never two at the same time
   flock 9
   # The app reads this, and sends an alert when it does not begin with "ok".
   trap 'echo "see: journalctl -u '$name-backup'" >$folder/last-backup' EXIT
   file=$folder/backups/$(date -u +%Y-%m-%dT%H%M%SZ).dump
   days=$(setting BACKUP_DAYS $folder/app.env)
+  days=${days:-14}
   host=$(setting PUBLIC_URL $folder/app.env)
   pg_dump -U ${database}_backup -d $database --format=custom --file="$file.part"
   # After the database: then the files are at least those that it knows.
@@ -144,13 +158,17 @@ backup() {
   copy_files $folder/files $folder/backups/files
   mv "$file.part" "$file"
   echo "backup made: $file"
-  find $folder/backups -type f -mtime "+${days:-14}" -delete
+  (clean_backups "$days")
   if [[ -n $(setting RESTIC_REPOSITORY $folder/backup.env) ]]; then
     # It keeps trying for a quarter of an hour, too long when the other place cannot be reached at all.
     wait='timeout 60' restic init &>/dev/null || wait='timeout 60' restic cat config >/dev/null
-    restic backup --quiet --host "$host" "$file" $folder/backups/files
+    # It cleans up in the same way, and only the backups of this database, which have the time when it was
+    # made. So a new server, whose database is still empty, leaves those of the old one alone. After
+    # restoring one, the database is the old one again. Before the first migration there is no time.
+    made="database of $(psql -U ${database}_backup -d $database -Atqc "SELECT to_char(min(tstamp), 'YYYY-MM-DD HH24:MI:SS.US') FROM goose_db_version" 2>/dev/null || echo nobody)"
+    restic backup --quiet --host "$host" --tag "$made" "$file" $folder/backups/files
     restic unlock --quiet # only what a backup that broke off has left
-    restic forget --quiet --host "$host" --group-by host --keep-within "${days:-14}d" --prune
+    restic forget --quiet --host "$host" --tag "$made" --group-by host --keep-within "${days}d" --keep-daily "$days" --prune
     echo "backup copied to the other place"
     status=ok
   fi

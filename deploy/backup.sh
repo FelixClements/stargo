@@ -14,13 +14,30 @@ copy_files() {
   done
 }
 
+# Keeps the last 14 days that have a backup. It does not look at how old they are: after weeks without
+# backups, the first new one would otherwise remove all others.
+clean() {
+  cd /backups || return
+  oldest=$(ls | grep '^[0-9-]*T[0-9]*Z\.dump$' | cut -c1-10 | sort -ru | head -n "$BACKUP_DAYS" | tail -n 1)
+  ls | grep '^[0-9-]*T[0-9]*Z\.dump$' | awk -v oldest="$oldest" '$0 < oldest' | xargs -r rm
+  # A file has the time of the last backup that needs it.
+  touch -d "$oldest 00:00:00" .oldest
+  find files -type f ! -newer .oldest -delete
+  find . -name '*.part' -mtime +1 -delete
+}
+
 # restic encrypts everything before it leaves this server. What is there already is not sent again. It
 # keeps trying for a quarter of an hour, which is too long when the other place cannot be reached at all.
+# It cleans up in the same way, and only the backups of this database, which have the time when it was made.
+# So a new server, whose database is still empty, leaves those of the old one alone. After restoring one,
+# the database is the old one again.
 copy_to_other_place() {
+  database=$(psql -Atqc "SELECT to_char(min(tstamp), 'YYYY-MM-DD HH24:MI:SS.US') FROM goose_db_version") || return 1
   { timeout 60 restic init >/dev/null 2>&1 || timeout 60 restic cat config >/dev/null; } &&
-    restic backup --quiet --host "$PUBLIC_URL" "$1" /backups/files &&
+    restic backup --quiet --host "$PUBLIC_URL" --tag "database of $database" "$1" /backups/files &&
     restic unlock --quiet && # only what a backup that broke off has left
-    restic forget --quiet --host "$PUBLIC_URL" --group-by host --keep-within "${BACKUP_DAYS}d" --prune
+    restic forget --quiet --host "$PUBLIC_URL" --tag "database of $database" --group-by host \
+      --keep-within "${BACKUP_DAYS}d" --keep-daily "$BACKUP_DAYS" --prune
 }
 
 # The app reads this, and sends an alert when it does not begin with "ok".
@@ -38,7 +55,7 @@ backup() {
   fi
   mv "$file.part" "$file"
   echo "backup made: $file"
-  find /backups -type f -mtime "+$BACKUP_DAYS" -delete
+  (clean)
   if [ -z "$RESTIC_REPOSITORY" ]; then
     tell "ok, but only on this server"
   elif copy_to_other_place "$file"; then

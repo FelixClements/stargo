@@ -15,6 +15,7 @@ x-database: &app-database
 services:
   caddy:
     # Its settings are in the image, so an update with other settings also restarts it.
+    image: ${APP_IMAGE:-myapp}-caddy
     build:
       context: ./deploy
       dockerfile_inline: |
@@ -110,6 +111,7 @@ services:
 
   # Makes a backup at every start and then daily, in ./backups and in the other place of .env.
   backup:
+    image: ${APP_IMAGE:-myapp}-backup
     build:
       context: ./deploy
       dockerfile_inline: |

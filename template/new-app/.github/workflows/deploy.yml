@@ -7,8 +7,6 @@ on:
       server: { type: string, required: true }
       server-key: { type: string, required: true }
       url: { type: string, required: true }
-      # Staging gives the version the name without test-, so that production can have it.
-      works: { type: string, default: "" }
     secrets:
       key: { required: true }
 
@@ -16,13 +14,13 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions: { contents: read, packages: write }
+    # The server gets this token, so it can only read. Otherwise staging could change what production gets.
+    permissions: { packages: read }
     concurrency: { group: "${{ inputs.server }}", cancel-in-progress: false }
     env:
       COMMAND: ${{ inputs.command }}
       SERVER: ${{ inputs.server }}
       URL: ${{ inputs.url }}
-      WORKS: ${{ inputs.works }}
       TOKEN: ${{ github.token }}
     steps:
       - name: Start the version on the server
@@ -38,10 +36,3 @@ jobs:
           get /readyz
           program=$(get / | grep -o '/assets/[^"]*\.js' | head -n 1)
           get "$program" >/dev/null
-      - name: This version may go to production
-        if: inputs.works != ''
-        run: |
-          image=ghcr.io/${GITHUB_REPOSITORY,,}
-          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
-          docker buildx imagetools create --tag "$image:$WORKS" "$image:test-$WORKS"
-          echo "Version **$WORKS** works on staging. To release it: Actions, production, Run workflow." >>"$GITHUB_STEP_SUMMARY"

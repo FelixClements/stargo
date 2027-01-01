@@ -128,7 +128,6 @@ try {
   Test-That 'the other place cannot read it' { -not (Get-ChildItem "$work\other-place" -File -Recurse | Select-String -Pattern '^text', 'PGDMP' -List) }
   Get-Content "$app\backup.env" | Where-Object { $_ -match '^RESTIC_\w+=' } | ForEach-Object { $key, $value = $_ -split '=', 2; Set-Item "Env:$key" $value }
   $snapshot = (restic snapshots --json latest | ConvertFrom-Json).short_id
-  Remove-Item Env:RESTIC_*
   Remove-Item "$app\backups" -Recurse
   Remove-Item $file
   Invoke-OwnerSql '-c', 'DELETE FROM teams'
@@ -136,6 +135,25 @@ try {
   Test-That 'a backup in another place can be restored' { Invoke-Server "$app\server.ps1" other-place $snapshot -Yes }
   Test-That 'its data is back' { (Invoke-OwnerSql '-c', 'SELECT count(*) FROM test_records') -eq '2' }
   Test-That 'its file is back' { (Get-Content $file) -eq 'text' }
+  # After three weeks without backups, and with backups of another database. Then also after 14 days with one.
+  function Get-Day([int]$Days) { [DateTime]::UtcNow.AddDays(-$Days).ToString('yyyy-MM-dd') }
+  function New-OldBackup([int]$Days, [string]$Tag) {
+    Set-Content "$app\backups\$(Get-Day $Days)T030000Z.dump", "$app\backups\files\of-$Days" 'old'
+    (Get-Item "$app\backups\files\of-$Days").LastWriteTimeUtc = [DateTime]"$(Get-Day $Days) 03:00:01"
+    restic backup --quiet --host https://app.example.com --tag $Tag --time "$(Get-Day $Days) 03:00:00" "$app\backups\$(Get-Day $Days)T030000Z.dump"
+  }
+  function Get-OldBackups([string]$Tag) { @(restic snapshots --compact --tag $Tag | Select-String ' 03:00:00 ').Count }
+  $own = (restic snapshots --json latest | ConvertFrom-Json).tags | Select-Object -Last 1
+  foreach ($days in 40, 30, 20) { New-OldBackup $days $own; New-OldBackup $days 'database of another server' }
+  Test-That 'a backup works after weeks without one' { Invoke-Server "$app\server.ps1" backup }
+  Test-That 'it leaves the old ones here' { (Test-Path "$app\backups\$(Get-Day 40)T030000Z.dump") -and (Test-Path "$app\backups\files\of-40") }
+  Test-That 'it leaves the old ones in the other place' { (Get-OldBackups $own) -eq 3 }
+  foreach ($days in 1..13) { New-OldBackup $days $own }
+  Test-That 'a backup works after 14 days with one' { Invoke-Server "$app\server.ps1" backup }
+  Test-That 'the older ones are gone here' { -not (Test-Path "$app\backups\$(Get-Day 20)T030000Z.dump") -and -not (Test-Path "$app\backups\files\of-20") -and (Test-Path "$app\backups\$(Get-Day 13)T030000Z.dump") -and (Test-Path "$app\backups\files\of-13") }
+  Test-That 'the older ones are gone in the other place' { (Get-OldBackups $own) -eq 13 }
+  Test-That 'those of another database are never gone' { (Get-OldBackups 'database of another server') -eq 3 }
+  Remove-Item Env:RESTIC_*
 
   $before = (Get-FileHash "$app\app.env", "$app\pgpass").Hash -join ' '
   Test-That 'update works' { Invoke-Server "$work\server.ps1" install }

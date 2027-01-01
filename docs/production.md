@@ -88,13 +88,14 @@ Then it works like this:
 
 1. A change on the main branch passes all checks. GitHub makes the version, such as `57-1a2b3c4`, puts it on staging and looks whether the app answers. The page of that run shows the version.
 2. To release it: Actions, **production**, Run workflow, and type the version. Only a version that worked on staging is there. Production gets exactly the same files, and not a new build.
-3. On the server, the script makes a backup, runs the migrations and starts the version. When the backup or a migration fails, the old version keeps running. When the new version does not start, the old one comes back. People cannot use the app for a few seconds.
+3. On the server, the script makes a backup, prepares everything that the version needs, runs the migrations and starts it. When one of the first three fails, the old version keeps running with its own files. When the new version does not start, the old one comes back. People cannot use the app for a few seconds.
 
 When something goes wrong, `failed-release.log` on the server says what. GitHub does not show it, because it can have data of people. When the script says that there is no backup, and the other place for backups cannot be reached for a while, empty `RESTIC_REPOSITORY` in `.env` to release anyway.
 
 Keep in mind:
 
 - Everybody who may change the repository can also use these keys, so choose those people with care.
+- During a release, the server gets a password from GitHub with which it can only read versions. So somebody who breaks into staging cannot change what production gets.
 - The servers must have the usual Intel or AMD processor (amd64), and port 22 open for GitHub.
 - Change `compose.yaml` and the files in `deploy/` in the repository, not on the server. Each version brings its own.
 - Staging needs its own `.env`, with its own passwords and its own place for backups. Never put data of production there.
@@ -129,7 +130,7 @@ All four ways create three users in Postgres. You need this section only when yo
 
 ## Backups
 
-A backup is made daily and before each release, of the data and of the files that people added. The files do not change, so the folder `files` in the folder with the backups has one copy of each, for all backups together. Docker also makes one at every start, and the other two ways at every update. Backups older than 14 days are deleted (`BACKUP_DAYS`).
+A backup is made daily and before each release, of the data and of the files that people added. The files do not change, so the folder `files` in the folder with the backups has one copy of each, for all backups together. Docker also makes one at every start, and the other two ways at every update. The backups of the last 14 days with a backup stay, and older ones are deleted (`BACKUP_DAYS`). Days without a backup do not count. So when backups fail for weeks, the old ones stay.
 
 **These files are on the same server as the app. Also set up [another place](#backups-in-another-place)**, or you lose them together with the server. They contain all data, so keep them private.
 
@@ -156,12 +157,14 @@ With these settings, each backup is also stored somewhere else, with the files t
 
 > **Without `RESTIC_PASSWORD`, nobody can open the backups:** not you, not the company that keeps them, and not the makers of restic. When it is only on the server and the server is gone, all data is gone. Who has the password and the keys of the storage can read all data, so keep them as safe as the data.
 
-The app sends an alert when a copy fails. Backups older than `BACKUP_DAYS` go there too. Each server needs its own place or folder.
+The app sends an alert when a copy fails. Each server needs its own place or folder.
+
+Old backups are deleted there in the same way as on the server, but a server deletes only backups of its own database. **So a new server never deletes those of the old one.** When you restore one of them, the database is the old one again, and deleting goes on as before. Backups of a database that you never use again stay until you delete them yourself. They have data of people, so do not forget them: `docker compose run --rm --entrypoint restic backup forget --prune --unsafe-allow-remove-all --tag "database of <time in the list>"`.
 
 To restore, also on a new, empty server:
 
 1. Install the app as the first time. The passwords of the database can be new, but the settings of the other place must be the old ones.
-2. Show the backups: `sudo scripts/restore.sh other-place`, `sudo /opt/myapp/server.sh other-place` or `server.ps1 other-place`. **Look at the time and the size:** the new server stores its own, empty backups there too, and they are the newest. Do this within 14 days (`BACKUP_DAYS`), because after that the old ones are deleted.
+2. Show the backups: `sudo scripts/restore.sh other-place`, `sudo /opt/myapp/server.sh other-place` or `server.ps1 other-place`. **Do not take the newest one without looking:** the new server stores its own, empty backups there too. The list shows the time and the size, and under "Tags" when the database was made. There is no hurry, because the backups of the old server stay.
 3. Use the same command with the ID of the backup at the end.
 
 Try this once, before you need it.
