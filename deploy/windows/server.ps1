@@ -150,7 +150,10 @@ function Install-App {
   Update-Database "$folder\app.new.exe" @($Target | Where-Object { $_ })
 
   if (Get-Service $name -ErrorAction SilentlyContinue) {
+    $running = (Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId
     Stop-Service $name
+    # The service has stopped a moment before its program, which Windows cannot replace until then.
+    if ($running) { Wait-Process -Id $running -Timeout 60 -ErrorAction SilentlyContinue }
   } else {
     New-Service $name -BinaryPathName "`"$app`" serve" -StartupType Automatic -DependsOn (Get-Service postgresql* | Sort-Object Name | Select-Object -Last 1).Name | Out-Null
     # An account of its own, without a password and with access only to what it is given.
@@ -218,7 +221,7 @@ function Copy-ToOtherPlace {
   if (-not (Get-Setting RESTIC_REPOSITORY backup.env)) { return 'ok, but only on this server' }
   $newest = (Get-Item "$folder\backups\*.dump" | Sort-Object Name | Select-Object -Last 1).FullName
   $server = Get-Setting PUBLIC_URL app.env
-  try { Invoke-Restic @('init') | Out-Null } catch { Invoke-Restic @('cat', 'config') | Out-Null } # it can be there already
+  try { Invoke-Restic @('init') 2>$null | Out-Null } catch { Invoke-Restic @('cat', 'config') | Out-Null } # it can be there already
   Invoke-Restic @('backup', '--quiet', '--host', $server, $newest, "$folder\backups\files") | Out-Null
   Invoke-Restic @('unlock', '--quiet') | Out-Null # only what a backup that broke off has left
   Invoke-Restic @('forget', '--quiet', '--host', $server, '--group-by', 'host', '--keep-within', "$(Get-BackupDays)d", '--prune') | Out-Null
