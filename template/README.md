@@ -16,7 +16,7 @@ The top folder is a complete app. This folder has what is only for the template,
 - `AGENTS.md` in the top folder also applies here. It is the guide that every app gets, so what is only about the template belongs in this file.
 - The app is called `myapp` everywhere. `make setup` replaces that word in every file and file name.
 - `make setup` deletes each line that contains `template-only`. Use that for the few lines outside this folder that an app must not get.
-- A new check or barrier needs a mistake in `mistakes.py`. GitHub runs that file in five parts at the same time. The job `mistakes` waits for all of them.
+- A new check or barrier needs a mistake in `mistakes.py`. GitHub runs that file in eight parts at the same time. The job `mistakes` waits for all of them.
 - A change to `.github/workflows/check.yml` often belongs in `new-app/.github/workflows/` too.
 - If the code and the design differ, change one of them in the same pull request.
 

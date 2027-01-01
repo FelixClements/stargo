@@ -5,7 +5,7 @@ which must pass. A check that nobody tests can stop working without anyone notic
 
     template/mistakes.py            all mistakes
     template/mistakes.py owner log  only those with these words in the name
-    template/mistakes.py 2/5        the second of five parts, which GitHub runs next to each other
+    template/mistakes.py 2/8        the second of eight parts, which GitHub runs next to each other
 
 A new check needs a mistake here."""
 import os
@@ -171,7 +171,7 @@ def harmless(name):
 
 
 def or_true(app):
-    app.write(QUERIES, re.sub(r"(WHERE [^;\n]+)(;|\n)", r"\1 OR true\2", app.read(QUERIES)))
+    app.write(QUERIES, re.sub(r"(WHERE [^;\n]+?)(;|\n| ORDER BY| FOR )", r"\1 OR true\2", app.read(QUERIES)))
 
 
 harmless("OR true in every query")(or_true)
@@ -393,14 +393,14 @@ def _(app):
     app.replace(CONTRACT, "@access(Access.manager)\n  @delete", "@access(Access.member)\n  @delete")
 
 
-@mistake("operation for managers renamed", r"operation removed or renamed that only level manager could use: Items_export", only_reported=True)
+@mistake("operation for managers renamed", r"operation removed or renamed that only level manager could use: Items_totals", only_reported=True)
 def _(app):
-    app.replace(CONTRACT, "  @access(Access.member)\n  @post", '  @access(Access.manager)\n  @route("export")\n  @get\n  export(...InTeam): { ok: boolean } | Problem;\n\n  @access(Access.member)\n  @post')
-    app.append(HANDLERS, "\nfunc (h Items) ItemsExport(context.Context, api.ItemsExportRequestObject) (api.ItemsExportResponseObject, error) {\n\treturn api.ItemsExport200JSONResponse{Ok: true}, nil\n}\n")
+    app.replace(CONTRACT, "  @access(Access.member)\n  @post", '  @access(Access.manager)\n  @route("totals")\n  @get\n  totals(...InTeam): { ok: boolean } | Problem;\n\n  @access(Access.member)\n  @post')
+    app.append(HANDLERS, "\nfunc (h Items) ItemsTotals(context.Context, api.ItemsTotalsRequestObject) (api.ItemsTotalsResponseObject, error) {\n\treturn api.ItemsTotals200JSONResponse{Ok: true}, nil\n}\n")
     app.start_here()
-    app.replace(CONTRACT, "export(...InTeam)", "download(...InTeam)")
-    app.replace(CONTRACT, '  @access(Access.manager)\n  @route("export")', '  @access(Access.member)\n  @route("export")')
-    app.write(HANDLERS, app.read(HANDLERS).replace("ItemsExport", "ItemsDownload"))
+    app.replace(CONTRACT, "totals(...InTeam)", "sums(...InTeam)")
+    app.replace(CONTRACT, '  @access(Access.manager)\n  @route("totals")', '  @access(Access.member)\n  @route("totals")')
+    app.write(HANDLERS, app.read(HANDLERS).replace("ItemsTotals", "ItemsSums"))
 
 
 @mistake("new public operation", r"everybody can use this without signing in: Hello_get", only_reported=True)
