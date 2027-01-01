@@ -51,7 +51,8 @@ CREATE TABLE sign_in_starts (
     expires_at   timestamptz NOT NULL,
     CHECK ((purpose = 'proof') = (session_hash IS NOT NULL))
 );
-CREATE INDEX sign_in_starts_session_hash ON sign_in_starts (session_hash);
+-- A session has one at a time, so nobody can fill this table.
+CREATE UNIQUE INDEX sign_in_starts_session_hash ON sign_in_starts (session_hash);
 CREATE INDEX sign_in_starts_expires_at ON sign_in_starts (expires_at);
 
 -- A message about an account to an address that may no longer belong to it.

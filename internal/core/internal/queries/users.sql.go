@@ -255,7 +255,8 @@ func (q *Queries) GetRights(ctx context.Context, arg GetRightsParams) (GetRights
 }
 
 const getUseOfAddress = `-- name: GetUseOfAddress :one
-SELECT EXISTS (SELECT FROM passwords WHERE passwords.email = $1) AS has_password, EXISTS (
+SELECT EXISTS (SELECT FROM passwords WHERE passwords.email = $1) AS has_password,
+    EXISTS (SELECT FROM passwords JOIN users ON users.id = user_id WHERE passwords.email = $1 AND blocked_at IS NOT NULL) AS is_password_blocked, EXISTS (
     SELECT FROM users WHERE blocked_at IS NOT NULL
         AND (id IN (SELECT user_id FROM passwords WHERE passwords.email = $1)
             OR id IN (SELECT user_id FROM identities WHERE identities.email = $1 AND email_verified IS DISTINCT FROM false))
@@ -263,15 +264,17 @@ SELECT EXISTS (SELECT FROM passwords WHERE passwords.email = $1) AS has_password
 `
 
 type GetUseOfAddressRow struct {
-	HasPassword bool
-	IsBlocked   bool
+	HasPassword       bool
+	IsPasswordBlocked bool
+	IsBlocked         bool
 }
 
-// Whether somebody has a password with this address, and whether somebody with this address is blocked.
+// Whether somebody has a password with this address, whether that account is blocked, and whether any
+// account with this address is.
 func (q *Queries) GetUseOfAddress(ctx context.Context, email string) (GetUseOfAddressRow, error) {
 	row := q.db.QueryRow(ctx, getUseOfAddress, email)
 	var i GetUseOfAddressRow
-	err := row.Scan(&i.HasPassword, &i.IsBlocked)
+	err := row.Scan(&i.HasPassword, &i.IsPasswordBlocked, &i.IsBlocked)
 	return i, err
 }
 

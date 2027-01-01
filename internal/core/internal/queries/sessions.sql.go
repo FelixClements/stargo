@@ -130,6 +130,18 @@ func (q *Queries) GetSession(ctx context.Context, arg GetSessionParams) (Session
 	return i, err
 }
 
+const holdSession = `-- name: HoldSession :one
+SELECT id FROM sessions WHERE token_hash = $1 FOR KEY SHARE
+`
+
+// Keeps it until the end of the transaction.
+func (q *Queries) HoldSession(ctx context.Context, tokenHash []byte) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, holdSession, tokenHash)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const listSessions = `-- name: ListSessions :many
 SELECT token_hash, user_id, created_at, seen_at, expires_at, id, device, proven_at FROM sessions WHERE user_id = $1 AND expires_at > $2 AND seen_at > $3 ORDER BY seen_at DESC, id
 `

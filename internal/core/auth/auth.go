@@ -149,10 +149,10 @@ func (a *Auth) cookie(name, value string, lifetime time.Duration) *http.Cookie {
 }
 
 // safePath returns next when it is a path inside this app, and "/" otherwise.
-// Browsers read "//host" and "/\host" as another site.
+// Browsers read "//host" and "/\host" as another site. No page here has a longer address than this.
 func safePath(next string) string {
 	parsed, err := url.Parse(next)
-	if err != nil || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(next, "/") ||
+	if err != nil || len(next) > 2048 || parsed.IsAbs() || parsed.Host != "" || !strings.HasPrefix(next, "/") ||
 		strings.Contains(parsed.Path, "//") || strings.ContainsAny(next, "\\\r\n\t") || strings.HasPrefix(path.Clean(parsed.Path)+"/", "/auth/") {
 		return "/"
 	}

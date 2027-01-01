@@ -85,7 +85,7 @@ function Actions({ user }: { user: Schemas["UserDetails"] }) {
         {!user.isBlocked && !isMe && button("Block", blocking, () => unwrap(api.PUT("/api/v1/admin/users/{id}/block", params)))}
         {user.sessions > 0 &&
           button("Sign out everywhere", `Sign ${user.name} out on every device?`, () => unwrap(api.DELETE("/api/v1/admin/users/{id}/sessions", params)))}
-        {!user.isAdmin && !user.isBlocked &&
+        {!user.isAdminByApp && !user.isBlocked &&
           button("Make administrator", rights, () => unwrap(api.PUT("/api/v1/admin/users/{id}/administrator", params)))}
         {user.isAdmin &&
           button("Take administrator rights away", removing, () =>

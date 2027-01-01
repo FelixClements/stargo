@@ -149,6 +149,22 @@ func TestChangePassword(t *testing.T) {
 	app.Stranger.Want(http.StatusConflict, "POST", account+"/address", body("email", "eve@example.com"), nil)
 }
 
+func TestChangesAreLimited(t *testing.T) {
+	app := apptest.New(t)
+	app.StartJobs()
+	nora := register(app, "nora@example.com")
+	for what, send := range map[string]func(i int) int{
+		"password": func(int) int { return nora.Send("PUT", account+"/password", body("password", newPassword), nil) },
+		"address": func(i int) int {
+			return nora.Send("POST", account+"/address", body("email", fmt.Sprintf("nora%d@example.com", i)), nil)
+		},
+	} {
+		if got := together(8, send); got[http.StatusNoContent] != 5 || got[http.StatusTooManyRequests] != 3 {
+			t.Errorf("%s: got answers %v, want 5 changes", what, got)
+		}
+	}
+}
+
 func TestNewAddress(t *testing.T) {
 	app := apptest.New(t)
 	app.StartJobs()
@@ -437,6 +453,41 @@ func TestProofFromTheSignInService(t *testing.T) {
 	delete(service.IDToken, "auth_time")
 	if got := proof(t, service, nora, "nora").StatusCode; got != http.StatusSeeOther || !isProven(nora) {
 		t.Errorf("without a time: got status %d, want that this is enough", got)
+	}
+}
+
+func TestStartsOfAProofAreLimited(t *testing.T) {
+	app, service := ssoApp(t, teams.Welcome{})
+	app.StartJobs()
+	nora, _ := enterWithSSO(t, app, service, "nora")
+	const start = account + "/proof/sso"
+	first, cookies := nora.Start(start)
+	var refused api.Problem
+	if got := register(app, "eve@example.com").Send("POST", start, "", &refused); got != http.StatusConflict || refused.Code != "has_password" {
+		t.Errorf("with a password: got status %d and code %q", got, refused.Code)
+	}
+	got := together(310, func(int) int { return nora.Send("POST", start, "", nil) })
+	if got[http.StatusOK] > 300 || got[http.StatusOK]+got[http.StatusTooManyRequests] != 310 {
+		t.Errorf("got answers %v, want at most 300 starts", got)
+	}
+	if left := change(t, app, "DELETE FROM sign_in_starts"); left != 1 {
+		t.Errorf("%d starts are saved, want only the last one", left)
+	}
+	if got := back(t, service, nora, first, "nora", cookies).StatusCode; got == http.StatusSeeOther {
+		t.Error("a start that was replaced still works")
+	}
+}
+
+// The session ends between the check of the request and saving the start.
+func TestStartOfAProofAfterTheSession(t *testing.T) {
+	app, service := ssoApp(t, teams.Welcome{})
+	nora, _ := enterWithSSO(t, app, service, "nora")
+	got := afterWaiting(t, app, func(tx db.Tx) error {
+		_, err := auth.DeleteUserSessions(t.Context(), tx, nora.UserID)
+		return err
+	}, func() int { return nora.Send("POST", account+"/proof/sso", "", nil) })
+	if got != http.StatusUnauthorized {
+		t.Errorf("got status %d, want 401", got)
 	}
 }
 

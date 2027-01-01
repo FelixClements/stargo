@@ -61,9 +61,11 @@ SELECT user_id FROM passwords WHERE passwords.email = @email
 UNION SELECT user_id FROM identities
 WHERE identities.email = @email AND (email_verified OR email_verified IS NULL AND NOT @surely::boolean);
 
--- Whether somebody has a password with this address, and whether somebody with this address is blocked.
+-- Whether somebody has a password with this address, whether that account is blocked, and whether any
+-- account with this address is.
 -- name: GetUseOfAddress :one
-SELECT EXISTS (SELECT FROM passwords WHERE passwords.email = @email) AS has_password, EXISTS (
+SELECT EXISTS (SELECT FROM passwords WHERE passwords.email = @email) AS has_password,
+    EXISTS (SELECT FROM passwords JOIN users ON users.id = user_id WHERE passwords.email = @email AND blocked_at IS NOT NULL) AS is_password_blocked, EXISTS (
     SELECT FROM users WHERE blocked_at IS NOT NULL
         AND (id IN (SELECT user_id FROM passwords WHERE passwords.email = @email)
             OR id IN (SELECT user_id FROM identities WHERE identities.email = @email AND email_verified IS DISTINCT FROM false))

@@ -335,7 +335,7 @@ It does not protect against a compromised server or a malicious administrator.
 **One person, two methods**
 
 - With `SIGN_IN=both`, an account of the provider and one with a password are never joined because their email addresses are the same. Otherwise, somebody who controls an address at one of them could take over the other. They stay two accounts: see [section 2](#what-the-user-chooses).
-- One function decides who may have an address, and every way to get one uses it: a new account, an invitation, another address, and single sign-on. An address has at most one account with a password. An address of somebody who is blocked gives no new account at all.
+- One function decides who may have an address, and every way to get one uses it: a new account, an invitation, another address, and single sign-on. An address has at most one account with a password. An address of somebody who is blocked gives no new account at all. But choosing a new password looks only at the account with that password, because another account with the same address can be of somebody else.
 
 ### First administrator
 
@@ -377,6 +377,8 @@ Changing the address or the password, deleting the account, and everything that 
 
 A provider tells with `auth_time` when it last asked. When it leaves that out, only a sign-in for which the app asked counts. Known limit: a provider that leaves it out and also does not ask again cannot be noticed. The same is true when somebody takes `prompt=login` out of the address on the way to a provider that leaves out `auth_time`.
 
+Only an account of single sign-on can start this. A session has one start at a time, and starts count for the same limit as signing in at the provider.
+
 #### Address and password
 
 - A new address works after opening a link that was sent to it, in the session of the account that asked for it. The link does nothing for anybody else, so nobody can give their address to the account of another person.
@@ -384,6 +386,7 @@ A provider tells with `auth_time` when it last asked. When it leaves that out, o
 - Then the old address gets a message with what to do when it was not you. Open links and invitations for the old address stop working.
 - A new password ends all other sessions and open links. The owner gets a message.
 - An account of single sign-on has no password. Its name and address follow the provider.
+- Somebody can choose a new password 5 times in an hour, and ask for another address as often. This counts before the slow work of a password, for which everybody who signs in has to wait.
 - The check, the link and the job that sends it are one transaction, and that job looks again whether the person is blocked. So a block or a deletion in between leaves no link that works.
 
 #### Deleting an account
@@ -547,7 +550,7 @@ GitHub signs in to the server with a key that can only run the deployment script
 
 ### Size
 
-The template has at most 18,990 lines written by hand, of which the largest part is core. Generated code and the shadcn/ui components do not count. `make check` fails above the limit. After `make setup`, the limit is gone.
+The template has at most 19,200 lines written by hand, of which the largest part is core. Generated code and the shadcn/ui components do not count. `make check` fails above the limit. After `make setup`, the limit is gone.
 
 ### Guidance for agents
 

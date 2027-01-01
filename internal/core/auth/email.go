@@ -34,6 +34,8 @@ var (
 	emailsFromSite       = limits.Limit{Name: "emails from a site for an address", Max: 3, Per: time.Hour}
 	emailsFromNetwork    = limits.Limit{Name: "emails from a network", Max: 30, Per: time.Hour}
 	emailsForAddress     = limits.Limit{Name: "emails for an address", Max: 20, Per: time.Hour}
+	// For a new password, and as many for another address.
+	changesOfUser = limits.Limit{Name: "changes of a user", Max: 5, Per: time.Hour}
 	// Nobody can guess a link. This one only stops a flood, so an office never notices it.
 	linksFromNetwork = limits.Limit{Name: "links from a network", Max: 500, Per: 15 * time.Minute}
 )
@@ -140,9 +142,13 @@ func sendLink(ctx context.Context, deps jobs.Deps, args linkRequested) error {
 	if err != nil {
 		return err
 	}
+	isBlocked := use.IsBlocked
+	if link.Purpose == forNewPassword {
+		isBlocked = use.IsPasswordBlocked // and not another account, which may be of somebody else
+	}
 	message := mail.Message{Link: deps.PublicURL + "/link#" + token}
 	switch {
-	case use.IsBlocked:
+	case isBlocked:
 		message.Subject, message.Link = "Your account is blocked", ""
 		message.Text = []mail.Line{"Somebody, probably you, wanted to use this address to sign in. But it belongs to an account that is blocked. Ask the people who run this app."}
 	case link.Purpose == forNewAccount && use.HasPassword:

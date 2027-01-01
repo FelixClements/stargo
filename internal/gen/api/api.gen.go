@@ -455,6 +455,9 @@ type UserDetails struct {
 	IsAddressChecked bool `json:"isAddressChecked"`
 	IsAdmin          bool `json:"isAdmin"`
 
+	// IsAdminByApp An administrator or a command on the server gave these rights.
+	IsAdminByApp bool `json:"isAdminByApp"`
+
 	// IsAdminBySso The sign-in service says so. When it still does at the next sign-in, these rights come back.
 	IsAdminBySso bool   `json:"isAdminBySso"`
 	IsBlocked    bool   `json:"isBlocked"`

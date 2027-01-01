@@ -27,6 +27,9 @@ model UserDetails {
   /** Otherwise with single sign-on. */
   hasPassword: boolean;
 
+  /** An administrator or a command on the server gave these rights. */
+  isAdminByApp: boolean;
+
   /** The sign-in service says so. When it still does at the next sign-in, these rights come back. */
   isAdminBySso: boolean;
 

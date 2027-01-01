@@ -11,6 +11,10 @@ WHERE token_hash = @token_hash AND expires_at > @now AND seen_at > @used_after A
 -- name: ListSessions :many
 SELECT * FROM sessions WHERE user_id = @user_id AND expires_at > @now AND seen_at > @used_after ORDER BY seen_at DESC, id;
 
+-- Keeps it until the end of the transaction.
+-- name: HoldSession :one
+SELECT id FROM sessions WHERE token_hash = @token_hash FOR KEY SHARE;
+
 -- name: ProveSession :execrows
 UPDATE sessions SET proven_at = @proven_at WHERE token_hash = @token_hash AND user_id = @user_id;
 

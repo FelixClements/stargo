@@ -261,7 +261,7 @@ func TestRightsFromTheSignInService(t *testing.T) {
 		app.Owner.With(handler).Want(http.StatusOK, "GET", admin(nora, ""), "", &found)
 		var list api.UserTable
 		app.Owner.With(handler).Want(http.StatusOK, "GET", "/api/v1/admin/users?search="+nora.UserID.String(), "", &list)
-		if found.IsAdmin != test.want || found.IsAdminBySso != test.want || list.Users[0].IsAdmin != test.want {
+		if found.IsAdmin != test.want || found.IsAdminBySso != test.want || found.IsAdminByApp || list.Users[0].IsAdmin != test.want {
 			t.Errorf("%s: got %+v and %+v", name, found, list.Users[0])
 		}
 	}
@@ -307,19 +307,56 @@ func TestLastAdministratorWithAnotherService(t *testing.T) {
 // goes on. With one team for everybody, only an administrator makes another.
 func TestRightsThatJustEnded(t *testing.T) {
 	t.Setenv("NEW_USERS", "shared-team")
-	app := apptest.NewWith(t, apptest.Everything, teams.LoadConfig(config.NewEnv()))
+	app, service := ssoApp(t, teams.LoadConfig(config.NewEnv()))
+	signIn := func(groups ...string) func() int {
+		service.IDToken["groups"] = groups
+		started := app.Visitor.Visit("GET", "/auth/login")
+		return func() int {
+			return backAs(t, service, app.Visitor, started.Header.Get("Location"), "admin", "admin@example.com", started.Cookies()).StatusCode
+		}
+	}
 	for name, act := range map[string]func() int{
 		"blocks somebody": func() int { return app.Admin.Send("PUT", admin(app.Member, "/block"), "", nil) },
 		"makes a team":    func() int { return app.Admin.Send("POST", "/api/v1/teams", body("name", "Another"), nil) },
 	} {
+		without, entered := signIn("staff"), make(chan int, 1)
 		got := afterWaiting(t, app, func(tx db.Tx) error {
-			_, err := users.UpdateIdentity(t.Context(), tx, users.Identity{Issuer: "test", Subject: "admin", Email: "admin@example.com", EmailVerified: new(true), Name: "admin", IsAdmin: false})
-			return errors.Join(err, users.LockAccounts(t.Context(), tx))
+			// The sign-in saves the rights, and then waits with its new session.
+			_, err := tx.Exec(t.Context(), "LOCK TABLE sessions IN SHARE ROW EXCLUSIVE MODE")
+			go func() { entered <- without() }()
+			time.Sleep(300 * time.Millisecond)
+			return err
 		}, act)
-		change(t, app, "UPDATE identities SET is_admin = true WHERE subject = 'admin'")
+		if status := <-entered; status != http.StatusSeeOther {
+			t.Fatalf("%s: signing in gave status %d", name, status)
+		}
+		signIn("admins")()
 		if again := act(); got != http.StatusForbidden || again >= 400 {
 			t.Errorf("%s: got status %d, want 403, and with the rights %d", name, got, again)
 		}
+	}
+}
+
+// Somebody gets the address of Nora at a service that does not say whether it is theirs. Blocking
+// them is no reason to keep Nora out.
+func TestBlockedSomebodyWithTheSameAddress(t *testing.T) {
+	app, service := ssoApp(t, teams.Welcome{})
+	app.StartJobs()
+	nora := register(app, "nora@example.com")
+	delete(service.IDToken, "email_verified")
+	started := app.Visitor.Visit("GET", "/auth/login")
+	backAs(t, service, app.Visitor, started.Header.Get("Location"), "eve", "nora@example.com", started.Cookies())
+	if blocked := change(t, app, "UPDATE users SET blocked_at = now() WHERE id IN (SELECT user_id FROM identities WHERE subject = 'eve')"); blocked != 1 {
+		t.Fatalf("blocked %d accounts", blocked)
+	}
+	app.Visitor.Want(http.StatusNoContent, "POST", forgotten, body("email", "nora@example.com"), nil)
+	token := app.Mail.Wait("nora@example.com", 2).Token()
+	app.Visitor.Enter(useReset, body("token", token, "password", newPassword))
+
+	app.Admin.Want(http.StatusNoContent, "PUT", admin(nora, "/block"), "", nil)
+	app.Visitor.Want(http.StatusNoContent, "POST", forgotten, body("email", "nora@example.com"), nil)
+	if email := app.Mail.Wait("nora@example.com", 3); email.Token() != "" || !strings.Contains(email.Body, "blocked") {
+		t.Errorf("got email %q, want that the account is blocked", email.Body)
 	}
 }
 

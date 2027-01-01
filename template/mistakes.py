@@ -491,6 +491,10 @@ for name, test, path, old, new in [
     ("start of a sign-in that works twice", "StartCannotBecomeAProof", SSO_QUERIES, "DELETE FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now RETURNING *;", "SELECT * FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now;"),
     ("proof in the session of somebody else", "StartCannotBecomeAProof", SSO, "case !bytes.Equal(current.TokenHash, started.SessionHash):", "case bytes.Equal(current.TokenHash, nil):"),
     ("rights that stay after a proof without them", "RightsFromTheSignInService", USERS_QUERIES, "email_verified = @email_verified, is_admin = @is_admin WHERE", "email_verified = @email_verified, is_admin = is_admin AND @is_admin::boolean IS NOT NULL WHERE"),
+    ("rights that end while an administrator uses them", "RightsThatJustEnded", USERS, "if err := LockAccounts(ctx, tx); err != nil {", "if err := error(nil); err != nil {"),
+    ("starts of a proof without a limit", "StartsOfAProof", SSO, "return none{}, limits.CountIn(ctx, tx, ssoRequests.By(visitorOf(ctx).network))", "return none{}, nil"),
+    ("changes of an account without a limit", "ChangesAreLimited|CountsBefore", ACCOUNT, "return limits.CountIn(ctx, tx, changesOfUser.By(aboutPassword+\"\\n\"+userID.String()))", "return nil"),
+    ("new password refused because of another account", "BlockedSomebodyWithTheSameAddress", "internal/core/auth/email.go", "isBlocked = use.IsPasswordBlocked", "isBlocked = use.IsBlocked"),
     ("rights from a sign-in service of before", "RightsFromTheSignInService", USERS_QUERIES, "identities.user_id = @user_id AND issuer = @issuer AND is_admin", "identities.user_id = @user_id AND @issuer::text IS NOT NULL AND is_admin"),
     ("rights of single sign-on that nobody can take away", "RightsFromTheSignInService", ACCESS, "q.ForgetAdminBySSO(ctx, id)", "nil"),
     ("address confirmed by somebody else", "NewAddress", ACCOUNT, "if *link.UserID != users.Current(ctx).UserID {", "if *link.UserID == uuid.Nil {"),
@@ -503,7 +507,7 @@ for name, test, path, old, new in [
 
 @mistake("link that is made after its check", r"FAIL.*TestLinkForAnAddress")
 def _(app):
-    save, count = "a.saveLink(ctx, tx, email, forAddress, &userID)", "\t\treturn limits.CountIn(ctx, tx, emailLimits(ctx, email, forAddress)...)\n\t})\n"
+    save, count = "a.saveLink(ctx, tx, email, forAddress, &userID)", "\t\treturn limits.CountIn(ctx, tx, append(emailLimits(ctx, email, forAddress), changesOfUser.By(aboutAddress+\"\\n\"+userID.String()))...)\n\t})\n"
     app.replace(ACCOUNT, "\treturn api.AccountApiChangeAddress204Response{}, a.change(", "\terr = a.change(")
     app.replace(ACCOUNT, f"\t\tif err := {save}; err != nil {{\n\t\t\treturn err\n\t\t}}\n{count}", f"{count}\tif err != nil {{\n\t\treturn nil, err\n\t}}\n\tuserID := users.Current(ctx).UserID\n"
                 f"\t_, err = db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {{ return none{{}}, {save} }})\n\treturn api.AccountApiChangeAddress204Response{{}}, err\n")
@@ -975,7 +979,7 @@ def _(app):
 
 @mistake("size limit raised", r"changed: template/size.sh", only_reported=True)
 def _(app):
-    app.replace("template/size.sh", "limit=18990", "limit=30000")
+    app.replace("template/size.sh", "limit=19200", "limit=30000")
 
 
 @mistake("too much code", r"Size limit +FAILED")
@@ -1081,7 +1085,7 @@ def finish_in(app):
         stop(0, "the agent stopped anyway")
         app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
-        app.replace("template/size.sh", "limit=18990", "limit=30000")
+        app.replace("template/size.sh", "limit=19200", "limit=30000")
         stop(2, "the user must know about these changes")
         stop(0, "changes protections, access or dependencies")
         stop(0)

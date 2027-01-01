@@ -31,7 +31,8 @@ type Actor struct {
 
 func (a Actor) IsAdmin() bool { return a.isAdmin }
 
-// StillAdmin looks again, in the transaction that needs these rights. First use Hold.
+// StillAdmin looks again, in the transaction that needs these rights. First use LockAccounts or
+// Hold, so that a sign-in that takes them away at this moment is either over or waits.
 func (a Actor) StillAdmin(ctx context.Context, tx db.Tx) (bool, error) {
 	rights, err := RightsOf(ctx, tx, a.UserID, a.ways)
 	return rights != Rights{}, err
@@ -105,6 +106,10 @@ func SaveSignIn(ctx context.Context, tx db.Tx, identity Identity, welcome teams.
 // who that is. Admin rights of the provider always follow it, so they are also removed here. For
 // somebody new, it is ErrNotFound.
 func UpdateIdentity(ctx context.Context, tx db.Tx, identity Identity) (uuid.UUID, error) {
+	// It can take the rights of an administrator away, and so takes turns with what those do.
+	if err := LockAccounts(ctx, tx); err != nil {
+		return uuid.Nil, err
+	}
 	// Two sign-ins of a new person at the same moment take turns.
 	if err := Lock(ctx, tx, identity.Issuer+"\n"+identity.Subject); err != nil {
 		return uuid.Nil, err

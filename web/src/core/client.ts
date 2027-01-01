@@ -51,7 +51,7 @@ export async function signOut() {
 /** Returns `next` when it is a page of this app, and the start page otherwise. A link can have any text there. */
 export function safePath(next: string): string {
   const url = URL.canParse(next, window.location.origin) ? new URL(next, window.location.origin) : undefined;
-  if (!next.startsWith("/") || url?.origin !== window.location.origin || !isPage(url.pathname)) {
+  if (next.length > 2048 || !next.startsWith("/") || url?.origin !== window.location.origin || !isPage(url.pathname)) {
     return "/";
   }
   return url.pathname + url.search;

@@ -111,7 +111,7 @@ func (a *Auth) UsersApiGet(ctx context.Context, request api.UsersApiGetRequestOb
 		own, err := accountTeams(ctx, tx, request.Id)
 		return api.UsersApiGet200JSONResponse{
 			Id: user.ID, Name: user.Name, Email: user.Email, CreatedAt: user.CreatedAt, IsBlocked: user.BlockedAt != nil,
-			IsAdmin: rights != users.Rights{}, IsAdminBySso: rights.OfSSO, IsAddressChecked: isChecked,
+			IsAdmin: rights != users.Rights{}, IsAdminByApp: rights.OfApp, IsAdminBySso: rights.OfSSO, IsAddressChecked: isChecked,
 			HasPassword: user.SignsInWith == users.WithPassword, Sessions: user.Sessions, Teams: own,
 		}, err
 	})

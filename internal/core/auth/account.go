@@ -163,8 +163,14 @@ func prove(ctx context.Context, tx db.Tx, userID uuid.UUID, session string, at t
 }
 
 func (a *Auth) AccountApiChangePassword(ctx context.Context, request api.AccountApiChangePasswordRequestObject) (api.AccountApiChangePasswordResponseObject, error) {
-	// First without the slow work, for somebody who may not do this at all.
-	if err := a.change(ctx, func(db.Tx, uuid.UUID) error { return nil }); err != nil {
+	// First without the slow work, for somebody who may not do this at all or does it too often.
+	err := a.change(ctx, func(tx db.Tx, userID uuid.UUID) error {
+		if _, err := passwordOf(ctx, tx, userID); err != nil {
+			return err
+		}
+		return limits.CountIn(ctx, tx, changesOfUser.By(aboutPassword+"\n"+userID.String()))
+	})
+	if err != nil {
 		return nil, err
 	}
 	hash, err := hashPassword(ctx, request.Body.Password)
@@ -172,9 +178,6 @@ func (a *Auth) AccountApiChangePassword(ctx context.Context, request api.Account
 		return nil, err
 	}
 	return api.AccountApiChangePassword204Response{}, a.change(ctx, func(tx db.Tx, userID uuid.UUID) error {
-		if _, err := passwordOf(ctx, tx, userID); err != nil {
-			return err
-		}
 		if err := a.notify(ctx, tx, userID, aboutPassword); err != nil {
 			return err
 		}
@@ -262,7 +265,7 @@ func (a *Auth) AccountApiChangeAddress(ctx context.Context, request api.AccountA
 		if err := a.saveLink(ctx, tx, email, forAddress, &userID); err != nil {
 			return err
 		}
-		return limits.CountIn(ctx, tx, emailLimits(ctx, email, forAddress)...)
+		return limits.CountIn(ctx, tx, append(emailLimits(ctx, email, forAddress), changesOfUser.By(aboutAddress+"\n"+userID.String()))...)
 	})
 }
 

@@ -171,9 +171,9 @@ var (
 		"This address belongs to an account that is blocked. Ask the people who run this app.")
 )
 
-// UseOfAddress tells whether somebody signs in with an address and a password, and whether it belongs
-// to somebody who is blocked.
-type UseOfAddress struct{ HasPassword, IsBlocked bool }
+// UseOfAddress tells whether somebody signs in with an address and a password, whether that account is
+// blocked, and whether any account with this address is.
+type UseOfAddress struct{ HasPassword, IsPasswordBlocked, IsBlocked bool }
 
 func FindUseOfAddress(ctx context.Context, tx db.Tx, address string) (UseOfAddress, error) {
 	use, err := queries.New(tx).GetUseOfAddress(ctx, address)

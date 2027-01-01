@@ -106,7 +106,7 @@ func (a *Auth) limited(next http.HandlerFunc) http.HandlerFunc {
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	cookie, address, err := a.start(r.Context(), toSignIn, safePath(r.URL.Query().Get("next")), nil)
 	if err != nil {
-		a.fail(w, r, http.StatusBadGateway, errUnreachable.Title, err)
+		a.refuse(w, r, err)
 		return
 	}
 	http.SetCookie(w, cookie)
@@ -120,7 +120,7 @@ var errUnreachable = problem.New(http.StatusBadGateway, "sso_unreachable", "The 
 func (a *Auth) start(ctx context.Context, purpose, next string, session []byte) (*http.Cookie, string, error) {
 	_, client, err := a.sso.connect(ctx)
 	if err != nil {
-		return nil, "", err
+		return nil, "", fmt.Errorf("%w: %w", errUnreachable, err)
 	}
 	token, hash := secret.New()
 	nonce, verifier := rand.Text(), oauth2.GenerateVerifier()
@@ -130,7 +130,16 @@ func (a *Auth) start(ctx context.Context, purpose, next string, session []byte) 
 		options = append(options, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
 	}
 	_, err = db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {
-		return none{}, queries.New(tx).CreateStart(ctx, queries.CreateStartParams{
+		q := queries.New(tx)
+		if purpose == toProve {
+			_, err := q.HoldSession(ctx, session)
+			if err := db.Found(err, "hold session"); errors.Is(err, db.ErrNotFound) {
+				return none{}, errSessionGone
+			} else if err != nil {
+				return none{}, err
+			}
+		}
+		return none{}, q.CreateStart(ctx, queries.CreateStartParams{
 			TokenHash: hash, Purpose: purpose, SessionHash: session, Nonce: nonce, Verifier: verifier, Next: next, ExpiresAt: db.Now().Add(startLifetime),
 		})
 	})
@@ -211,6 +220,7 @@ func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, identity users.Ide
 var (
 	errOtherIdentity = problem.New(http.StatusForbidden, "other_identity", "At the sign-in service you are somebody else than here. Sign out there first, and try again.")
 	errOtherSession  = problem.New(http.StatusForbidden, "other_session", "You are no longer signed in as the person who started this. Sign in, and try again.")
+	errHasPassword   = problem.New(http.StatusConflict, "has_password", "This account signs in with a password.")
 	errNotAsked      = problem.New(http.StatusForbidden, "not_asked", "The sign-in service did not ask who you are. Sign out there first, and try again.")
 )
 
@@ -244,10 +254,23 @@ func (a *Auth) proveAgain(r *http.Request, started queries.SignInStart, identity
 }
 
 func (a *Auth) AccountApiProveWithSso(ctx context.Context, _ api.AccountApiProveWithSsoRequestObject) (api.AccountApiProveWithSsoResponseObject, error) {
-	cookie, address, err := a.start(ctx, toProve, "/account", secret.Hash(visitorOf(ctx).session))
+	_, err := db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {
+		if _, err := passwordOf(ctx, tx, users.Current(ctx).UserID); err == nil {
+			return none{}, errHasPassword
+		} else if !errors.Is(err, errNoPassword) {
+			return none{}, err
+		}
+		return none{}, limits.CountIn(ctx, tx, ssoRequests.By(visitorOf(ctx).network))
+	})
 	if err != nil {
+		return nil, err
+	}
+	cookie, address, err := a.start(ctx, toProve, "/account", secret.Hash(visitorOf(ctx).session))
+	if errors.Is(err, errUnreachable) {
 		slog.WarnContext(ctx, "sign-in service cannot be reached", "cause", err)
-		return nil, errUnreachable
+	}
+	if err != nil {
+		return nil, err
 	}
 	return api.AccountApiProveWithSso200JSONResponse{
 		Body: api.GoToSignIn{Url: address}, Headers: api.AccountApiProveWithSso200ResponseHeaders{SetCookie: cookie.String()},

@@ -13,6 +13,12 @@ test("an administrator finds, blocks and unblocks somebody, and gives and takes 
   await signInThere(page, "admin@example.com");
   page.on("dialog", (dialog) => dialog.accept());
   await page.getByRole("link", { name: "Users" }).click();
+  // Their rights come only from single sign-on, so the app can still give its own.
+  await page.getByLabel("Search").fill("admin@example.com");
+  await page.getByRole("row").filter({ hasText: "(administrator)" }).getByRole("link").click();
+  await expect(page.getByText("Administrator, because single sign-on says so.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Make administrator" })).toBeVisible();
+  await page.getByRole("link", { name: "Users" }).click();
   await page.getByLabel("Search").fill(addressOf(name));
   await expect(page.getByRole("row")).toHaveCount(2);
   await expectToFit(page);

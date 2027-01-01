@@ -340,6 +340,7 @@ func TestSafePath(t *testing.T) {
 		"/items?a=b": "/items?a=b", "": "/", "items": "/", "https://evil.example": "/", "//evil.example": "/",
 		"/\\evil.example": "/", "/\t/evil.example": "/", "javascript:alert(1)": "/", "/auth/login": "/", "/x/../auth/login": "/", "/%61uth/login": "/", "/auth": "/",
 		"/.//evil.example": "/", "/x/..//evil.example": "/", "/authors": "/authors",
+		"/" + strings.Repeat("a", 2047): "/" + strings.Repeat("a", 2047), "/" + strings.Repeat("a", 2048): "/",
 	} {
 		if got := safePath(next); got != want {
 			t.Errorf("safePath(%q) = %q, want %q", next, got, want)

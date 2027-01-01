@@ -910,6 +910,8 @@ export interface components {
             isAddressChecked: boolean;
             /** @description Otherwise with single sign-on. */
             hasPassword: boolean;
+            /** @description An administrator or a command on the server gave these rights. */
+            isAdminByApp: boolean;
             /** @description The sign-in service says so. When it still does at the next sign-in, these rights come back. */
             isAdminBySso: boolean;
             /**

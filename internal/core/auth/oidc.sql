@@ -2,7 +2,8 @@
 
 -- name: CreateStart :exec
 INSERT INTO sign_in_starts (token_hash, purpose, session_hash, nonce, verifier, next, expires_at)
-VALUES (@token_hash, @purpose, @session_hash, @nonce, @verifier, @next, @expires_at);
+VALUES (@token_hash, @purpose, @session_hash, @nonce, @verifier, @next, @expires_at)
+ON CONFLICT (session_hash) DO UPDATE SET token_hash = excluded.token_hash, nonce = excluded.nonce, verifier = excluded.verifier, expires_at = excluded.expires_at;
 
 -- Uses it up, whatever happens next.
 -- name: TakeStart :one
