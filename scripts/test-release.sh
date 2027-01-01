@@ -103,7 +103,7 @@ image 6-0000006 "$work/next"
 start_server one ./backups
 on_server sh -c 'echo STAGING= >>.env; cp .env /before.env'
 check "a first release that does not start is refused" fails_with "the files are as before" release deploy 3-0000003
-check "nothing of it stays" on_server sh -c 'cmp .env /before.env && [ "$(ls)" = "$(printf "backups\nfailed-release.log\nscripts")" ] && [ -z "$(docker ps -aq)" ]'
+check "nothing of it stays" on_server sh -c 'cmp .env /before.env && [ "$(ls)" = "$(printf "failed-release.log\nscripts")" ] && [ -z "$(docker ps -aq)" ]'
 check "production refuses a version that staging has not tried" fails_with "has not worked on staging" release deploy test-1-0000001
 on_server sh -c 'echo STAGING=yes >>.env'
 check "the first release works" release deploy test-1-0000001
