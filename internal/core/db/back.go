@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"math"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -14,6 +16,8 @@ import (
 // checkGoingBack stops a version of the app that is older than a risky migration, unless somebody
 // wants it anyway. Such a version does not have that migration. So every version leaves the
 // `-- risky:` lines of its migrations in the database, as the comment of the table that goose keeps.
+// The line "anyway 12" before them says that somebody started the version whose newest migration is 12.
+// That version may then start again, but not one that is even older.
 func checkGoingBack(ctx context.Context, pool *pgxpool.Pool, provider *goose.Provider, anyway bool) error {
 	current, err := provider.GetDBVersion(ctx)
 	if err != nil {
@@ -41,18 +45,28 @@ func checkGoingBack(ctx context.Context, pool *pgxpool.Pool, provider *goose.Pro
 	if err := pool.QueryRow(ctx, "SELECT coalesce(obj_description('goose_db_version'::regclass), '')").Scan(&text); err != nil {
 		return err
 	}
-	var before, after []string
-	for _, line := range strings.Split(text, "\n") {
-		if line[:min(5, len(line))] > fmt.Sprintf("%05d", newest) {
-			after = append(after, line)
-		} else {
-			before = append(before, line)
+	var risky, changes []string
+	started := int64(math.MaxInt64)
+	for line := range strings.SplitSeq(text, "\n") {
+		if _, err := fmt.Sscanf(line, "anyway %d", &started); err == nil {
+			continue
+		}
+		risky = append(risky, line)
+		// One that failed has left its line too, but it changed nothing.
+		var number int64
+		if _, err := fmt.Sscanf(line, "%d", &number); err == nil && newest < number && number <= current {
+			changes = append(changes, line)
 		}
 	}
-	if len(after) > 0 && !anyway {
-		return fmt.Errorf("a newer version of the app changed the database in a way that this version may not work with. See \"Going back\" in docs/production.md. The changes: %s", strings.Join(after, "; "))
+	if len(changes) == 0 || newest >= started {
+		return nil
 	}
-	return writeRisky(ctx, pool, before)
+	problem := fmt.Errorf("a newer version of the app changed the database in a way that this version may not work with. See \"Going back\" in docs/production.md. The changes: %s", strings.Join(changes, "; "))
+	if !anyway {
+		return problem
+	}
+	slog.WarnContext(ctx, "this version starts anyway", "cause", problem)
+	return writeRisky(ctx, pool, append([]string{fmt.Sprintf("anyway %05d", newest)}, risky...))
 }
 
 func writeRisky(ctx context.Context, pool *pgxpool.Pool, lines []string) error {

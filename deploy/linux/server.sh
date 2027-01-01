@@ -53,9 +53,25 @@ SETTINGS
 
 migrate() { MIGRATE_DATABASE_URL=postgres://${database}_owner@127.0.0.1:$PGPORT/$database "$1" migrate "${@:2}"; }
 
-# restic encrypts everything before it leaves this server. Its settings are in a file of root, not of the app.
-restic() { (set -a; . $folder/backup.env; RESTIC_CACHE_DIR=$folder/restic-cache command ${wait:-} restic "$@"); }
 setting() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
+
+# These settings are in a file of root, not of the app. They are text: nothing in it runs as a command.
+backup_settings() {
+  local lines
+  mapfile -t lines < <(grep -E '^[A-Z_]+=' $folder/backup.env)
+  export RESTIC_CACHE_DIR=$folder/restic-cache "${lines[@]}"
+}
+restic() { (backup_settings; command restic "$@"); }
+
+# backup <folder>: with the script of that version.
+backup() {
+  (
+    backup_settings
+    BACKUP_DAYS=$(setting BACKUP_DAYS $folder/app.env) PUBLIC_URL=$(setting PUBLIC_URL $folder/app.env)
+    export BACKUP_DAYS=${BACKUP_DAYS:-14} PUBLIC_URL PGUSER=${database}_backup PGDATABASE=$database
+    BACKUPS=$folder/backups FILES=$folder/files STATUS=$folder/last-backup bash "$1/backup.sh" once
+  )
+}
 
 create_backup_settings() {
   # Private before there is anything in it. An access list on /opt can overrule umask.
@@ -66,6 +82,7 @@ create_backup_settings() {
 #   s3:https://s3.example.com/my-backups   or   rest:https://name:password@backup.example.com/my-app
 # A backup is encrypted with RESTIC_PASSWORD before it leaves this server. Make it with: openssl rand -hex 24
 # KEEP THESE SETTINGS IN YOUR PASSWORD MANAGER TOO. Without this password nobody can ever open the backups.
+# Everything after = counts, so do not put quotes around it.
 RESTIC_REPOSITORY=
 RESTIC_PASSWORD=
 AWS_ACCESS_KEY_ID=
@@ -77,110 +94,63 @@ SETTINGS
 wait_until_ready() {
   for _ in {1..30}; do "$folder/app" health &>/dev/null && return; sleep 1; done
   journalctl -u $name -n 20 --no-pager -o cat >&2
-  stop "the app does not answer. The last lines of its log are above."
+  echo "error: the app does not answer. The last lines of its log are above." >&2
+  return 1
+}
+
+# Everything that belongs to one version of the app.
+programs=(app server.sh backup.sh) units=($name.service $name-backup.service $name-backup.timer)
+
+# start_version <folder>: puts the version in that folder in use. A program that runs cannot be
+# overwritten, but it can be replaced.
+start_version() {
+  install -m 755 "${programs[@]/#/$1/}" -t $folder/next && mv $folder/next/* $folder &&
+    install -m 644 "${units[@]/#/$1/}" -t /etc/systemd/system && systemctl daemon-reload &&
+    systemctl enable --quiet $name && systemctl enable --quiet --now $name-backup.timer && systemctl restart $name && wait_until_ready
 }
 
 install_app() {
+  local old=
   [[ $here != "$folder" ]] || stop "run this from the folder of the version that you downloaded"
   command -v systemctl >/dev/null || stop "this server does not use systemd"
   { command -v psql && id postgres; } &>/dev/null || stop "Postgres is missing. On Debian and Ubuntu: apt install postgresql"
   systemctl enable --quiet --now postgresql
   id $name &>/dev/null || useradd --system --user-group --no-create-home --home-dir $folder --shell /usr/sbin/nologin $name
   install -d -m 755 $folder
-  install -d -m 700 $folder/backups
+  install -d -m 700 $folder/backups $folder/new $folder/next
   install -d -m 700 -o $name -g $name $folder/files
-  install -d -m 700 $folder/new
   [[ -e $folder/last-backup ]] || install -m 644 /dev/null $folder/last-backup
-  install -m 755 "$here/server.sh" "$here/app" -t $folder/new
   [[ -e $folder/backup.env ]] || create_backup_settings
   if [[ ! -e $PGPASSFILE ]]; then
     create_database
-    rm -r $folder/new
     echo "The database is ready. Now fill in $folder/app.env and run this command again."
     return
   fi
+  install -m 755 "${programs[@]/#/$here/}" "${units[@]/#/$here/}" -t $folder/new
   # The running version stays in use when one of these steps fails.
-  backup
-  mv $folder/new/app $folder/app.new
-  migrate $folder/app.new "$@"
-  mv $folder/app.new $folder/app
-  mv $folder/new/server.sh $folder/server.sh
-  rmdir $folder/new
-  install -m 644 "$here/$name.service" "$here/$name-backup.service" "$here/$name-backup.timer" /etc/systemd/system
-  systemctl daemon-reload
-  systemctl enable --quiet --now $name-backup.timer
-  systemctl enable --quiet $name
-  systemctl restart $name
-  wait_until_ready
-  echo "The app runs at $(sed -n 's/^ADDR=//p' $folder/app.env), for the web server on this computer."
-}
-
-# Copies files that people added. They never change, so each one is copied once, for all backups together.
-# A copy gets the time of the last backup that needs it. What somebody deleted in the last two days ends
-# with .gone, and the database in this backup can still know it.
-copy_files() {
-  local path copy
-  find "$1" -type f ! -name '*.part' | while read -r path; do
-    copy=$2/$(basename "$path" .gone)
-    if [[ -e $copy ]]; then touch "$copy"; continue; fi
-    # As root, so never through a link that the app made.
-    cp --remove-destination "$path" "$copy.part"
-    mv "$copy.part" "$copy"
-  done
-}
-
-# Keeps the last 14 days that have a backup. It does not look at how old they are: after weeks without
-# backups, the first new one would otherwise remove all others.
-clean_backups() {
-  local oldest
-  cd $folder/backups
-  oldest=$(ls | grep '^[0-9-]*T[0-9]*Z\.dump$' | cut -c1-10 | sort -ru | head -n "$1" | tail -n 1)
-  ls | grep '^[0-9-]*T[0-9]*Z\.dump$' | awk -v oldest="$oldest" '$0 < oldest' | xargs -r rm
-  # A file has the time of the last backup that needs it.
-  TZ=UTC touch -d "$oldest 00:00:00" .oldest
-  find files -type f ! -newer .oldest -delete
-  find . -name '*.part' -mtime +1 -delete
-}
-
-backup() {
-  local file days host made status='ok, but only on this server'
-  exec 9>$folder/backups/.lock # never two at the same time
-  flock 9
-  # The app reads this, and sends an alert when it does not begin with "ok".
-  trap 'echo "see: journalctl -u '$name-backup'" >$folder/last-backup' EXIT
-  file=$folder/backups/$(date -u +%Y-%m-%dT%H%M%SZ).dump
-  days=$(setting BACKUP_DAYS $folder/app.env)
-  days=${days:-14}
-  host=$(setting PUBLIC_URL $folder/app.env)
-  pg_dump -U ${database}_backup -d $database --format=custom --file="$file.part"
-  # After the database: then the files are at least those that it knows.
-  install -d -m 700 $folder/backups/files
-  copy_files $folder/files $folder/backups/files
-  mv "$file.part" "$file"
-  echo "backup made: $file"
-  (clean_backups "$days")
-  if [[ -n $(setting RESTIC_REPOSITORY $folder/backup.env) ]]; then
-    # It keeps trying for a quarter of an hour, too long when the other place cannot be reached at all.
-    wait='timeout 60' restic init &>/dev/null || wait='timeout 60' restic cat config >/dev/null
-    # It cleans up in the same way, and only the backups of this database, which have the time when it was
-    # made. So a new server, whose database is still empty, leaves those of the old one alone. After
-    # restoring one, the database is the old one again. Before the first migration there is no time.
-    made="database of $(psql -U ${database}_backup -d $database -Atqc "SELECT to_char(min(tstamp), 'YYYY-MM-DD HH24:MI:SS.US') FROM goose_db_version" 2>/dev/null || echo nobody)"
-    restic backup --quiet --host "$host" --tag "$made" "$file" $folder/backups/files
-    restic unlock --quiet # only what a backup that broke off has left
-    restic forget --quiet --host "$host" --tag "$made" --group-by host --keep-within "${days}d" --keep-daily "$days" --prune
-    echo "backup copied to the other place"
-    status=ok
+  backup $folder/new
+  cp $folder/new/app $folder/app.new # next to its settings
+  migrate $folder/app.new "$@" || stop "the migrations did not work, so the programs stay as they were. The log above says what did change in the database"
+  rm $folder/app.new
+  if [[ -e $folder/app ]]; then
+    old=$folder/before
+    install -d -m 700 $old
+    cp "${programs[@]/#/$folder/}" "${units[@]/#//etc/systemd/system/}" $old
   fi
-  trap - EXIT
-  echo "$status" >$folder/last-backup
+  if ! start_version $folder/new; then
+    [[ -n $old ]] && start_version $old || stop "the app does not run"
+    # The new version can have changed the database already. This says what the old one may miss.
+    migrate $folder/app anyway || true
+    stop "the new version does not start, so the old one is back. Try the app now, above all when there is a line \"this version starts anyway\" above"
+  fi
+  echo "The app runs at $(setting ADDR $folder/app.env), for the web server on this computer."
 }
 
 from_other_place() {
   local path
   if [[ $# == 0 ]]; then
     restic snapshots
-    echo "Look at the time and the size, because a new server also stores backups there. Then: $folder/server.sh other-place <ID>"
+    echo "Look at the time and the size, because a new server also stores backups there. Then: sudo $folder/server.sh other-place <ID>"
     return
   fi
   path=$(restic snapshots --json "$1" | grep -o "$folder/backups/[^\"]*\.dump" | head -n 1) || stop "no backup $1 in the other place"
@@ -189,7 +159,7 @@ from_other_place() {
 }
 
 restore() {
-  local file=$1 answer files
+  local file=$1 answer files path copy
   files=$(dirname "$1")/files
   [[ -r $file ]] || stop "cannot read $file"
   if [[ ${2:-} != --yes ]]; then
@@ -205,7 +175,13 @@ restore() {
   "${sql[@]}" -c "DROP DATABASE IF EXISTS ${database}_restoring" -c "CREATE DATABASE ${database}_restoring"
   pg_restore -U ${database}_owner -d ${database}_restoring --no-owner --no-privileges --exit-on-error "$file"
   if [[ -d $files ]]; then
-    copy_files "$files" $folder/files
+    for path in "$files"/*; do
+      copy=$folder/files/${path##*/}
+      [[ -e $path && ! -e $copy ]] || continue
+      # As root, so never through a link that the app made.
+      cp --remove-destination "$path" "$copy.part"
+      mv "$copy.part" "$copy"
+    done
     chown -R $name:$name $folder/files
   else
     echo "warning: there is no folder $files, so only the data is restored" >&2
@@ -223,7 +199,7 @@ restore() {
 [[ $EUID == 0 ]] || stop "run this with sudo"
 case "${1:-} $#" in
   "install 1" | "install 2") install_app "${@:2}" ;;
-  "backup 1") backup ;;
+  "backup 1") backup $folder ;;
   "restore 2" | "restore 3") restore "${@:2}" ;;
   "other-place 1" | "other-place 2" | "other-place 3") from_other_place "${@:2}" ;;
   *) sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;

@@ -121,10 +121,14 @@ try {
   Test-That 'app role is still restricted' { Invoke-Sql 'CREATE TABLE x (y int)'; $LASTEXITCODE -ne 0 }
 
   # Another place is here a folder, which restic treats in the same way.
-  (Get-Content "$app\backup.env") -replace '^RESTIC_REPOSITORY=.*', "RESTIC_REPOSITORY=$work\other-place" -replace '^RESTIC_PASSWORD=.*', 'RESTIC_PASSWORD=only-the-owner-knows' | Set-Content "$app\backup.env"
+  (Get-Content "$app\backup.env") -replace '^RESTIC_REPOSITORY=.*', "RESTIC_REPOSITORY=$work\other-place" -replace '^RESTIC_PASSWORD=.*', 'RESTIC_PASSWORD=only$$the#owner knows' | Set-Content "$app\backup.env"
   Test-That 'only administrators can read the key of the other place' { (Get-Access "$app\backup.env").Count -eq 2 }
   Start-ScheduledTask 'myapp backup'
   Test-That 'a backup in another place works' { Wait-For { (Get-Content "$app\last-backup") -eq 'ok' } }
+  Test-That 'the keys of the other place are gone after a backup' {
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "& '$app\server.ps1' backup | Out-Null; if (Test-Path Env:RESTIC_PASSWORD) { exit 1 }; exit 0"
+    $LASTEXITCODE -eq 0
+  }
   Test-That 'the other place cannot read it' { -not (Get-ChildItem "$work\other-place" -File -Recurse | Select-String -Pattern '^text', 'PGDMP' -List) }
   Get-Content "$app\backup.env" | Where-Object { $_ -match '^RESTIC_\w+=' } | ForEach-Object { $key, $value = $_ -split '=', 2; Set-Item "Env:$key" $value }
   $snapshot = (restic snapshots --json latest | ConvertFrom-Json).short_id
@@ -153,14 +157,42 @@ try {
   Test-That 'the older ones are gone here' { -not (Test-Path "$app\backups\$(Get-Day 20)T030000Z.dump") -and -not (Test-Path "$app\backups\files\of-20") -and (Test-Path "$app\backups\$(Get-Day 13)T030000Z.dump") -and (Test-Path "$app\backups\files\of-13") }
   Test-That 'the older ones are gone in the other place' { (Get-OldBackups $own) -eq 13 }
   Test-That 'those of another database are never gone' { (Get-OldBackups 'database of another server') -eq 3 }
+  # As when the server goes off while restic cleans up: its lock stays there.
+  $start = New-Object Diagnostics.ProcessStartInfo restic.exe, 'key passwd' -Property @{ UseShellExecute = $false; RedirectStandardInput = $true }
+  $busy = [Diagnostics.Process]::Start($start)
+  Test-That 'restic is busy' { Wait-For { Test-Path "$work\other-place\locks\*" } }
+  $busy.Kill()
+  $busy.WaitForExit()
+  $busy.Dispose() # Windows keeps the number of a program for as long as somebody looks at it
+  Test-That 'a lock that was left behind does not stop a backup' { Invoke-Server "$app\server.ps1" backup }
   Remove-Item Env:RESTIC_*
+
+  # While something else makes a backup.
+  $lock = [IO.File]::Open("$app\backups\.lock", 'OpenOrCreate', 'ReadWrite', 'None')
+  $count = (Get-Item "$app\backups\*.dump*").Count
+  $second = Start-Process powershell.exe -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$app\server.ps1`"", 'backup' -NoNewWindow -PassThru
+  $null = $second.Handle # otherwise it has no ExitCode
+  Start-Sleep 8
+  Test-That 'a second backup waits for the first one' { -not $second.HasExited -and (Get-Item "$app\backups\*.dump*").Count -eq $count }
+  $lock.Close()
+  Test-That 'then it works' { $second.WaitForExit(120000) -and $second.ExitCode -eq 0 }
 
   $before = (Get-FileHash "$app\app.env", "$app\pgpass").Hash -join ' '
   Test-That 'update works' { Invoke-Server "$work\server.ps1" install }
   Test-That 'an update keeps the settings' { ((Get-FileHash "$app\app.env", "$app\pgpass").Hash -join ' ') -eq $before }
   Test-That 'data is still there after an update' { (Invoke-OwnerSql '-c', 'SELECT count(*) FROM test_records') -eq '2' }
+  # A newer version that changes the database, and then does not start.
+  $change = "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true); COMMENT ON TABLE goose_db_version IS '99999 a table is gone'"
+  New-Item -ItemType Directory "$work\newer" | Out-Null
+  Copy-Item "$work\*" "$work\newer" -File
+  Remove-Item "$work\newer\app.exe"
+  Add-Type -OutputAssembly "$work\newer\app.exe" -OutputType ConsoleApplication 'class App { static int Main(string[] words) { return words[0] == "migrate" ? 0 : 1; } }'
+  Invoke-OwnerSql '-c', $change
+  Test-That 'a version that does not start is refused' { -not (Invoke-Server "$work\newer\server.ps1" install) }
+  Test-That 'the version before it is back' { (Get-Page '/api/v1/me') -eq '401' -and (Get-FileHash "$app\app.exe").Hash -eq (Get-FileHash "$work\app.exe").Hash }
+  Test-That 'it may start again' { Invoke-Server "$work\server.ps1" install }
   # As if a newer version has been here.
-  Invoke-OwnerSql '-c', "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true); COMMENT ON TABLE goose_db_version IS '99999 a table is gone'"
+  Invoke-OwnerSql '-c', $change
   Test-That 'an older version refuses a database that it may not know' { -not (Invoke-Server "$work\server.ps1" install) }
   Test-That 'the version that was there still runs' { (Get-Page '/api/v1/me') -eq '401' }
   Test-That 'going back anyway works' { Invoke-Server "$work\server.ps1" install anyway }

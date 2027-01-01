@@ -49,6 +49,19 @@ switch() {
   done
 }
 
+# keep_old <message> [start]: for when the new version failed. It can have changed the database already,
+# and the old one must still start, also after a restart of the server. Says what changed: that text comes
+# from the repository, so GitHub may see it.
+keep_old() {
+  local changes
+  compose run --rm --no-deps -T migrate migrate anyway &>>failed-release.log || true
+  changes=$(grep -oE '(These migrations worked, and stay|The changes): [^"]*' failed-release.log | sort -u) || true
+  ${2:-true} || stop "the new version does not start, and the old one does not either. See failed-release.log on the server"
+  stop "$1. See failed-release.log on the server${changes:+
+The database has changed already, and the old version may not work with that. Try the app now. $changes}"
+}
+start() { compose up -d --wait --remove-orphans; }
+
 main() {
   local command version anyway image old is_first=
   cd "$(dirname "$0")/.."
@@ -65,9 +78,12 @@ main() {
   fi
   [[ $command =~ ^(deploy|back)$ && $version =~ ^(test-)?[0-9]+-[0-9a-f]{7}$ && $anyway =~ ^(anyway)?$ ]] ||
     stop "use: deploy <version>, or back. Add anyway to go back past a risky migration"
+  [[ $version != test-* || $(setting STAGING) == yes ]] || stop "$version has not worked on staging. Only a server with STAGING=yes in .env accepts it"
   docker image inspect "$image:$version" &>/dev/null || pull "$image:$version" ||
     stop "version $version is not there. Did it work on staging?"
   exec </dev/null
+  # From here on it goes on until the end, also when the connection breaks.
+  trap '' HUP PIPE
 
   [[ -n $old || -e compose.yaml && -n $(compose ps --all --quiet app) ]] || is_first=yes
   # What goes wrong can have data of people or the address of a server, so GitHub does not get to see it.
@@ -81,10 +97,10 @@ main() {
   # The old version still runs.
   if [[ -z $is_first ]] && ! compose run --rm --no-deps -T migrate migrate ${anyway:+"$anyway"} &>failed-release.log; then
     switch .before .next
-    grep -o 'Going back.*' failed-release.log >&2 || true
-    stop "the database could not be changed, so the old version still runs. See failed-release.log on the server"
+    ! grep -o 'Going back.*' failed-release.log >&2 || stop "nothing was changed, and the same version still runs"
+    keep_old "a migration failed, so the old version still runs"
   fi
-  if compose up -d --wait --remove-orphans; then
+  if start; then
     echo "$version" >>releases
     echo "Version $version runs.${old:+ The one before was ${old##*:}.}"
     docker images "$image" --format '{{.Repository}}:{{.Tag}}' | tail -n +31 | xargs -r docker rmi &>/dev/null || true
@@ -94,9 +110,7 @@ main() {
   compose logs --tail 100 migrate app &>failed-release.log
   [[ -z $is_first ]] || stop "the app does not start. See failed-release.log on the server"
   switch .before .next
-  compose run --rm --no-deps -T migrate migrate anyway &>>failed-release.log &&
-    compose up -d --wait --remove-orphans || stop "the new version does not start, and the old one does not either. See failed-release.log on the server"
-  stop "the new version does not start, so the old one is back. See failed-release.log on the server"
+  keep_old "the new version does not start, so the old one is back" start
 }
 
 main "$@"; exit

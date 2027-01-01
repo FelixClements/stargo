@@ -870,12 +870,22 @@ def _(app):
 
 @mistake("an older version starts after a migration that removed something", r"FAIL.*TestGoingBack")
 def _(app):
-    app.replace("internal/core/db/back.go", "len(after) > 0 && !anyway", "len(after) > 1 && anyway")
+    app.replace("internal/core/db/back.go", "len(changes) == 0 ||", "len(changes) < 2 || !anyway ||")
 
 
 @mistake("going back anyway works only once", r"FAIL.*TestGoingBack")
 def _(app):
-    app.replace("internal/core/db/back.go", "return writeRisky(ctx, pool, before)", "return writeRisky(ctx, pool, append(before, after...))")
+    app.replace("internal/core/db/back.go", "|| newest >= started", "")
+
+
+@mistake("going back anyway also counts for an even older version", r"FAIL.*TestGoingBack")
+def _(app):
+    app.replace("internal/core/db/back.go", "newest >= started", "started < math.MaxInt64")
+
+
+@mistake("alert that everybody can cause", r"FAIL.*TestCodeThatIsRefused")
+def _(app):
+    app.replace("internal/core/auth/oidc.go", 'refused.ErrorCode == "invalid_grant" ||', "")
 
 
 @mistake("secret address of the alerts in the log", r"FAIL.*TestAddressStaysOutOfTheLog")

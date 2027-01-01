@@ -40,7 +40,7 @@ has_there() { in_backup "restic snapshots --compact >/tmp/list; for days in $*; 
 image() { docker build --quiet --tag "127.0.0.1:5077/myapp:$1" "$2" >/dev/null && DOCKER_CONFIG=$work docker push --quiet "127.0.0.1:5077/myapp:$1" >/dev/null; }
 migration() { printf -- '-- +goose Up\n%s\n' "$2" >"$work/next/db/migrations/$1.sql"; }
 
-# start_server <password of the database>: an empty server, with only the settings, the script and the key.
+# start_server <password of the database> <folder for backups>: an empty server, with only the settings, the script and the key.
 start_server() {
   docker rm -fv $name-server >/dev/null 2>&1 || true
   : >"$work/hosts"
@@ -60,7 +60,8 @@ DB_BACKUP_PASSWORD=backup-$1
 SMTP_HOST=mail.invalid
 SMTP_FROM=app@example.com
 RESTIC_REPOSITORY=s3:http://storage.example:9000/backups
-RESTIC_PASSWORD=only-the-owner-knows
+RESTIC_PASSWORD='only\$the#owner knows'
+BACKUP_DIR=$2
 AWS_ACCESS_KEY_ID=key
 AWS_SECRET_ACCESS_KEY=secret
 IMAGE=images:5000/myapp
@@ -91,13 +92,17 @@ docker build --quiet --tag 127.0.0.1:5077/myapp:3-0000003 - >/dev/null <<<$'FROM
 DOCKER_CONFIG=$work docker push --quiet 127.0.0.1:5077/myapp:3-0000003 >/dev/null
 migration 00098_third $'-- risky: nothing uses this column, which only a test has\nALTER TABLE teams DROP COLUMN test_second;'
 image 4-0000004 "$work/next"
+docker build --quiet --tag 127.0.0.1:5077/myapp:7-0000007 - >/dev/null <<<$'FROM 127.0.0.1:5077/myapp:4-0000004\nCMD ["health"]'
+DOCKER_CONFIG=$work docker push --quiet 127.0.0.1:5077/myapp:7-0000007 >/dev/null
 migration 00099_fourth 'SELECT 1 / 0;'
 image 5-0000005 "$work/next"
 # Needs something that does not exist, as when the network is down.
 sed -i 's/FROM caddy:.*/FROM images.invalid\/caddy/' "$work/next/compose.yaml"
 image 6-0000006 "$work/next"
 
-start_server one
+start_server one ./backups
+check "production refuses a version that staging has not tried" fails_with "has not worked on staging" release deploy test-1-0000001
+on_server sh -c 'echo STAGING=yes >>.env'
 check "the first release works" release deploy test-1-0000001
 check "the app runs" runs test-1-0000001
 check "the key can do nothing else" refuses release cat .env
@@ -118,7 +123,15 @@ check "going back works after a migration" release back
 check "the older version runs" runs test-1-0000001
 check "the settings of Caddy are of the older version" refuses bash -c "curl -skI https://localhost:$port/ | grep -qi 'x-version: 2'"
 check "going back leaves the data alone" owner 'SELECT test_second FROM teams'
-check "the newer version can come back" release deploy 2-0000002
+# GitHub goes away while the release waits for the database.
+owner 'BEGIN; LOCK TABLE goose_db_version; SELECT pg_sleep(10)' >/dev/null &
+sleep 2
+release deploy 2-0000002 &>/dev/null &
+sleep 5
+pkill -KILL -f "$work/key"
+on_server pkill -HUP -f scripts/deploy.sh
+check "the newer version can come back, also when the connection breaks" on_server sh -c 'for i in $(seq 60); do [ "$(tail -n 1 releases)" != 2-0000002 ] || exit 0; sleep 1; done; exit 1'
+check "the newer version runs again" runs 2-0000002
 
 check "a version that does not start is refused" fails_with "the old one is back" release deploy 3-0000003
 check "the version before it is back" runs 2-0000002
@@ -126,6 +139,13 @@ started=$(on_server docker inspect -f '{{.State.StartedAt}}' myapp-app-1)
 check "a version whose migration fails is refused" fails_with "the old version still runs" release deploy 5-0000005
 check "the version before it never stopped" [ "$(on_server docker inspect -f '{{.State.StartedAt}}' myapp-app-1)" = "$started" ]
 check "the log of what went wrong is on the server" on_server grep -q 'division by zero' failed-release.log
+check "GitHub sees what did change" grep -q 'These migrations worked, and stay: 00098_third.sql' "$work/said"
+check "and why it can be a problem" grep -q 'Try the app now.* 00098 nothing uses this column' "$work/said"
+check "the version before it can start again" on_server docker compose up -d --wait
+check "a version that does not start, after a risky migration" fails_with "Try the app now.* 00098 nothing uses this column" release deploy 7-0000007
+check "the version before it is back again" runs 2-0000002
+check "an even older version still refuses" fails_with "00098 nothing uses this column" release back
+started=$(on_server docker inspect -f '{{.State.StartedAt}}' myapp-app-1)
 
 files() { on_server sh -euc 'find .env compose.yaml deploy scripts -type f -exec sha256sum {} + | sort'; }
 before=$(files)
@@ -147,7 +167,13 @@ check "the older version can start again" on_server docker compose up -d --wait
 check "the other place has backups" in_storage 'ls /data/backups/snapshots | grep -q .'
 check "the other place cannot read them" refuses in_storage "grep -rqE 'PGDMP|before the release|^text' /data"
 owner "UPDATE teams SET name = 'after the release'"
-check "a backup on request works" on_server docker compose run --rm -T backup once
+check "its password is exactly what .env says" on_server docker compose run --rm -T -e 'RESTIC_PASSWORD=only$the#owner knows' --entrypoint restic backup cat config
+# As when the server goes off while restic cleans up: its lock stays there.
+on_server docker compose exec -T backup sh -c '(sleep 60 | restic key passwd) & for i in $(seq 20); do sleep 0.5; restic list locks --no-lock | grep -q . && break; done; killall -KILL restic' &>/dev/null || true
+check "a lock that was left behind stops restic" refuses on_server docker compose exec -T backup restic check
+check "but not a backup" on_server docker compose exec -T backup sh /backup.sh once
+healthy() { on_server docker compose exec -T backup sh -c "$(on_server docker inspect -f '{{index .Config.Healthcheck.Test 1}}' myapp-backup-1)"; }
+check "the backup is healthy" healthy
 check "there are backups of before three weeks without one" old_backups 40 30 20
 check "the next backup works" on_server docker compose run --rm -T backup once
 check "it leaves the old ones here" has_here 40 30 20
@@ -157,11 +183,12 @@ docker stop -t 1 $name-storage >/dev/null
 check "no release without a backup, and GitHub does not see why" fails_with "^error: there is no backup, so nothing was changed" release deploy 2-0000002
 check "GitHub does not see where the backups are" refuses grep -q storage "$work/said"
 check "a backup without the other place has failed" refuses on_server docker compose run --rm -T backup once
+check "the backup is not healthy" refuses healthy
 check "the app can read that" says 'could not be copied to the other place' on_server docker compose run --rm -T --entrypoint cat backup /status/backup
 docker start $name-storage >/dev/null
 
 echo "the server is gone. An empty one takes its place..."
-start_server two
+start_server two ./other/backups
 check "the app works on the new server" release deploy 2-0000002
 check "it has no data" [ -z "$(owner 'SELECT name FROM teams')" ]
 check "nobody can open the backups with another password" refuses on_server docker compose run --rm -T -e RESTIC_PASSWORD=other --entrypoint restic backup snapshots

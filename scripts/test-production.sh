@@ -12,7 +12,7 @@ export DOMAIN=localhost HTTP_PORT=8480 HTTPS_PORT=8443 PUBLIC_URL=https://localh
 export DB_OWNER_PASSWORD=owner-test DB_APP_PASSWORD=app-test DB_BACKUP_PASSWORD=backup-test
 export SMTP_HOST=mail.invalid SMTP_FROM=app@example.com ALERT_URL=http://chat:9999/
 # Always the whole of compose.yaml: the last part of this test leaves Caddy out.
-trap 'docker rm -f $COMPOSE_PROJECT_NAME-chat $COMPOSE_PROJECT_NAME-visitor >/dev/null 2>&1; COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "rm -rf /b/* /b/.lock"; rmdir "$BACKUP_DIR"' EXIT
+trap 'docker rm -f $COMPOSE_PROJECT_NAME-chat $COMPOSE_PROJECT_NAME-visitor >/dev/null 2>&1; COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine find /b -mindepth 1 -delete; rmdir "$BACKUP_DIR"' EXIT
 
 check() { if "${@:2}" >/dev/null 2>&1; then echo "ok      $1"; else echo "FAILED  $1"; docker compose logs --tail 30 app migrate backup caddy; exit 1; fi; }
 # As on another server: the whole folder, which belongs to somebody else.

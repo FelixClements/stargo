@@ -46,14 +46,17 @@ function Use-Passwords {
   $env:PGPORT = (Get-Content $passwords -TotalCount 1).Split(':')[1]
 }
 
-# restic encrypts everything before it leaves this server. Only administrators can read its settings.
+# restic encrypts everything before it leaves this server. Only administrators can read its settings, and
+# no other program gets them.
 function Invoke-Restic([string[]]$Arguments) {
-  foreach ($line in (Get-Content "$folder\backup.env") -match '^\w+=') {
-    $key, $value = $line -split '=', 2
-    Set-Item "Env:$key" $value
+  $settings = (Get-Content "$folder\backup.env") -match '^\w+='
+  try {
+    foreach ($line in $settings) { $key, $value = $line -split '=', 2; Set-Item "Env:$key" $value }
+    $env:RESTIC_CACHE_DIR = "$folder\restic-cache"
+    Invoke-Program restic.exe $Arguments
+  } finally {
+    foreach ($line in $settings) { Remove-Item "Env:$(($line -split '=')[0])" -ErrorAction SilentlyContinue }
   }
-  $env:RESTIC_CACHE_DIR = "$folder\restic-cache"
-  Invoke-Program restic.exe $Arguments
 }
 
 function Get-Setting([string]$Key, [string]$File) {
@@ -67,6 +70,7 @@ function New-BackupSettings {
 #   s3:https://s3.example.com/my-backups   or   rest:https://name:password@backup.example.com/my-app
 # A backup is encrypted with RESTIC_PASSWORD before it leaves this server. Choose a long one.
 # KEEP THESE SETTINGS IN YOUR PASSWORD MANAGER TOO. Without this password nobody can ever open the backups.
+# Everything after = counts, so do not put quotes around it.
 RESTIC_REPOSITORY=
 RESTIC_PASSWORD=
 AWS_ACCESS_KEY_ID=
@@ -131,10 +135,22 @@ function Wait-UntilReady {
   throw 'The app does not answer. The last lines of its log are above.'
 }
 
+# Puts the version in this folder in use.
+function Start-Version([string]$From) {
+  $running = (Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId
+  Stop-Service $name
+  # The service has stopped a moment before its program, which Windows cannot replace until then.
+  if ($running) { Wait-Process -Id $running -Timeout 60 -ErrorAction SilentlyContinue }
+  Copy-Item "$From\app.exe", "$From\server.ps1" $folder -Force
+  Invoke-Program icacls @($app, '/grant:r', "NT SERVICE\${name}:(RX)", '/q') | Out-Null
+  Start-Service $name
+  Wait-UntilReady
+}
+
 function Install-App {
   if ($PSScriptRoot -eq $folder) { throw 'Run this from the folder of the version that you downloaded.' }
   Get-PostgresProgram psql | Out-Null
-  New-Item -ItemType Directory -Force $folder, "$folder\logs", "$folder\files", "$folder\backups" | Out-Null
+  New-Item -ItemType Directory -Force $folder, "$folder\logs", "$folder\files", "$folder\backups", "$folder\new", "$folder\before" | Out-Null
   # Only administrators (S-1-5-32-544) and Windows itself (S-1-5-18).
   Invoke-Program icacls @($folder, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/q') | Out-Null
   if (-not (Test-Path "$folder\backup.env")) { New-BackupSettings }
@@ -146,37 +162,40 @@ function Install-App {
   # The running version stays in use when one of these steps fails.
   Use-Passwords
   Backup-Database
-  Copy-Item "$PSScriptRoot\app.exe" "$folder\app.new.exe" -Force
-  Update-Database "$folder\app.new.exe" @($Target | Where-Object { $_ })
+  Copy-Item "$PSScriptRoot\app.exe", "$PSScriptRoot\server.ps1" "$folder\new" -Force
+  Copy-Item "$folder\new\app.exe" "$folder\app.new.exe" -Force # next to its settings
+  try { Update-Database "$folder\app.new.exe" @($Target | Where-Object { $_ }) }
+  catch { throw 'The migrations did not work, so the programs stay as they were. The log above says what did change in the database.' }
+  Remove-Item "$folder\app.new.exe"
 
-  if (Get-Service $name -ErrorAction SilentlyContinue) {
-    $running = (Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId
-    Stop-Service $name
-    # The service has stopped a moment before its program, which Windows cannot replace until then.
-    if ($running) { Wait-Process -Id $running -Timeout 60 -ErrorAction SilentlyContinue }
-  } else {
+  $old = Test-Path $app
+  if ($old) { Copy-Item $app, "$folder\server.ps1" "$folder\before" -Force }
+  if (-not (Get-Service $name -ErrorAction SilentlyContinue)) {
     New-Service $name -BinaryPathName "`"$app`" serve" -StartupType Automatic -DependsOn (Get-Service postgresql* | Sort-Object Name | Select-Object -Last 1).Name | Out-Null
     # An account of its own, without a password and with access only to what it is given.
     Invoke-Program sc.exe @('config', $name, 'obj=', "NT SERVICE\$name") | Out-Null
     Invoke-Program sc.exe @('failure', $name, 'reset=', '86400', 'actions=', 'restart/2000') | Out-Null
     Invoke-Program sc.exe @('failureflag', $name, '1') | Out-Null
   }
-  Move-Item "$folder\app.new.exe" $app -Force
-  Copy-Item "$PSScriptRoot\server.ps1" $folder -Force
   # The app can read its program and settings, and write only its log and the files that people add.
   Invoke-Program icacls @($folder, '/grant:r', "NT SERVICE\${name}:(RX)", '/q') | Out-Null
-  Invoke-Program icacls @($app, '/grant:r', "NT SERVICE\${name}:(RX)", '/q') | Out-Null
   Invoke-Program icacls @("$folder\app.env", '/grant:r', "NT SERVICE\${name}:(R)", '/q') | Out-Null
   Invoke-Program icacls @("$folder\last-backup", '/grant:r', "NT SERVICE\${name}:(R)", '/q') | Out-Null
   Invoke-Program icacls @("$folder\logs", '/grant:r', "NT SERVICE\${name}:(OI)(CI)M", '/q') | Out-Null
   Invoke-Program icacls @("$folder\files", '/grant:r', "NT SERVICE\${name}:(OI)(CI)M", '/q') | Out-Null
-  Start-Service $name
 
   $run = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$folder\server.ps1`" backup"
   # StartWhenAvailable: catch up when the server was off at that time.
   Register-ScheduledTask "$name backup" -Action $run -Trigger (New-ScheduledTaskTrigger -Daily -At 3am) `
     -Settings (New-ScheduledTaskSettingsSet -StartWhenAvailable) -User 'S-1-5-18' -RunLevel Highest -Force | Out-Null
-  Wait-UntilReady
+  try { Start-Version "$folder\new" } catch {
+    if (-not $old) { throw }
+    Write-Host "$_"
+    Start-Version "$folder\before"
+    # The new version can have changed the database already. This says what the old one may miss.
+    Update-Database $app @('anyway')
+    throw 'The new version does not start, so the old one is back. Try the app now, above all when there is a line "this version starts anyway" above.'
+  }
   Write-Host 'The app runs at 127.0.0.1:8080, for the web server on this computer.'
 }
 
@@ -197,7 +216,10 @@ function Copy-Files([string]$From, [string]$To) {
 
 # The app reads this file, and sends an alert when it does not begin with "ok".
 function Backup-Database {
-  try { New-Backup; Set-Content "$folder\last-backup" (Copy-ToOtherPlace) } catch { Set-Content "$folder\last-backup" "$_"; throw }
+  # Never two at the same time: the second one waits.
+  New-Item -ItemType Directory -Force "$folder\backups" | Out-Null
+  while (-not $lock) { try { $lock = [IO.File]::Open("$folder\backups\.lock", 'OpenOrCreate', 'ReadWrite', 'None') } catch [IO.IOException] { Start-Sleep 1 } }
+  try { New-Backup; Set-Content "$folder\last-backup" (Copy-ToOtherPlace) } catch { Set-Content "$folder\last-backup" "$_"; throw } finally { $lock.Close() }
 }
 
 function New-Backup {
@@ -227,14 +249,14 @@ function Copy-ToOtherPlace {
   if (-not (Get-Setting RESTIC_REPOSITORY backup.env)) { return 'ok, but only on this server' }
   $newest = (Get-Item "$folder\backups\*.dump" | Sort-Object Name | Select-Object -Last 1).FullName
   $server = Get-Setting PUBLIC_URL app.env
-  try { Invoke-Restic @('init') 2>$null | Out-Null } catch { Invoke-Restic @('cat', 'config') | Out-Null } # it can be there already
+  # It can be there already. A restic that was killed leaves a lock, which stops everything else until it is removed.
+  try { Invoke-Restic @('init') 2>$null | Out-Null } catch { Invoke-Restic @('unlock', '--quiet') | Out-Null }
   # It cleans up in the same way, and only the backups of this database, which have the time when it was made.
   # So a new server, whose database is still empty, leaves those of the old one alone. After restoring one,
   # the database is the old one again. Before the first migration there is no time.
   $sql = "SELECT to_char(min(tstamp), 'YYYY-MM-DD HH24:MI:SS.US') FROM goose_db_version"
   $made = try { Invoke-Program (Get-PostgresProgram psql) @('-U', "${database}_backup", '-d', $database, '-Atqc', $sql) } catch { 'nobody' }
   Invoke-Restic @('backup', '--quiet', '--host', $server, '--tag', "database of $made", $newest, "$folder\backups\files") | Out-Null
-  Invoke-Restic @('unlock', '--quiet') | Out-Null # only what a backup that broke off has left
   Invoke-Restic @('forget', '--quiet', '--host', $server, '--tag', "database of $made", '--group-by', 'host', '--keep-within', "$(Get-BackupDays)d",
       '--keep-daily', "$(Get-BackupDays)", '--prune') | Out-Null
   Write-Host 'backup copied to the other place'

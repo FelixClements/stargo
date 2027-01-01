@@ -13,6 +13,7 @@ trap 'kill $(jobs -p) 2>/dev/null; rm -rf "$work"' EXIT
 app=/opt/myapp
 check() { if "${@:2}" >/dev/null 2>&1; then echo "ok      $1"; else echo "FAILED  $1"; journalctl -u myapp -n 30 --no-pager -o cat; exit 1; fi; }
 refuses() { ! "$@"; }
+says() { local text=$1; shift; "$@" &>"$work/said" || true; grep -q "$text" "$work/said"; }
 status() { [[ $(curl -s -o /dev/null -w '%{http_code}' -H 'Host: app.example.com' "http://127.0.0.1$2") == "$1" ]]; }
 sql() { psql "$(sed -n 's/^DATABASE_URL=//p' $app/app.env)" -v ON_ERROR_STOP=1 -Atqc "$1"; }
 owner() { PGPASSFILE=$app/pgpass psql "$(sed -nE 's|^DATABASE_URL=(.*)_app:[^@]*@|\1_owner@|p' $app/app.env)" -v ON_ERROR_STOP=1 -Atqc "$1"; }
@@ -75,7 +76,7 @@ as_app bash -c "echo text >$app/$file; echo text >$app/files/deleted.gone"
 rm -r $app/backups/*
 touch $app/backups/files # where a folder must be
 check "a backup that cannot copy the files has failed" refuses $app/server.sh backup
-check "the app can read that it failed" as_app grep -q journalctl $app/last-backup
+check "the app can read that it failed" as_app grep -q 'see the log' $app/last-backup
 rm $app/backups/*
 check "backup works" systemctl start myapp-backup.service
 check "the app can read that it is only on this server" as_app grep -qx 'ok, but only on this server' $app/last-backup
@@ -95,10 +96,12 @@ check "app works after restoring" status 401 /api/v1/me
 check "app role is still restricted" refuses sql 'CREATE TABLE x (y int)'
 
 # Another place is here a folder, which restic treats in the same way.
-sed -i -e "s|^RESTIC_REPOSITORY=.*|RESTIC_REPOSITORY=$work/other-place|" -e 's|^RESTIC_PASSWORD=.*|RESTIC_PASSWORD=only-the-owner-knows|' $app/backup.env
+sed -i -e "s|^RESTIC_REPOSITORY=.*|RESTIC_REPOSITORY=$work/other-place|" -e 's|^RESTIC_PASSWORD=.*|RESTIC_PASSWORD=only$the#owner "knows\\n|' $app/backup.env
+in_other_place() { RESTIC_REPOSITORY=$work/other-place RESTIC_PASSWORD='only$the#owner "knows\n' restic "$@"; }
 check "app cannot read the key of the other place" refuses as_app cat $app/backup.env
 check "a backup in another place works" systemctl start myapp-backup.service
 check "the app can read that it worked" as_app grep -qx ok $app/last-backup
+check "its password is exactly what the file says" in_other_place cat config
 check "the other place cannot read it" refuses grep -rqE '^text|PGDMP' "$work/other-place"
 snapshot=$($app/server.sh other-place | grep -oE '^[0-9a-f]{8}' | tail -n 1)
 rm -r $app/backups $app/$file
@@ -108,7 +111,6 @@ check "its data is back" records 2
 check "its file is back" bash -c "[ \"\$(runuser -u myapp -- cat $app/$file)\" = text ]"
 # After three weeks without backups, and with backups of another database. Then also after 14 days with one.
 day() { date -u -d "$1 days ago" +%Y-%m-%d; }
-in_other_place() { (set -a; . $app/backup.env; restic "$@"); }
 old_backup() {
   echo old >"$app/backups/$(day "$1")T030000Z.dump"
   echo old >"$app/backups/files/of-$1"
@@ -126,10 +128,16 @@ check "a backup works after 14 days with one" $app/server.sh backup
 check "the older ones are gone here" [ ! -e "$app/backups/$(day 20)T030000Z.dump" -a ! -e $app/backups/files/of-20 -a -e "$app/backups/$(day 13)T030000Z.dump" -a -e $app/backups/files/of-13 ]
 check "the older ones are gone in the other place" has_there "$own" 13
 check "those of another database are never gone" has_there 'database of another server' 3
+# As when the server goes off while restic cleans up: its lock stays there.
+(sleep 60 | in_other_place key passwd) &>/dev/null &
+eventually bash -c "ls '$work/other-place/locks' | grep -q ."
+pkill -KILL restic
+check "a lock that was left behind stops a backup" refuses in_other_place backup --quiet /etc/hostname
+check "but not the one of the app" $app/server.sh backup
 mv "$work/other-place" "$work/gone"
 touch "$work/other-place"
 check "a backup that cannot reach the other place has failed" refuses $app/server.sh backup
-check "the app can read that it failed" as_app grep -q journalctl $app/last-backup
+check "the app can read that it failed" as_app grep -q 'could not be copied' $app/last-backup
 rm "$work/other-place"
 mv "$work/gone" "$work/other-place"
 
@@ -137,8 +145,20 @@ passwords=$(sha256sum $app/app.env $app/pgpass $app/backup.env)
 check "update works" "$work/server.sh" install
 check "an update keeps settings and data" bash -c "echo '$passwords' | sha256sum -c"
 check "data is still there after an update" records 2
+# A newer version that changes the database, and then does not start.
+mkdir "$work/newer"
+cp "$work"/* "$work/newer" 2>/dev/null || true
+change="INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true); COMMENT ON TABLE goose_db_version IS '99999 a table is gone'"
+printf '#!/bin/sh\n[ "$1" = migrate ] && psql "$MIGRATE_DATABASE_URL" -qc "%s"\n' "$change" >"$work/newer/app"
+sed -i 's/^Description=.*/Description=newer/' "$work/newer/myapp.service"
+check "a version that does not start gives the old one back, and says what changed" says '99999 a table is gone' "$work/newer/server.sh" install
+check "it says to try the app" grep -q 'Try the app now' "$work/said"
+check "the old version runs" status 401 /api/v1/me
+check "with its own program and service" bash -c "cmp '$work/app' $app/app && cmp '$work/myapp.service' /etc/systemd/system/myapp.service"
+systemctl restart myapp
+check "it also starts after a restart of the server" eventually status 401 /api/v1/me
 # As if a newer version has been here.
-owner "INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true); COMMENT ON TABLE goose_db_version IS '99999 a table is gone'"
+owner "$change"
 check "an older version refuses a database that it may not know" refuses "$work/server.sh" install
 check "the version that was there still runs" status 401 /api/v1/me
 check "going back anyway works" "$work/server.sh" install anyway

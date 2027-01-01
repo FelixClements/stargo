@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -171,6 +172,13 @@ func Migrate(ctx context.Context, config MigrateConfig, anyway bool) error {
 		return fmt.Errorf("compare with the database: %w", err)
 	}
 	results, err := provider.Up(ctx)
+	if partial, ok := errors.AsType[*goose.PartialError](err); ok && len(partial.Applied) > 0 {
+		var stay []string
+		for _, result := range partial.Applied {
+			stay = append(stay, result.Source.Path)
+		}
+		err = fmt.Errorf("%w. These migrations worked, and stay: %s", err, strings.Join(stay, ", "))
+	}
 	if err != nil {
 		return fmt.Errorf("migrate app tables: %w", err)
 	}

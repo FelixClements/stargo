@@ -72,7 +72,7 @@ These you must follow yourself:
 - A migration on the main branch never changes: add a new one. One that can lose data or fail on existing data needs a line `-- risky: <why this is safe>`. The version before must keep working with it: first add, and remove only in a later release.
 - Read a new setting in a `LoadConfig` function. Also add it to `.env.example` (in the lower part) and `compose.yaml`.
 - Put a page in the menu with `staticData: { nav: { label, order } }` in its route. Use the components in `components/ui` before making new ones.
-- The app must keep working in all four ways of `docs/production.md`. A change to backup or restore belongs in `deploy/backup.sh` with `scripts/restore.sh`, in `deploy/linux/server.sh` and in `deploy/windows/server.ps1`. After a change to these, to `compose.yaml` or to `scripts/deploy.sh`, also run `make test-production` and `make test-release`. `scripts/test-server.*` changes the computer that it runs on, so run it only on a throwaway machine.
+- The app must keep working in all four ways of `docs/production.md`. A change to the backup belongs in `deploy/backup.sh` (Docker and Linux) and in `deploy/windows/server.ps1`, and one to restoring in `scripts/restore.sh`, `deploy/linux/server.sh` and `deploy/windows/server.ps1`. After a change to these, to `compose.yaml` or to `scripts/deploy.sh`, also run `make test-production` and `make test-release`. `scripts/test-server.*` changes the computer that it runs on, so run it only on a throwaway machine.
 
 ## Trying the app
 

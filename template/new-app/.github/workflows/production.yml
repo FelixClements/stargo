@@ -15,9 +15,17 @@ permissions:
   contents: read
 
 jobs:
+  # What begins with test- has not worked on staging.
+  version:
+    if: vars.PRODUCTION_SERVER != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: '[[ $VERSION =~ ^[0-9]+-[0-9a-f]{7}$ ]] || { echo "::error::A version looks like 57-1a2b3c4"; exit 1; }'
+        env: { VERSION: "${{ inputs.version }}" }
+
   production:
-    # What begins with test- has not worked on staging.
-    if: vars.PRODUCTION_SERVER != '' && !startsWith(inputs.version, 'test-')
+    needs: version
     permissions: { packages: read }
     uses: ./.github/workflows/deploy.yml
     with:

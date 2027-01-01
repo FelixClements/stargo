@@ -12,12 +12,13 @@ if [[ ${1:-} == other-place ]]; then
   restic() { docker compose run --rm --no-deps -T --entrypoint restic backup "$@"; }
   if [[ -z ${2:-} ]]; then
     restic snapshots
-    echo "Look at the time and the size, because a new server also stores backups there. Then: scripts/restore.sh other-place <ID>"
+    echo "Look at the time and the size, because a new server also stores backups there. Then: sudo scripts/restore.sh other-place <ID>"
     exit
   fi
   path=$(restic snapshots --json "$2" | grep -o '/backups/[^"]*\.dump' | head -n 1) || { echo "error: no backup $2 in the other place" >&2; exit 1; }
   restic restore --quiet "$2" --target /
-  set -- "${BACKUP_DIR:-backups}/${path##*/}" "${@:3}"
+  folder=$(docker compose config --environment 2>/dev/null | sed -n 's/^BACKUP_DIR=//p')
+  set -- "${folder:-backups}/${path##*/}" "${@:3}"
 fi
 file=${1:?usage: scripts/restore.sh <backup file>, or: scripts/restore.sh other-place}
 [[ -r $file ]] || { echo "error: cannot read $file (backups belong to root: use sudo)" >&2; exit 1; }

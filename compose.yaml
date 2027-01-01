@@ -139,8 +139,8 @@ services:
       - status:/status
     networks: [database, other-place]
     healthcheck:
-      # Unhealthy when the newest backup is older than 26 hours.
-      test: find /backups -name '*.dump' -mmin -1560 | grep -q .
+      # Unhealthy when the newest backup is older than 26 hours, or something went wrong with the last one.
+      test: find /backups -name '*.dump' -mmin -1560 | grep -q . && ! grep -qsv '^ok' /status/backup
       interval: 1m
       start_period: 60s
       start_interval: 1s
