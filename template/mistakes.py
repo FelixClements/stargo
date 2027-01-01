@@ -811,6 +811,7 @@ def _(app):
 @mistake("certificate check off", r"G402")
 def _(app):
     app.append("internal/core/mail/mail.go", "\n// Insecure is for testing.\nvar Insecure = &tls.Config{InsecureSkipVerify: true}\n")
+    app.add_import("internal/core/mail/mail.go", "crypto/tls")
 
 
 @mistake("web request without a time limit", r"noctx")
