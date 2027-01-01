@@ -15,6 +15,8 @@ import (
 	"example.com/myapp/internal/core/testdb"
 )
 
+func TestMain(m *testing.M) { testdb.Main(m) }
+
 // The tables of a feature, as a migration would make them.
 const tables = `
 CREATE TABLE test_notes (

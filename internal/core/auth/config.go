@@ -20,16 +20,19 @@ type Config struct {
 	Scopes                         []string
 	// Users whose claim AdminClaim contains AdminValue are administrators.
 	AdminClaim, AdminValue string
-
-	SSOSession, EmailSession time.Duration
 }
+
+// How long people stay signed in. A session that nobody uses for 7 days also ends.
+const (
+	ssoSession   = 12 * time.Hour
+	emailSession = 30 * 24 * time.Hour
+)
 
 // LoadConfig refuses combinations that would let strangers in, or nobody.
 func LoadConfig(env *config.Env, welcome teams.Welcome, mail mail.Config) Config {
 	signIn := env.OneOf("SIGN_IN", "email", "sso", "both")
 	settings := Config{
 		SSO: signIn != "email", Email: signIn != "sso", SignUp: env.OneOf("SIGN_UP", "invite", "open") == "open", Mail: mail.Host != "",
-		SSOSession: lifetime(env, 12*time.Hour), EmailSession: lifetime(env, 30*24*time.Hour),
 	}
 	if settings.SSO {
 		settings.Issuer, settings.ClientID, settings.ClientSecret = env.Required("OIDC_ISSUER"), env.Required("OIDC_CLIENT_ID"), env.Required("OIDC_CLIENT_SECRET")
@@ -43,16 +46,4 @@ func LoadConfig(env *config.Env, welcome teams.Welcome, mail mail.Config) Config
 		env.Fail("SIGN_UP", "cannot be open when NEW_USERS is shared-team: every stranger would see the data of that team")
 	}
 	return settings
-}
-
-func lifetime(env *config.Env, standard time.Duration) time.Duration {
-	chosen := env.Optional("SESSION_LIFETIME", "")
-	if chosen == "" {
-		return standard
-	}
-	lifetime, err := time.ParseDuration(chosen)
-	if err != nil || lifetime < time.Minute {
-		env.Fail("SESSION_LIFETIME", "must be a duration of at least 1m, such as 12h")
-	}
-	return lifetime
 }

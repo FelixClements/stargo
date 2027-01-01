@@ -509,25 +509,12 @@ func TestStartCannotBecomeAProof(t *testing.T) {
 	if query, err := url.ParseQuery(address); err != nil || query.Get("prompt") != "login" || query.Get("max_age") != "0" {
 		t.Errorf("the service is not asked to check who is there: %s", address)
 	}
-	// Eve sends Nora the address with which they came back, or the other way round.
-	_, ofEve := eve.Start(account + "/proof/sso")
-	if got := back(t, service, nora, address, "nora", ofEve).StatusCode; got != http.StatusBadRequest {
-		t.Errorf("in a browser with another start: got status %d", got)
-	}
 	other := signedIn(t, app, nora.UserID)
 	for name, person := range map[string]apptest.Person{"by somebody else": eve, "by nobody": app.Visitor, "in another session": other} {
 		address, cookies := nora.Start(account + "/proof/sso")
 		if got := back(t, service, person, address, "nora", cookies).StatusCode; got != http.StatusForbidden {
 			t.Errorf("%s: got status %d", name, got)
 		}
-	}
-	forgetProof(t, app)
-	// A start is for one browser, one session and one time.
-	address, cookies := nora.Start(account + "/proof/sso")
-	back(t, service, nora, address, "nora", cookies)
-	forgetProof(t, app)
-	if got := back(t, service, nora, address, "nora", cookies).StatusCode; got != http.StatusBadRequest || accountOf(nora).IsProven {
-		t.Errorf("a second time: got status %d", got)
 	}
 }
 

@@ -35,9 +35,9 @@ import (
 const MaxBodyBytes = 1 << 20
 
 var (
-	errUnauthenticated = errors.New("not signed in")
-	errNotMember       = errors.New("not a member of the team")
-	errForbidden       = errors.New("not allowed")
+	errUnauthenticated = problem.New(http.StatusUnauthorized, "not_signed_in", "Sign in first")
+	errNotMember       = db.ErrNotFound // also when the team exists, because others may not know that
+	errForbidden       = teams.ErrNotAllowed
 )
 
 // SignIn finds out who sends a request, and knows which ways to sign in the app offers.
@@ -176,9 +176,6 @@ func checkAccess(database *db.Database) openapi3filter.AuthenticationFunc {
 					return errNotMember
 				}
 				member, err := teams.Find(ctx, database, teamID, actor.UserID)
-				if errors.Is(err, db.ErrNotFound) {
-					return errNotMember
-				}
 				if err != nil {
 					return err
 				}
@@ -204,12 +201,6 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 			w.Header().Set("Retry-After", strconv.Itoa(int(refused.Wait.Seconds())+1))
 		}
 		writeProblem(w, r, refused.Status, refused.Code, refused.Title, nil)
-	case errors.Is(err, db.ErrNotFound):
-		writeProblem(w, r, http.StatusNotFound, "not_found", "Not found", nil)
-	case errors.Is(err, teams.ErrNotAllowed):
-		writeProblem(w, r, http.StatusForbidden, "not_allowed", "You are not allowed to do this", nil)
-	case errors.Is(err, db.ErrBadCursor):
-		writeProblem(w, r, http.StatusBadRequest, "invalid_request", "The request is not valid", ptr(err.Error()))
 	case errors.As(err, &conflict):
 		writeConflict(w, r, conflict)
 	case r.Context().Err() != nil:
@@ -227,16 +218,10 @@ func writeRefused(w http.ResponseWriter, r *http.Request, err error, status int)
 	var invalid *openapi3.SchemaError
 	var access *openapi3filter.SecurityRequirementsError
 	switch {
-	case errors.Is(err, errUnauthenticated):
-		writeProblem(w, r, http.StatusUnauthorized, "not_signed_in", "Sign in first", nil)
-	case errors.Is(err, errNotMember):
-		writeProblem(w, r, http.StatusNotFound, "not_found", "Not found", nil)
-	case errors.Is(err, errForbidden):
-		writeProblem(w, r, http.StatusForbidden, "not_allowed", "You are not allowed to do this", nil)
 	case errors.As(err, &tooLarge):
 		writeProblem(w, r, http.StatusRequestEntityTooLarge, "too_large", "The request is too large", nil)
 	case errors.As(err, &access):
-		writeError(w, r, err) // the access check itself failed
+		writeError(w, r, err)
 	case status == http.StatusNotFound:
 		writeProblem(w, r, status, "not_found", "Not found", nil)
 	case status == http.StatusMethodNotAllowed:

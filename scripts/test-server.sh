@@ -62,7 +62,6 @@ check "a record of each of two teams" owner "$(cat "$(dirname "$0")/test-server.
 check "an update lets the app use a new table" "$work/server.sh" install
 check "app role sees one team at a time" sees_one_team
 check "app role cannot change the schema" refuses sql 'CREATE TABLE x (y int)'
-check "admin command works" bash -c "$app/app admin revoke-sessions e@example.com | grep -q 'Ended 0 sessions'"
 check "the first administrator gets a link" first_administrator
 
 systemctl kill -s KILL myapp

@@ -14,6 +14,8 @@ import (
 	"example.com/myapp/internal/core/testdb"
 )
 
+func TestMain(m *testing.M) { testdb.Main(m) }
+
 // Many attempts at the same moment count one by one.
 func TestCountTogether(t *testing.T) {
 	database := testdb.New(t)

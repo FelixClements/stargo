@@ -11,6 +11,8 @@ import (
 	"example.com/myapp/internal/core/users"
 )
 
+func TestMain(m *testing.M) { testdb.Main(m) }
+
 func TestAtLeast(t *testing.T) {
 	ranks := []teams.Role{"visitor", teams.RoleMember, teams.RoleManager, teams.RoleOwner}
 	for i, role := range ranks {

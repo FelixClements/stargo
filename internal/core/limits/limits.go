@@ -38,8 +38,7 @@ func (l Limit) By(who string) Attempt { return Attempt{limit: l, who: who} }
 //
 // Call it before the attempt. It has a transaction of its own, so attempts that fail count too.
 func Count(ctx context.Context, database *db.Database, attempts ...Attempt) error {
-	_, err := db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) { return struct{}{}, CountIn(ctx, tx, attempts...) })
-	return err
+	return db.DoInCore(ctx, database, func(tx db.Tx) error { return CountIn(ctx, tx, attempts...) })
 }
 
 // CountIn is Count for something that counts only when it succeeds. The transaction must end

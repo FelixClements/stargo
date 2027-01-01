@@ -21,12 +21,14 @@ import (
 	"example.com/myapp/internal/core/users"
 )
 
+func TestMain(m *testing.M) { testdb.Main(m) }
+
 type testProvider struct{ *provider.Provider }
 
 func (p testProvider) auth(database *db.Database) *Auth {
 	return New(config.Config{PublicURL: "https://app.example.com"}, Config{
 		Issuer: p.URL, ClientID: "app", ClientSecret: "secret", Scopes: []string{"openid"},
-		AdminClaim: "groups", AdminValue: "admins", SSO: true, SSOSession: time.Hour,
+		AdminClaim: "groups", AdminValue: "admins", SSO: true,
 	}, teams.Welcome{}, database, nil)
 }
 
@@ -277,14 +279,6 @@ func TestSignInAndOut(t *testing.T) {
 	visit(a, "POST", "/auth/logout", []*http.Cookie{third})
 	if _, ok := user(third); ok {
 		t.Error("the session still works after signing out")
-	}
-	actor, _ := user(first)
-	revoke := func(tx db.Tx) (int64, error) { return DeleteUserSessions(t.Context(), tx, actor.UserID) }
-	if _, err := db.InCore(t.Context(), database, revoke); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := user(first); ok {
-		t.Error("the session still works after revoking all sessions")
 	}
 }
 

@@ -15,6 +15,8 @@ import (
 	"example.com/myapp/internal/core/users"
 )
 
+func TestMain(m *testing.M) { testdb.Main(m) }
+
 type testJob struct {
 	Number int `json:"number"`
 }

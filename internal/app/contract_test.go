@@ -12,8 +12,11 @@ import (
 
 	"example.com/myapp/internal/apptest"
 	"example.com/myapp/internal/core/contract"
+	"example.com/myapp/internal/core/testdb"
 	"example.com/myapp/internal/gen/api"
 )
+
+func TestMain(m *testing.M) { testdb.Main(m) }
 
 // This file calls every operation of the contract as everybody who may not use it. A new
 // operation is included by itself.

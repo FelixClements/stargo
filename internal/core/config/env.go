@@ -10,8 +10,7 @@ import (
 )
 
 // Env reads settings from environment variables. It collects every problem, so
-// that one start shows all missing settings at once. For secrets in files, set
-// NAME_FILE to a path instead of setting NAME.
+// that one start shows all missing settings at once.
 type Env struct {
 	lookup func(string) string
 	errs   []error
@@ -67,13 +66,6 @@ func readSettings(path string) (map[string]string, error) {
 // Optional returns the setting, or fallback when it is not set.
 func (e *Env) Optional(name, fallback string) string {
 	value := e.lookup(name)
-	if path := e.lookup(name + "_FILE"); value == "" && path != "" {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			e.Fail(name+"_FILE", err.Error())
-		}
-		value = strings.TrimSpace(string(content))
-	}
 	if value == "" {
 		return fallback
 	}

@@ -33,8 +33,7 @@ const usage = `Usage: app <command>
   admin create <email address>   Print a link to make the account of an administrator
   admin grant <user>             Make a user administrator (user ID or email address)
   admin revoke <user>            Take that away again, also from the last administrator
-  admin unblock <user>           Let a user who is blocked in again
-  admin revoke-sessions <user>   Sign a user out everywhere (user ID or email address)`
+  admin unblock <user>           Let a user who is blocked in again`
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
@@ -80,11 +79,6 @@ func run(ctx context.Context, args []string) error {
 	case command == "admin" && len(args) == 3 && args[1] == "unblock":
 		return changeUser(ctx, args[2], users.Find, func(tx db.Tx, user users.Person) (string, error) {
 			return fmt.Sprintf("%s (%s) can sign in again.", user.Name, user.UserID), users.Unblock(ctx, tx, user.UserID)
-		})
-	case command == "admin" && len(args) == 3 && args[1] == "revoke-sessions":
-		return changeUser(ctx, args[2], users.Find, func(tx db.Tx, user users.Person) (string, error) {
-			count, err := auth.DeleteUserSessions(ctx, tx, user.UserID)
-			return fmt.Sprintf("Ended %d sessions of %s.", count, user.UserID), err
 		})
 	}
 	fmt.Fprintln(os.Stderr, usage)

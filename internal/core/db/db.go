@@ -96,6 +96,12 @@ func InCore[T any](ctx context.Context, database *Database, fn func(tx Tx) (T, e
 	return run(ctx, database, "begin; set local app.core = 'on'", Tx{raw: nil, team: uuid.Nil, user: uuid.Nil}, fn)
 }
 
+// DoInCore is InCore without a result.
+func DoInCore(ctx context.Context, database *Database, fn func(tx Tx) error) error {
+	_, err := InCore(ctx, database, func(tx Tx) (struct{}, error) { return struct{}{}, fn(tx) })
+	return err
+}
+
 func run[T any](ctx context.Context, database *Database, begin string, tx Tx, fn func(tx Tx) (T, error)) (T, error) {
 	var result T
 	err := pgx.BeginTxFunc(ctx, database.pool, pgx.TxOptions{BeginQuery: begin}, func(raw pgx.Tx) error {

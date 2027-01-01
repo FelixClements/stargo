@@ -46,7 +46,7 @@ type Member struct {
 }
 
 // ErrNotAllowed means that this person may not do this to a record that they can see.
-var ErrNotAllowed = errors.New("not allowed")
+var ErrNotAllowed = problem.New(http.StatusForbidden, "not_allowed", "You are not allowed to do this")
 
 type seatKey struct{}
 
@@ -244,21 +244,13 @@ func Others(ctx context.Context, tx db.Tx, search string, limit, offset int32) (
 }
 
 // Colleague is a person in a team, for the list of members.
-type Colleague struct {
-	UserID      uuid.UUID
-	Name, Email string
-	Role        Role
-}
+type Colleague = queries.ListMembersRow
 
 // Members returns the people in a team, sorted by name.
 func Members(ctx context.Context, tx db.Tx, teamID uuid.UUID) ([]Colleague, error) {
-	rows, err := queries.New(tx).ListMembers(ctx, teamID)
+	members, err := queries.New(tx).ListMembers(ctx, teamID)
 	if err != nil {
 		return nil, fmt.Errorf("list members: %w", err)
-	}
-	members := make([]Colleague, len(rows))
-	for i, row := range rows {
-		members[i] = Colleague{UserID: row.ID, Name: row.Name, Email: row.Email, Role: Role(row.Role)}
 	}
 	return members, nil
 }

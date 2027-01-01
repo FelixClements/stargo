@@ -6,8 +6,11 @@ import (
 	"testing"
 
 	"example.com/myapp/internal/apptest"
+	"example.com/myapp/internal/core/testdb"
 	"example.com/myapp/internal/gen/api"
 )
+
+func TestMain(m *testing.M) { testdb.Main(m) }
 
 const lamp = `{"name":%q,"note":"","quantity":3,"unitPriceCents":999,"discountPercent":15}`
 

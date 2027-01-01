@@ -2,16 +2,17 @@ package db
 
 import (
 	"encoding/base64"
-	"errors"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+
+	"example.com/myapp/internal/core/problem"
 )
 
 // ErrBadCursor means that a client sent a cursor that this app did not make.
-var ErrBadCursor = errors.New("the cursor is not valid")
+var ErrBadCursor = problem.Invalid("The request is not valid: the cursor is not one of this app")
 
 // EncodeCursor points at the last record of a page, for lists sorted by newest first.
 func EncodeCursor(createdAt time.Time, id uuid.UUID) string {

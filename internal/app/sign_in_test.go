@@ -187,28 +187,20 @@ func TestLinkWorksOnceAtTheSameMoment(t *testing.T) {
 	}
 }
 
-// Somebody who knows the old password signs in while the owner chooses a new one.
+// Somebody who knows the old password signs in while the owner chooses a new one. The other order is
+// in TestNewPasswordWaitsForASignIn.
 func TestResetEndsASignInAtTheSameMoment(t *testing.T) {
 	app := apptest.New(t)
 	app.StartJobs()
 	register(app, "nora@example.com")
-	old := password
-	for i := range 5 {
-		app.Visitor.From(fmt.Sprintf("192.0.2.%d", i+1)).Want(http.StatusNoContent, "POST", forgotten, body("email", "nora@example.com"), nil)
-		token := app.Mail.Wait("nora@example.com", i+2).Token()
-		next := fmt.Sprintf("long password number %d", i)
-		together(6, func(n int) int {
-			if n == 0 {
-				return app.Visitor.Send("POST", useReset, body("token", token, "password", next), nil)
-			}
-			time.Sleep(time.Duration(n*15) * time.Millisecond)
-			return app.Visitor.Send("POST", signIn, body("email", "nora@example.com", "password", old), nil)
-		})
-		// Only the session of the person with the link is left.
-		if count := change(t, app, "DELETE FROM sessions USING passwords WHERE passwords.user_id = sessions.user_id"); count != 1 {
-			t.Errorf("round %d: got %d sessions, want 1", i, count)
-		}
-		old = next
+	got := afterWaiting(t, app, func(tx db.Tx) error {
+		_, err := tx.Exec(t.Context(), "UPDATE passwords SET hash = 'new'")
+		return err
+	}, func() int {
+		return app.Visitor.Send("POST", signIn, body("email", "nora@example.com", "password", password), nil)
+	})
+	if got != http.StatusForbidden {
+		t.Errorf("got status %d, want that the old password is refused", got)
 	}
 }
 
@@ -381,7 +373,7 @@ func TestSignUpLinkEndsWithOpenSignUp(t *testing.T) {
 	app.Visitor.Want(http.StatusNoContent, "POST", newAccount, body("email", "nora@example.com"), nil)
 	token := app.Mail.Wait("nora@example.com", 1).Token()
 	t.Setenv("NEW_USERS", "shared-team")
-	later := app.Visitor.With(restarted(t, app, auth.Config{Email: true, Mail: true, EmailSession: time.Hour}, teams.LoadConfig(config.NewEnv())))
+	later := app.Visitor.With(restarted(t, app, auth.Config{Email: true, Mail: true}, teams.LoadConfig(config.NewEnv())))
 	later.Want(http.StatusNotFound, "POST", openLink, body("token", token), nil)
 	later.Want(http.StatusNotFound, "POST", useNew, body("token", token, "name", "Eve", "password", password), nil)
 	app.Visitor.Want(http.StatusOK, "POST", openLink, body("token", token), nil)
@@ -489,7 +481,7 @@ func TestWhatIsOffDoesNotExist(t *testing.T) {
 }
 
 func TestInvitedAccount(t *testing.T) {
-	app := apptest.NewWith(t, auth.Config{Email: true, Mail: true, EmailSession: time.Hour}, teams.Welcome{})
+	app := apptest.NewWith(t, auth.Config{Email: true, Mail: true}, teams.Welcome{})
 	app.StartJobs()
 	app.Manager.Want(http.StatusNoContent, "POST", "invitations", body("email", "Nora@example.com", "role", "manager"), nil)
 	token := app.Mail.Wait("nora@example.com", 1).Token()

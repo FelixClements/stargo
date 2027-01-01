@@ -75,6 +75,5 @@ func sendNotice(ctx context.Context, deps jobs.Deps, args noticeSaved) error {
 	if err := deps.Mail.Send(ctx, notice.Email, message); err != nil {
 		return err
 	}
-	_, err = db.InCore(ctx, deps.Database, func(tx db.Tx) (struct{}, error) { return struct{}{}, queries.New(tx).DeleteNotice(ctx, notice.ID) })
-	return err
+	return db.DoInCore(ctx, deps.Database, func(tx db.Tx) error { return queries.New(tx).DeleteNotice(ctx, notice.ID) })
 }

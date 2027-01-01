@@ -37,5 +37,3 @@ func send(w http.ResponseWriter, r *http.Request, problem api.Problem) {
 func RefuseCrossSite(w http.ResponseWriter, r *http.Request) {
 	writeProblem(w, r, http.StatusForbidden, "cross_site", "Requests from other websites are not allowed", nil)
 }
-
-func ptr[T any](value T) *T { return &value }

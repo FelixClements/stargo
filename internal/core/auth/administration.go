@@ -46,21 +46,20 @@ func RemoveAdministrator(ctx context.Context, tx db.Tx, userID uuid.UUID) error 
 // administer runs fn for an administrator who showed not long ago who they are, and who still has
 // these rights: somebody may just have taken them away. All such changes take turns.
 func (a *Auth) administer(ctx context.Context, fn func(tx db.Tx) error) error {
-	_, err := db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {
+	return db.DoInCore(ctx, a.database, func(tx db.Tx) error {
 		if err := users.LockAccounts(ctx, tx); err != nil {
-			return none{}, err
+			return err
 		}
 		if err := a.checkProof(ctx, tx); err != nil {
-			return none{}, err
+			return err
 		}
 		if isAdmin, err := users.Current(ctx).StillAdmin(ctx, tx); err != nil {
-			return none{}, err
+			return err
 		} else if !isAdmin {
-			return none{}, teams.ErrNotAllowed
+			return teams.ErrNotAllowed
 		}
-		return none{}, fn(tx)
+		return fn(tx)
 	})
-	return err
 }
 
 func (a *Auth) UsersApiList(ctx context.Context, request api.UsersApiListRequestObject) (api.UsersApiListResponseObject, error) {
