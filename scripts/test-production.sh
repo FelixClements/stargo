@@ -14,6 +14,11 @@ export SMTP_HOST=mail.invalid SMTP_FROM=app@example.com
 trap 'COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "rm -rf /b/*"; rmdir "$BACKUP_DIR"' EXIT
 
 check() { if "${@:2}" >/dev/null 2>&1; then echo "ok      $1"; else echo "FAILED  $1"; docker compose logs --tail 30 app migrate backup caddy; exit 1; fi; }
+# As on another server: the whole folder, which belongs to somebody else.
+copy_backups() {
+  copies=$(mktemp -d)
+  docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine tar -C /b -c . | tar -x -C "$copies"
+}
 refuses() { ! "$@"; }
 eventually() { for _ in {1..20}; do "$@" && return; sleep 0.5; done; return 1; }
 sql() { docker compose exec -T -e PGPASSWORD="$2" postgres psql -h 127.0.0.1 -U "$1" -d app -v ON_ERROR_STOP=1 -Atqc "$3"; }
@@ -36,6 +41,10 @@ check "HTTPS serves the frontend" eventually status 200 /
 check "API asks to sign in" status 401 /api/v1/me
 check "security headers are set" bash -c "curl -skI https://localhost:8443/ | grep -qi 'strict-transport-security'"
 check "metrics are not public" bash -c "! curl -sk https://localhost:8443/metrics | grep -q http_request"
+check "there is a backup from the start" eventually bash -c "docker compose logs backup | grep -q 'backup made'"
+copy_backups
+check "a backup without files can be restored" scripts/restore.sh "$copies"/*.dump --yes
+rm -r "$copies"
 check "a record of each of two teams" owner "$(cat scripts/test-server.sql)"
 docker compose run --rm migrate >/dev/null 2>&1 # lets the app use the new table
 check "app role sees one team at a time" sees_one_team
@@ -51,9 +60,8 @@ check "backup is private" docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpi
 owner 'DELETE FROM teams'
 in_files "rm $file"
 check "data is gone" records 0
-# As on another server: the whole folder, which belongs to somebody else.
-copies=$(mktemp -d) copy=$copies/$backup
-docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine tar -C /b -c . | tar -x -C "$copies"
+copy_backups
+copy=$copies/$backup
 scripts/restore.sh "$copy" --yes >/dev/null
 check "a damaged backup is refused" refuses scripts/restore.sh <(head -c 2000 "$copy") --yes
 rm -r "$copies"

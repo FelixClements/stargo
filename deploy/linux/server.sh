@@ -95,7 +95,8 @@ copy_files() {
   find "$1" -type f ! -name '*.part' | while read -r path; do
     copy=$2/${path##*/}
     if [[ -e $copy ]]; then touch "$copy"; continue; fi
-    cp "$path" "$copy.part"
+    # As root, so never through a link that the app made.
+    cp --remove-destination "$path" "$copy.part"
     mv "$copy.part" "$copy"
   done
 }
@@ -131,7 +132,7 @@ restore() {
   pg_restore -U ${database}_owner -d ${database}_restoring --no-owner --no-privileges --exit-on-error "$file"
   if [[ -d $files ]]; then
     copy_files "$files" $folder/files
-    chown $name:$name $folder/files/*
+    chown -R $name:$name $folder/files
   else
     echo "warning: there is no folder $files, so only the data is restored" >&2
   fi

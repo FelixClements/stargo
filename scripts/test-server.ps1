@@ -85,6 +85,7 @@ try {
   Test-That 'only administrators can read the backups' { (Get-Access "$app\backups").Count -eq 2 }
   Test-That 'app can only read its program' { (Get-Access "$app\app.exe") -contains 'NT SERVICE\myapp ReadAndExecute, Synchronize' }
   Test-That 'other users cannot read the settings' { (Get-Access "$app\app.env").Count -eq 3 }
+  Test-That 'a backup without files can be restored' { Invoke-Server "$app\server.ps1" restore (Get-Item "$app\backups\*.dump" | Select-Object -First 1).FullName -Yes }
   Test-That 'a record of each of two teams' { Invoke-OwnerSql '-f', "$PSScriptRoot\test-server.sql" | Out-Null; $LASTEXITCODE -eq 0 }
   Test-That 'an update lets the app use a new table' { Invoke-Server "$work\server.ps1" install }
   Test-That 'app role sees one team at a time' { Test-OneTeam }

@@ -61,6 +61,7 @@ check "other users cannot read the owner password" refuses runuser -u nobody -- 
 check "app cannot read the backups" refuses as_app ls $app/backups
 check "app cannot change its program" refuses as_app touch $app/app
 check "other users cannot read the settings" refuses runuser -u nobody -- cat $app/app.env
+check "a backup without files can be restored" $app/server.sh restore "$(find $app/backups -name '*.dump' | head -n 1)" --yes
 check "a record of each of two teams" owner "$(cat "$(dirname "$0")/test-server.sql")"
 check "an update lets the app use a new table" "$work/server.sh" install
 check "app role sees one team at a time" sees_one_team

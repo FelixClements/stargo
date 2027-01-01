@@ -77,7 +77,7 @@ test("a member adds, finds, changes and deletes an item", async ({ page }) => {
   await expect(files).not.toContainText("photo.png");
 
   const history = page.getByRole("list", { name: "History" });
-  await expect(history).toContainText("File: photo.png");
+  await expect(history).toContainText("Uma User added the file “photo.png”");
   await expect(history).toContainText("Discount: 15% → 0%");
 
   await confirm(page, "Delete");
@@ -87,7 +87,7 @@ test("a member adds, finds, changes and deletes an item", async ({ page }) => {
 
   // Uma owns this team, so she sees what is gone.
   await openFromMenu(page, "History");
-  await expect(page.getByRole("list", { name: "History" })).toContainText(`deleted “${name}” in items`);
+  await expect(page.getByRole("list", { name: "History" })).toContainText(`deleted the item “${name}”`);
   await expectGoodPage(page);
 });
 
