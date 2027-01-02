@@ -141,11 +141,6 @@ interface AccountApi {
   endOtherSessions(): Done | Problem;
 
   @access(Access.user)
-  @route("sessions/{id}")
-  @delete
-  endSession(@path @format("uuid") id: string): Done | Problem;
-
-  @access(Access.user)
   @route("deletion")
   @post
   delete(@body body: AccountDeletion): SignedOut | Problem;

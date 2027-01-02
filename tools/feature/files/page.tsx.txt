@@ -1,28 +1,44 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { type FormEvent, useId, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { ErrorMessage } from "@/core/error-message";
+import { api, unwrap } from "@/core/client";
+import { ConfirmButton, Dialog } from "@/core/dialog";
+import { Empty, ErrorMessage, Waiting } from "@/core/error-message";
+import { Field, Form } from "@/core/form";
+import { formatDate } from "@/core/format";
+import { useChange } from "@/core/queries";
+import { Title } from "@/core/section";
+import { Rows } from "@/core/table";
 import { useTeam } from "@/core/team/team";
-import { type [[.Type]], [[.Vars]]Query, useDelete[[.Type]], useSave[[.Type]] } from "./queries";
+import { type [[.Type]], [[.Vars]]Query } from "./queries";
 
 export function [[.Types]]Page() {
   const [[.Vars]] = useInfiniteQuery([[.Vars]]Query(useTeam().id));
+  const [adding, setAdding] = useState(false);
   const all = [[.Vars]].data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
     <>
-      <h1 className="text-2xl font-semibold">[[.Label]]</h1>
-      <[[.Type]]Form />
-      <ErrorMessage error={[[.Vars]].error} />
-      {[[.Vars]].isPending && <p>Loading…</p>}
-      {[[.Vars]].isSuccess && all.length === 0 && <p className="text-muted-foreground">Nothing here yet.</p>}
-      <ul className="space-y-3">
-        {all.map(([[.Var]]) => (
-          <[[.Type]]Row key={[[.Var]].id} [[.Var]]={[[.Var]]} />
-        ))}
-      </ul>
+      <Title name="[[.Label]]">
+        <Button onClick={() => setAdding(true)}>New [[.LabelOne]]</Button>
+      </Title>
+      {adding && (
+        <Dialog title="New [[.LabelOne]]" onClose={() => setAdding(false)}>
+          <[[.Type]]Form onClose={() => setAdding(false)} />
+        </Dialog>
+      )}
+      {![[.Vars]].data && <Waiting on={[[.Vars]]} />}
+      {[[.Vars]].data && all.length === 0 && <Empty>There is nothing here yet.</Empty>}
+      {all.length > 0 && (
+        <Rows
+          rows={all}
+          columns={[
+            { label: "Name", show: ({ name }) => <span className="font-medium">{name}</span> },
+            { label: "Added", show: ({ createdAt }) => formatDate(createdAt) },
+            { label: "Actions", right: true, show: ([[.Var]]) => [[.Var]].mayChange && <Actions [[.Var]]={[[.Var]]} /> },
+          ]}
+        />
+      )}
       {[[.Vars]].hasNextPage && (
         <Button variant="outline" onClick={() => [[.Vars]].fetchNextPage()} disabled={[[.Vars]].isFetchingNextPage}>
           Show more
@@ -32,76 +48,57 @@ export function [[.Types]]Page() {
   );
 }
 
-function [[.Type]]Row({ [[.Var]] }: { [[.Var]]: [[.Type]] }) {
+function Actions({ [[.Var]] }: { [[.Var]]: [[.Type]] }) {
+  const { id: teamId } = useTeam();
   const [editing, setEditing] = useState(false);
-  const remove = useDelete[[.Type]]();
-
-  if (editing) {
-    return (
-      <li className="rounded-lg border p-4">
-        <[[.Type]]Form key={[[.Var]].version} [[.Var]]={[[.Var]]} onDone={() => setEditing(false)} />
-      </li>
-    );
-  }
+  const { id, name } = [[.Var]];
+  const remove = useChange(
+    () => unwrap(api.DELETE("/api/v1/teams/{teamId}/[[.Path]]/{id}", { params: { path: { teamId, id } } })),
+    "The [[.LabelOne]] is deleted.",
+  );
   return (
-    <li className="flex items-center gap-3 rounded-lg border p-4">
-      <div className="min-w-0 flex-1 wrap-anywhere">
-        {[[.Var]].name}
-        <ErrorMessage error={remove.error} />
-      </div>
-      {[[.Var]].mayChange && (
-        <>
-          <Button variant="outline" size="sm" aria-label={`Edit ${[[.Var]].name}`} onClick={() => setEditing(true)}>
-            Edit
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={`Delete ${[[.Var]].name}`}
-            disabled={remove.isPending}
-            onClick={() => window.confirm(`Delete "${[[.Var]].name}"?`) && remove.mutate([[.Var]].id)}
-          >
-            Delete
-          </Button>
-        </>
+    <div className="flex flex-wrap justify-end gap-2">
+      <Button variant="outline" size="sm" aria-label={`Edit ${name}`} onClick={() => setEditing(true)}>
+        Edit
+      </Button>
+      <ConfirmButton size="sm" aria-label={`Delete ${name}`} question={`Delete “${name}”?`} disabled={remove.isPending} act={() => remove.mutate()}>
+        Delete
+      </ConfirmButton>
+      <ErrorMessage error={remove.error} />
+      {editing && (
+        <Dialog title={`Edit “${name}”`} onClose={() => setEditing(false)}>
+          <[[.Type]]Form [[.Var]]={[[.Var]]} onClose={() => setEditing(false)} />
+        </Dialog>
       )}
-    </li>
+    </div>
   );
 }
 
-function [[.Type]]Form({ [[.Var]], onDone }: { [[.Var]]?: [[.Type]]; onDone?: () => void }) {
-  const id = useId();
-  const save = useSave[[.Type]]([[.Var]]);
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    save.mutate(
-      { name: String(new FormData(form).get("name")) },
-      {
-        onSuccess: () => {
-          form.reset();
-          onDone?.();
-        },
-      },
-    );
-  }
-
+/** Form for a new record, or for an existing one when `[[.Var]]` is given. */
+function [[.Type]]Form({ [[.Var]], onClose }: { [[.Var]]?: [[.Type]]; onClose: () => void }) {
+  const { id: teamId } = useTeam();
   return (
-    <form onSubmit={submit} className="space-y-3">
-      <Label htmlFor={id}>Name</Label>
-      <Input id={id} name="name" defaultValue={[[.Var]]?.name} required maxLength={200} autoComplete="off" />
-      <ErrorMessage error={save.error} />
-      <div className="flex gap-2">
-        <Button type="submit" disabled={save.isPending}>
-          {[[.Var]] ? "Save" : "Add [[.LabelOne]]"}
-        </Button>
-        {onDone && (
-          <Button type="button" variant="outline" onClick={onDone}>
-            Cancel
-          </Button>
-        )}
+    <Form
+      button={[[.Var]] ? "Save" : "Add [[.LabelOne]]"}
+      send={(read) => {
+        const fields = { name: read("name") };
+        return [[.Var]]
+          ? unwrap(
+              api.PUT("/api/v1/teams/{teamId}/[[.Path]]/{id}", {
+                params: { path: { teamId, id: [[.Var]].id } },
+                body: { ...fields, version: [[.Var]].version },
+              }),
+            )
+          : unwrap(api.POST("/api/v1/teams/{teamId}/[[.Path]]", { params: { path: { teamId } }, body: fields }));
+      }}
+      done="The [[.LabelOne]] is saved."
+      onDone={onClose}
+      onCancel={onClose}
+    >
+      {/* When somebody else changed it, the key puts their values in the fields. */}
+      <div key={[[.Var]]?.version} className="space-y-4">
+        <Field label="Name" name="name" defaultValue={[[.Var]]?.name} required maxLength={200} autoComplete="off" />
       </div>
-    </form>
+    </Form>
   );
 }

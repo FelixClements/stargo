@@ -500,37 +500,16 @@ func TestManyUsers(t *testing.T) {
 	}
 }
 
-// With a team for everybody, teams from before that setting can still invite strangers.
-func TestOtherTeams(t *testing.T) {
-	const teamsPath = "/api/v1/admin/teams"
+// The last person in the shared team deletes their account. The next one starts it again.
+func TestSharedTeamStartsAgain(t *testing.T) {
 	app := apptest.New(t)
-	app.Admin.Want(http.StatusNotFound, "GET", teamsPath, "", nil)
 	t.Setenv("NEW_USERS", "shared-team")
 	welcome := teams.LoadConfig(config.NewEnv())
 	inCore(t, app, func(tx db.Tx) error { return welcome.NewUser(t.Context(), tx, app.Stranger.UserID, "stranger") })
 	handler := restarted(t, app, apptest.Everything, welcome)
-	boss := app.Admin.With(handler)
 
-	var found api.TeamTable
-	boss.Want(http.StatusOK, "GET", teamsPath+"?search=OWN", "", &found)
-	if found.Count != 1 || found.Teams[0].Id != app.Owner.Team || found.Teams[0].People != 4 {
-		t.Fatalf("got %+v, want the team of the owner", found)
-	}
-	boss.Want(http.StatusOK, "GET", teamsPath+"?search=everyone", "", &found)
-	if found.Count != 0 || len(found.Teams) != 0 {
-		t.Errorf("the shared team is one of the others: %+v", found)
-	}
-	boss.Want(http.StatusNoContent, "DELETE", teamsPath+"/"+app.Owner.Team.String(), "", nil)
-	app.Owner.Want(http.StatusNotFound, "GET", "members", "", nil)
-	boss.Want(http.StatusNotFound, "DELETE", teamsPath+"/"+app.Owner.Team.String(), "", nil)
 	var me api.Me
 	app.Stranger.With(handler).Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
-	for _, team := range me.Teams {
-		if team.Name == "Everyone" {
-			boss.Want(http.StatusConflict, "DELETE", teamsPath+"/"+team.Id.String(), "", nil)
-		}
-	}
-	// The last person in the shared team deletes their account. The next one starts it again.
 	if !me.SharedTeam {
 		t.Error("the page does not know that everybody is in one team")
 	}
@@ -541,7 +520,7 @@ func TestOtherTeams(t *testing.T) {
 	app.Stranger.With(handler).Want(http.StatusNoContent, "POST", account+"/deletion", deletion(ids...), nil)
 	inCore(t, app, func(tx db.Tx) error { return welcome.NewUser(t.Context(), tx, app.Member.UserID, "member") })
 	app.Member.With(handler).Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
-	if len(me.Teams) != 2 || me.Teams[0].Name != "Everyone" || me.Teams[0].Role != "owner" {
+	if len(me.Teams) != 3 || me.Teams[0].Name != "Everyone" || me.Teams[0].Role != "owner" {
 		t.Errorf("got teams %+v", me.Teams)
 	}
 }

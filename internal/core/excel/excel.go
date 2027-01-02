@@ -5,13 +5,15 @@
 //		excel.Text("Name", func(i item) string { return i.Name }),
 //		excel.Money("Price", func(i item) int64 { return i.PriceCents }),
 //	}
-//	file, err := excel.New("Items", columns, rows)
+//	file, err := excel.New("Items", columns, func() ([]item, error) { ... })
 package excel
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strconv"
 	"time"
 
@@ -21,11 +23,17 @@ import (
 	"example.com/myapp/internal/core/server"
 )
 
-// MaxRows keeps the time and the memory for one file small. Ask the database for one row more, so
-// that New can refuse a list that is too long.
-const MaxRows = 25000
+// MaxRows keeps the time and the memory for one file small: about 200 MB when each row has a text of
+// 5,000 signs. Ask the database for one row more, so that New can refuse a list that is too long.
+const MaxRows = 10000
 
-var errTooManyRows = problem.New(http.StatusConflict, "too_many_rows", "This list is too long for an Excel file. Search first, so that at most 25,000 rows are left.")
+// turns lets two people make a file at the same moment. More would take too much memory.
+var turns = make(chan struct{}, 2)
+
+var (
+	errTooManyRows = problem.New(http.StatusConflict, "too_many_rows", "This list is too long for an Excel file. Search first, so that at most 10,000 rows are left.")
+	errBusy        = problem.New(http.StatusTooManyRequests, "busy", "The app is making Excel files for other people. Try again in a moment.")
+)
 
 // Column is one column of the file, for a list of T.
 type Column[T any] struct {
@@ -52,9 +60,21 @@ func Percent[T any](title string, value func(T) int32) Column[T] {
 	return Column[T]{title, "0%", 12, func(row T) any { return float64(value(row)) / 100 }}
 }
 
-// Time shows a moment as the clock has it in the time zone: Excel itself knows no time zones.
+// Time shows a moment as the clock has it in the time zone: Excel itself knows no time zones. Without
+// a time, the cell is empty.
 func Time[T any](title string, zone *time.Location, value func(T) time.Time) Column[T] {
-	return Column[T]{title, "yyyy-mm-dd hh:mm", 18, func(row T) any { return value(row).In(zone).Truncate(time.Second) }}
+	// Excel counts days from 1900, and thinks that February of that year had 29.
+	first := time.Date(1900, time.March, 1, 0, 0, 0, 0, zone)
+	return Column[T]{title, "yyyy-mm-dd hh:mm", 18, func(row T) any {
+		at := value(row)
+		switch {
+		case at.IsZero():
+			return nil
+		case at.Before(first):
+			return at.In(zone).Format("2006-01-02 15:04")
+		}
+		return at.In(zone).Truncate(time.Second)
+	}}
 }
 
 // File is the answer with an Excel file.
@@ -63,9 +83,28 @@ type File struct {
 	content *bytes.Buffer
 }
 
-// New makes a file with one sheet. The library keeps the rows of a large sheet on the disk while it
-// works, so only the small, packed file is in memory.
-func New[T any](name string, columns []Column[T], rows []T) (File, error) {
+// CheckFolder tells whether the library can use the folder for temporary files. Otherwise it says
+// nothing, and keeps a large sheet in memory.
+func CheckFolder() error {
+	file, err := os.CreateTemp("", "excel-")
+	if err != nil {
+		return fmt.Errorf("the app cannot write temporary files: %w", err)
+	}
+	return errors.Join(file.Close(), os.Remove(file.Name()))
+}
+
+// New makes a file with one sheet of the rows that load returns.
+func New[T any](name string, columns []Column[T], load func() ([]T, error)) (File, error) {
+	select {
+	case turns <- struct{}{}:
+		defer func() { <-turns }()
+	default:
+		return File{}, errBusy
+	}
+	rows, err := load()
+	if err != nil {
+		return File{}, err
+	}
 	if len(rows) > MaxRows {
 		return File{}, errTooManyRows
 	}

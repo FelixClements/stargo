@@ -64,24 +64,16 @@ func TestAccountPage(t *testing.T) {
 	app := apptest.New(t)
 	app.StartJobs()
 	nora := register(app, "nora@example.com")
-	second := app.Visitor.Enter(signIn, body("email", "nora@example.com", "password", password))
-	third := app.Visitor.Enter(signIn, body("email", "nora@example.com", "password", password))
+	other := app.Visitor.Enter(signIn, body("email", "nora@example.com", "password", password))
 	nora.Want(http.StatusNoContent, "PUT", account+"/name", body("name", " Nora  Jones "), nil)
 	app.Stranger.Want(http.StatusConflict, "PUT", account+"/name", body("name", "Eve"), nil)
 
 	found := accountOf(nora)
-	if found.Name != "Nora Jones" || !found.HasPassword || !found.IsProven || len(found.Teams) != 1 || found.Teams[0].AfterDeletion != "goes" || len(found.Sessions) != 3 {
+	if found.Name != "Nora Jones" || !found.HasPassword || !found.IsProven || len(found.Teams) != 1 || found.Teams[0].AfterDeletion != "goes" || len(found.Sessions) != 2 {
 		t.Fatalf("got %+v", found)
 	}
-	for _, session := range accountOf(second).Sessions {
-		app.Stranger.Want(http.StatusNotFound, "DELETE", account+"/sessions/"+session.Id.String(), "", nil)
-		if session.IsCurrent {
-			nora.Want(http.StatusNoContent, "DELETE", account+"/sessions/"+session.Id.String(), "", nil)
-		}
-	}
-	second.Want(http.StatusUnauthorized, "GET", account, "", nil)
 	nora.Want(http.StatusNoContent, "DELETE", account+"/sessions", "", nil)
-	third.Want(http.StatusUnauthorized, "GET", account, "", nil)
+	other.Want(http.StatusUnauthorized, "GET", account, "", nil)
 	if left := accountOf(nora).Sessions; len(left) != 1 || !left[0].IsCurrent {
 		t.Errorf("got sessions %+v, want only this one", left)
 	}

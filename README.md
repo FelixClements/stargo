@@ -12,7 +12,7 @@ A GitHub template for web apps that are built with coding agents such as Claude 
 | Teams with roles and invitations. Postgres itself refuses the data of other teams. Administrators find and block users | |
 | Typed API with validation, jobs, email, logs, metrics | |
 | Files with a record, lists as an Excel file, and a history of who changed what | |
-| Example pages: a table with search and pages, and a form | More ready-made parts for pages, a menu for phones |
+| Ready-made parts for pages: tables, forms, windows and messages, also on a phone and with only a keyboard. Example pages use each part | |
 | `make feature`, `make check` and a hook that keeps an agent from finishing with failing checks | |
 | Docker with HTTPS, Linux and Windows servers, daily backups of data and files | Staging, going back to an earlier version, alerts, backups in another place |
 

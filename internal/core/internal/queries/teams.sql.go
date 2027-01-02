@@ -33,17 +33,6 @@ func (q *Queries) AddMember(ctx context.Context, arg AddMemberParams) error {
 	return err
 }
 
-const countOtherTeams = `-- name: CountOtherTeams :one
-SELECT count(*) FROM teams WHERE NOT is_shared AND strpos(lower(name), lower($1::text)) > 0
-`
-
-func (q *Queries) CountOtherTeams(ctx context.Context, search string) (int64, error) {
-	row := q.db.QueryRow(ctx, countOtherTeams, search)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const createTeam = `-- name: CreateTeam :exec
 
 INSERT INTO teams (id, name, is_shared, created_at) VALUES ($1, $2, false, $3)
@@ -156,53 +145,6 @@ func (q *Queries) ListMembers(ctx context.Context, teamID uuid.UUID) ([]ListMemb
 			&i.Name,
 			&i.Email,
 			&i.Role,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listOtherTeams = `-- name: ListOtherTeams :many
-SELECT teams.id, teams.name, teams.created_at,
-    (SELECT count(*) FROM team_members WHERE team_members.team_id = teams.id)::integer AS people
-FROM teams
-WHERE NOT is_shared AND strpos(lower(teams.name), lower($1::text)) > 0
-ORDER BY lower(teams.name), teams.id
-LIMIT $2 OFFSET $3
-`
-
-type ListOtherTeamsParams struct {
-	Search   string
-	MaxRows  int32
-	SkipRows int32
-}
-
-type ListOtherTeamsRow struct {
-	ID        uuid.UUID
-	Name      string
-	CreatedAt time.Time
-	People    int32
-}
-
-func (q *Queries) ListOtherTeams(ctx context.Context, arg ListOtherTeamsParams) ([]ListOtherTeamsRow, error) {
-	rows, err := q.db.Query(ctx, listOtherTeams, arg.Search, arg.MaxRows, arg.SkipRows)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListOtherTeamsRow{}
-	for rows.Next() {
-		var i ListOtherTeamsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Name,
-			&i.CreatedAt,
-			&i.People,
 		); err != nil {
 			return nil, err
 		}

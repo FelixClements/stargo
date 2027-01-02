@@ -89,13 +89,15 @@ install_app() {
 }
 
 # Copies files that people added. They never change, so each one is copied once, for all backups together.
-# A copy gets the time of the last backup that needs it.
+# A copy gets the time of the last backup that needs it. What somebody deleted in the last two days ends
+# with .gone, and the database in this backup can still know it.
 copy_files() {
   local path copy
   find "$1" -type f ! -name '*.part' | while read -r path; do
-    copy=$2/${path##*/}
+    copy=$2/$(basename "$path" .gone)
     if [[ -e $copy ]]; then touch "$copy"; continue; fi
-    cp "$path" "$copy.part"
+    # As root, so never through a link that the app made.
+    cp --remove-destination "$path" "$copy.part"
     mv "$copy.part" "$copy"
   done
 }
@@ -131,7 +133,7 @@ restore() {
   pg_restore -U ${database}_owner -d ${database}_restoring --no-owner --no-privileges --exit-on-error "$file"
   if [[ -d $files ]]; then
     copy_files "$files" $folder/files
-    chown $name:$name $folder/files/*
+    chown -R $name:$name $folder/files
   else
     echo "warning: there is no folder $files, so only the data is restored" >&2
   fi

@@ -29,7 +29,7 @@ func newFeatures(database *db.Database, queue *jobs.Queue, store *files.Store, z
 	return features{
 		Auth:       signIn,
 		Api:        members.Api{Welcome: welcome, Database: database, Queue: queue},
-		MeApi:      users.MeApi{Welcome: welcome, Database: database},
+		MeApi:      users.MeApi{Welcome: welcome, Database: database, Zone: zone},
 		HistoryApi: history.HistoryApi{},
 		Items:      items.Items{Queue: queue, Files: store, Zone: zone},
 	}

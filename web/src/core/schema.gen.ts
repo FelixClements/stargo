@@ -154,55 +154,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/account/sessions/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        delete: operations["AccountApi_endSession"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/teams": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["OtherTeamsApi_list"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/teams/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /** @description Deletes the team and all its data, without showing that data. */
-        delete: operations["OtherTeamsApi_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -885,6 +836,8 @@ export interface components {
             mayMakeTeam: boolean;
             /** @description Everybody who is new joins the same team. */
             sharedTeam: boolean;
+            /** @description Of the app, such as Europe/Amsterdam. The pages show times in it. */
+            timeZone: string;
             /** @description Sorted by name. */
             teams: components["schemas"]["MyTeam"][];
         };
@@ -895,10 +848,10 @@ export interface components {
             role: components["schemas"]["Role"];
         };
         /**
-         * @description What an app can have switched off. See SIGN_IN, SIGN_UP, NEW_USERS and SMTP_HOST in .env.example.
+         * @description What an app can have switched off. See SIGN_IN, SIGN_UP and SMTP_HOST in .env.example.
          * @enum {string}
          */
-        Needs: "email" | "sso" | "sharedTeam" | "signUp" | "mail";
+        Needs: "email" | "sso" | "signUp" | "mail";
         NewAccount: {
             token: string;
             password: components["schemas"]["NewPassword"];
@@ -1005,23 +958,6 @@ export interface components {
         };
         TeamName: {
             name: string;
-        };
-        TeamSummary: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: int32 */
-            people: number;
-            /** Format: date-time */
-            createdAt: string;
-        };
-        TeamTable: {
-            teams: components["schemas"]["TeamSummary"][];
-            /**
-             * Format: int32
-             * @description The number of teams on all pages together.
-             */
-            count: number;
         };
         UserDetails: {
             /** Format: uuid */
@@ -1374,97 +1310,6 @@ export interface operations {
             query?: never;
             header?: never;
             path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description There is no content to send for this request, but the headers may be useful. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An unexpected error response. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    AccountApi_endSession: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description There is no content to send for this request, but the headers may be useful. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description An unexpected error response. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    OtherTeamsApi_list: {
-        parameters: {
-            query?: {
-                search?: components["parameters"]["SearchQuery.search"];
-                page?: components["parameters"]["SearchQuery.page"];
-                pageSize?: components["parameters"]["SearchQuery.pageSize"];
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The request has succeeded. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["TeamTable"];
-                };
-            };
-            /** @description An unexpected error response. */
-            default: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    OtherTeamsApi_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
             cookie?: never;
         };
         requestBody?: never;

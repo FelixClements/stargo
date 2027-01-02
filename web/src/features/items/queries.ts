@@ -1,19 +1,18 @@
-import { keepPreviousData, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { queryOptions } from "@tanstack/react-query";
 import { api, type Schemas, unwrap } from "@/core/client";
+import { keepRowsOf } from "@/core/queries";
 import type { paths } from "@/core/schema.gen";
-import { useTeam } from "@/core/team/team";
 
 export type Item = Schemas["Item"];
-export type ItemFields = Schemas["ItemFields"];
-export type TableQuery = Required<
-  NonNullable<paths["/api/v1/teams/{teamId}/items"]["get"]["parameters"]["query"]>
->;
+type Query = Required<NonNullable<paths["/api/v1/teams/{teamId}/items"]["get"]["parameters"]["query"]>>;
+/** What the address of the page tells about the table. */
+export type ItemsAddress = Omit<Query, "pageSize">;
 
-export const itemsQuery = (teamId: string, query: TableQuery) =>
+export const itemsQuery = (teamId: string, query: ItemsAddress) =>
   queryOptions({
     queryKey: ["items", teamId, query],
     queryFn: () => unwrap(api.GET("/api/v1/teams/{teamId}/items", { params: { path: { teamId }, query } })),
-    placeholderData: keepPreviousData,
+    placeholderData: keepRowsOf(teamId),
   });
 
 export const itemQuery = (teamId: string, id: string) =>
@@ -27,32 +26,3 @@ export const itemFilesQuery = (teamId: string, id: string) =>
     queryKey: ["items", teamId, id, "files"],
     queryFn: () => unwrap(api.GET("/api/v1/teams/{teamId}/items/{id}/files", { params: { path: { teamId, id } } })),
   });
-
-/** Creates an item, or changes it when `item` is given. */
-export function useSaveItem(item?: Item) {
-  const client = useQueryClient();
-  const { id: teamId } = useTeam();
-  return useMutation({
-    mutationFn: (fields: ItemFields) =>
-      item
-        ? unwrap(
-            api.PUT("/api/v1/teams/{teamId}/items/{id}", {
-              params: { path: { teamId, id: item.id } },
-              body: { ...fields, version: item.version },
-            }),
-          )
-        : unwrap(api.POST("/api/v1/teams/{teamId}/items", { params: { path: { teamId } }, body: fields })),
-    // Also after an error: with a version conflict, the list shows what changed.
-    onSettled: () => client.invalidateQueries({ queryKey: ["items"] }),
-  });
-}
-
-export function useDeleteItem() {
-  const client = useQueryClient();
-  const { id: teamId } = useTeam();
-  return useMutation({
-    mutationFn: (id: string) =>
-      unwrap(api.DELETE("/api/v1/teams/{teamId}/items/{id}", { params: { path: { teamId, id } } })),
-    onSettled: () => client.invalidateQueries({ queryKey: ["items"] }),
-  });
-}

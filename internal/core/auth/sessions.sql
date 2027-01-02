@@ -18,9 +18,6 @@ SELECT id FROM sessions WHERE token_hash = @token_hash FOR KEY SHARE;
 -- name: ProveSession :execrows
 UPDATE sessions SET proven_at = @proven_at WHERE token_hash = @token_hash AND user_id = @user_id;
 
--- name: DeleteSessionByID :execrows
-DELETE FROM sessions WHERE id = @id AND user_id = @user_id;
-
 -- name: SeeSession :exec
 UPDATE sessions SET seen_at = @now WHERE token_hash = @token_hash;
 

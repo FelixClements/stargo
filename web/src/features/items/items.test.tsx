@@ -32,17 +32,17 @@ function setup(status: number, answer: object) {
     requests.push(request.clone());
     return Response.json(answer, { status });
   });
-  const onDone = vi.fn();
+  const onClose = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <ItemForm item={item} onDone={onDone} />
+      <ItemForm item={item} onClose={onClose} />
     </QueryClientProvider>,
   );
-  return { requests, onDone };
+  return { requests, onClose };
 }
 
 test("sends the version that the change is based on", async () => {
-  const { requests, onDone } = setup(200, { ...item, name: "New name", version: 4 });
+  const { requests, onClose } = setup(200, { ...item, name: "New name", version: 4 });
   const name = screen.getByLabelText("Name");
   await userEvent.clear(name);
   await userEvent.type(name, "New name");
@@ -52,7 +52,7 @@ test("sends the version that the change is based on", async () => {
   await userEvent.type(price, "4,35");
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-  await vi.waitFor(() => expect(onDone).toHaveBeenCalled());
+  await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
   expect(requests[0]?.method).toBe("PUT");
   expect(requests[0]?.url).toContain(`/api/v1/teams/team-1/items/${item.id}`);
   expect(await requests[0]?.json()).toEqual({
@@ -66,9 +66,9 @@ test("sends the version that the change is based on", async () => {
 });
 
 test("shows a version conflict and keeps the form open", async () => {
-  const { onDone } = setup(409, { title: "Someone else changed this", status: 409, code: "version_conflict", requestId: "r" });
+  const { onClose } = setup(409, { title: "Someone else changed this", status: 409, code: "version_conflict", requestId: "r" });
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect((await screen.findByRole("alert")).textContent).toContain("Someone else changed this");
-  expect(onDone).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
 });

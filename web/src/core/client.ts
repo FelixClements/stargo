@@ -21,14 +21,24 @@ export class ApiError extends Error {
   }
 }
 
-/** Returns the data of an API call, or throws an ApiError. */
-export async function unwrap<T>(call: Promise<{ data?: T; error?: Schemas["Problem"] }>): Promise<T> {
-  const { data, error } = await call;
-  if (error) {
+/**
+ * Returns the data of an API call, or throws an ApiError. When the app is away for a moment, there is no
+ * answer, or one of what stands in front of it. Then the error is another one, and trying again helps.
+ */
+export async function unwrap<T>(call: Promise<{ data?: T; error?: unknown; response: Response }>): Promise<T> {
+  const { data, error, response } = await call.catch(() => {
+    throw new Error("The app does not answer. Try again in a moment.");
+  });
+  if (isProblem(error)) {
     throw new ApiError(error);
+  }
+  if (!response.ok) {
+    throw new Error(`The app is not available now (${response.status}). Try again in a moment.`);
   }
   return data as T;
 }
+
+const isProblem = (error: unknown): error is Schemas["Problem"] => typeof error === "object" && error !== null && "title" in error && "status" in error;
 
 /** Goes to the sign-in page, and comes back to the current page afterwards. */
 export function signIn() {

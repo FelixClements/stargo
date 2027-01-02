@@ -12,15 +12,16 @@ import (
 
 const countAttempt = `-- name: CountAttempt :one
 
-INSERT INTO attempts (key, count, resets_at) VALUES ($1, 1, $2)
+INSERT INTO attempts (key, count, resets_at) VALUES ($1, $2, $3)
 ON CONFLICT (key) DO UPDATE SET
-    count = CASE WHEN attempts.resets_at <= $3 THEN 1 ELSE attempts.count + 1 END,
-    resets_at = CASE WHEN attempts.resets_at <= $3 THEN excluded.resets_at ELSE attempts.resets_at END
+    count = CASE WHEN attempts.resets_at <= $4 THEN excluded.count ELSE attempts.count + excluded.count END,
+    resets_at = CASE WHEN attempts.resets_at <= $4 THEN excluded.resets_at ELSE attempts.resets_at END
 RETURNING count, resets_at
 `
 
 type CountAttemptParams struct {
 	Key      []byte
+	Times    int32
 	ResetsAt time.Time
 	Now      time.Time
 }
@@ -32,7 +33,12 @@ type CountAttemptRow struct {
 
 // owns: attempts
 func (q *Queries) CountAttempt(ctx context.Context, arg CountAttemptParams) (CountAttemptRow, error) {
-	row := q.db.QueryRow(ctx, countAttempt, arg.Key, arg.ResetsAt, arg.Now)
+	row := q.db.QueryRow(ctx, countAttempt,
+		arg.Key,
+		arg.Times,
+		arg.ResetsAt,
+		arg.Now,
+	)
 	var i CountAttemptRow
 	err := row.Scan(&i.Count, &i.ResetsAt)
 	return i, err

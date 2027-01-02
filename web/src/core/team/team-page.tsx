@@ -2,12 +2,14 @@ import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, type Schemas, unwrap } from "@/core/client";
-import { ErrorMessage } from "@/core/error-message";
-import { Field, onSubmit } from "@/core/field";
+import { ConfirmButton } from "@/core/dialog";
+import { ErrorMessage, Waiting } from "@/core/error-message";
+import { Field, Form } from "@/core/form";
+import { formatDate } from "@/core/format";
 import { meQuery, signInQuery, useChange } from "@/core/queries";
-import { Section, TypeToConfirm } from "@/core/section";
+import { Section, Title, TypeToConfirm } from "@/core/section";
+import { Rows } from "@/core/table";
 import { useTeam } from "@/core/team/team";
 import { NewTeam } from "./new-team";
 import { type Role, roleNames, rolesToGive } from "./roles";
@@ -32,7 +34,7 @@ export function TeamPage() {
   const canInvite = useQuery(signInQuery).data?.mail;
   return (
     <>
-      <h1 className="text-2xl font-semibold wrap-anywhere">{team.name}</h1>
+      <Title name={team.name} />
       <Members />
       {canManage && (
         <Section title="Invitations">
@@ -61,83 +63,88 @@ export function TeamPage() {
 
 function Members() {
   const team = useTeam();
+  const me = useQuery(meQuery).data;
   const members = useQuery(membersQuery(team.id));
   if (!members.data) {
-    return members.error ? <ErrorMessage error={members.error} /> : <p>Loading…</p>;
+    return <Waiting on={members} />;
   }
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          <TableHead>Name</TableHead>
-          <TableHead>Role</TableHead>
-          <TableHead>
-            <span className="sr-only">Actions</span>
-          </TableHead>
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {members.data.members.map((member) => (
-          <Member key={member.userId} member={member} />
-        ))}
-      </TableBody>
-    </Table>
+    <Rows
+      rows={members.data.members.map((member) => ({ ...member, id: member.userId, isMe: member.userId === me?.id }))}
+      columns={[
+        {
+          label: "Name",
+          show: ({ name, email, isMe }) => (
+            <>
+              <p className="font-medium">
+                {name}
+                {isMe && " (you)"}
+              </p>
+              <p className="text-muted-foreground">{email}</p>
+            </>
+          ),
+        },
+        { label: "Role", show: (member) => <MemberRole member={member} /> },
+        { label: "In the team", right: true, show: (member) => <Removal member={member} /> },
+      ]}
+    />
   );
 }
 
-function Member({ member }: { member: Schemas["TeamMember"] }) {
+type Member = Schemas["TeamMember"] & { isMe: boolean };
+
+function MemberRole({ member }: { member: Member }) {
   const team = useTeam();
-  const isMe = useQuery(meQuery).data?.id === member.userId;
-  const path = { teamId: team.id, id: member.userId };
-  const changeRole = useChange((role: Role) =>
-    unwrap(api.PUT("/api/v1/teams/{teamId}/members/{id}", { params: { path }, body: { role } })),
+  const params = { path: { teamId: team.id, id: member.userId } };
+  const change = useChange(
+    (role: Role) => unwrap(api.PUT("/api/v1/teams/{teamId}/members/{id}", { params, body: { role } })),
+    `The role of ${member.name} is changed.`,
   );
-  const remove = useChange(async () => {
-    await unwrap(api.DELETE("/api/v1/teams/{teamId}/members/{id}", { params: { path } }));
-    if (isMe) {
-      window.location.assign("/");
-    }
-  });
-  const question = isMe
-    ? `Leave the team ${team.name}? To come back, you need a new invitation.`
-    : `Remove ${member.name} from the team ${team.name}?`;
+  if (!member.mayChange) {
+    return roleNames[member.role];
+  }
   return (
-    <TableRow>
-      <TableCell className="min-w-32 whitespace-normal wrap-anywhere">
-        <p className="font-medium">
-          {member.name}
-          {isMe && " (you)"}
-        </p>
-        <p className="text-muted-foreground">{member.email}</p>
-        <ErrorMessage error={changeRole.error ?? remove.error} />
-      </TableCell>
-      <TableCell>
-        {member.mayChange ? (
-          <RoleChoice
-            aria-label={`Role of ${member.name}`}
-            roles={rolesToGive(team.role)}
-            value={member.role}
-            disabled={changeRole.isPending}
-            onChange={(event) => changeRole.mutate(event.target.value as Role)}
-          />
-        ) : (
-          roleNames[member.role]
-        )}
-      </TableCell>
-      <TableCell className="text-right">
-        {(member.mayChange || isMe) && (
-          <Button
-            variant="outline"
-            size="sm"
-            aria-label={isMe ? "Leave the team" : `Remove ${member.name}`}
-            disabled={remove.isPending}
-            onClick={() => window.confirm(question) && remove.mutate()}
-          >
-            {isMe ? "Leave" : "Remove"}
-          </Button>
-        )}
-      </TableCell>
-    </TableRow>
+    <>
+      <RoleChoice
+        aria-label={`Role of ${member.name}`}
+        roles={rolesToGive(team.role)}
+        value={member.role}
+        disabled={change.isPending}
+        onChange={(event) => change.mutate(event.target.value as Role)}
+      />
+      <ErrorMessage error={change.error} />
+    </>
+  );
+}
+
+function Removal({ member: { userId, name, isMe, mayChange } }: { member: Member }) {
+  const team = useTeam();
+  const remove = useChange(
+    async () => {
+      await unwrap(api.DELETE("/api/v1/teams/{teamId}/members/{id}", { params: { path: { teamId: team.id, id: userId } } }));
+      if (isMe) {
+        window.location.assign("/");
+      }
+    },
+    `${name} is not in the team any more.`,
+  );
+  if (!mayChange && !isMe) {
+    return "";
+  }
+  return (
+    <>
+      <ConfirmButton
+        size="sm"
+        aria-label={isMe ? "Leave the team" : `Remove ${name}`}
+        question={isMe ? `Leave the team ${team.name}?` : `Remove ${name} from the team ${team.name}?`}
+        explanation={isMe ? "To come back, you need a new invitation." : "What they made stays."}
+        disabled={remove.isPending}
+        act={() => remove.mutate()}
+      >
+        {isMe ? "Leave" : "Remove"}
+      </ConfirmButton>
+      <ErrorMessage error={remove.error} />
+    </>
   );
 }
 
@@ -156,14 +163,19 @@ function RoleChoice({ roles, ...select }: { roles: Role[] } & React.ComponentPro
 function Invite() {
   const team = useTeam();
   const id = useId();
-  const invite = useChange((body: Schemas["NewInvitation"]) =>
-    unwrap(api.POST("/api/v1/teams/{teamId}/invitations", { params: { path: { teamId: team.id } }, body })),
-  );
-  const submit = onSubmit((read, form) =>
-    invite.mutate({ email: read("email"), role: read("role") as Role }, { onSuccess: () => form.reset() }),
-  );
   return (
-    <form onSubmit={submit} className="space-y-4">
+    <Form
+      button="Send invitation"
+      send={(read) =>
+        unwrap(
+          api.POST("/api/v1/teams/{teamId}/invitations", {
+            params: { path: { teamId: team.id } },
+            body: { email: read("email"), role: read("role") as Role },
+          }),
+        )
+      }
+      done="Invitation sent."
+    >
       <Field label="Email address" name="email" type="email" autoComplete="off" maxLength={254} required />
       <div className="space-y-2">
         <Label htmlFor={id}>Role</Label>
@@ -172,19 +184,16 @@ function Invite() {
           A manager can also invite and remove people. An owner can do everything, also delete the team.
         </p>
       </div>
-      <ErrorMessage error={invite.error} />
-      <Button type="submit" disabled={invite.isPending}>
-        Send invitation
-      </Button>
-    </form>
+    </Form>
   );
 }
 
 function Invitations() {
   const team = useTeam();
   const invitations = useQuery(invitationsQuery(team.id));
-  const withdraw = useChange((id: string) =>
-    unwrap(api.DELETE("/api/v1/teams/{teamId}/invitations/{id}", { params: { path: { teamId: team.id, id } } })),
+  const withdraw = useChange(
+    (id: string) => unwrap(api.DELETE("/api/v1/teams/{teamId}/invitations/{id}", { params: { path: { teamId: team.id, id } } })),
+    "Invitation withdrawn.",
   );
   return (
     <>
@@ -195,7 +204,7 @@ function Invitations() {
             <div className="wrap-anywhere">
               <p className="font-medium">{email}</p>
               <p className="text-muted-foreground text-sm">
-                {roleNames[role]}, invited by {invitedBy}, until {new Date(expiresAt).toLocaleDateString()}
+                {roleNames[role]}, invited by {invitedBy}, until {formatDate(expiresAt)}
               </p>
             </div>
             {mayChange && (
@@ -212,17 +221,15 @@ function Invitations() {
 
 function Rename() {
   const team = useTeam();
-  const rename = useChange((name: string) =>
-    unwrap(api.PUT("/api/v1/teams/{teamId}", { params: { path: { teamId: team.id } }, body: { name } })),
-  );
   return (
-    <form onSubmit={onSubmit((read) => rename.mutate(read("name")))} className="space-y-4">
+    <Form
+      button="Save name"
+      look="outline"
+      send={(read) => unwrap(api.PUT("/api/v1/teams/{teamId}", { params: { path: { teamId: team.id } }, body: { name: read("name") } }))}
+      done="Name saved."
+    >
       <Field label="Name of this team" name="name" autoComplete="off" maxLength={100} defaultValue={team.name} required />
-      <ErrorMessage error={rename.error} />
-      <Button type="submit" variant="outline" disabled={rename.isPending}>
-        Save name
-      </Button>
-    </form>
+    </Form>
   );
 }
 

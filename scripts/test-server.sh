@@ -61,6 +61,7 @@ check "other users cannot read the owner password" refuses runuser -u nobody -- 
 check "app cannot read the backups" refuses as_app ls $app/backups
 check "app cannot change its program" refuses as_app touch $app/app
 check "other users cannot read the settings" refuses runuser -u nobody -- cat $app/app.env
+check "a backup without files can be restored" $app/server.sh restore "$(find $app/backups -name '*.dump' | head -n 1)" --yes
 check "a record of each of two teams" owner "$(cat "$(dirname "$0")/test-server.sql")"
 check "an update lets the app use a new table" "$work/server.sh" install
 check "app role sees one team at a time" sees_one_team
@@ -70,10 +71,11 @@ check "the first administrator gets a link" first_administrator
 systemctl kill -s KILL myapp
 check "app starts again after a crash" eventually status 401 /api/v1/me
 check "daily backup is planned" systemctl is-active myapp-backup.timer
-as_app bash -c "echo text >$app/$file"
+as_app bash -c "echo text >$app/$file; echo text >$app/files/deleted.gone"
 rm -r $app/backups/*
 check "backup works" systemctl start myapp-backup.service
 backup=$(ls $app/backups/*.dump)
+check "a backup has what was just deleted" [ -e $app/backups/files/deleted ]
 owner 'DELETE FROM teams'
 rm $app/$file
 head -c 2000 "$backup" >"$work/damaged.dump"

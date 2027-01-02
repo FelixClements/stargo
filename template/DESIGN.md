@@ -63,7 +63,7 @@ With `SIGN_IN=sso`, the provider decides who may enter, so `SIGN_UP` does not ap
 
 An account has exactly one way to sign in, for its whole life: a password or single sign-on. The database refuses a second one. So with `SIGN_IN=both`, somebody who uses both has two accounts, also with the same address. An app that moves from passwords to single sign-on uses `both` for a while: people are invited again and accept with single sign-on, the new accounts get the roles of the old ones, and then the setting becomes `sso`. The records stay in the team, with the old account as their author. We first built a way to connect the two, and took it out: most of the risks in the security review of step 3 came from it, and few apps need it.
 
-With `shared-team`, only an administrator makes more teams. Its owner can invite strangers, and with that hand out accounts of an app that is for one company. Teams from before this setting stay. So with `shared-team`, administrators also have a page with the other teams: their names, how many people are in them, and a button to delete one.
+With `shared-team`, only an administrator makes more teams. Its owner can invite strangers, and with that hand out accounts of an app that is for one company. [Section 7](#teams) tells what to do with teams from before this setting.
 
 ## 3. Fixed stack
 
@@ -282,13 +282,13 @@ It does not protect against a compromised server or a malicious administrator.
 - The cookie is `HttpOnly`, `Secure` and `SameSite=Lax`, with the `__Host-` prefix in production.
 - A new session is created at every sign-in. Sign-out is a POST and deletes the session on the server.
 - Go's `http.CrossOriginProtection` blocks cross-site changes.
-- Session length is configurable. Default for single sign-on: 12 hours. Default for email: 30 days. A session that nobody uses for 7 days always ends.
+- A session lasts 12 hours after single sign-on, and 30 days after a password. A session that nobody uses for 7 days always ends.
 - Roles are read from the database on every request, so a change or a block works immediately.
 - A scheduled job deletes expired sessions.
 - Browsers do not keep the pages (`no-store`), so the back button after signing out shows nothing. A tab that still shows somebody else starts again when it comes to the front.
 - `/api/v1/me` tells the frontend who is signed in and in which teams. On a 401, the frontend goes to the sign-in page and returns to the same page afterwards.
 - A session remembers when somebody last showed in it who they are. Important changes need that to be at most 10 minutes ago: see [recent sign-in](#recent-sign-in).
-- The account page shows the user's sessions and can end them. An administrator can end all sessions of a user.
+- The account page shows where the user is signed in, and can end everything except this one session. An administrator can end all sessions of a user.
 
 ### Single sign-on
 
@@ -355,6 +355,14 @@ Created on the server with `app admin create <email>`, which prints a link to se
 
 Everybody can make another team, except in an app with a shared team: see section 2. The page of a team shows the people in it, with their roles. Managers invite and remove people and change roles, up to their own role. Owners also rename the team, or delete it when it is not the shared team. Everybody can leave. A team always has an owner: the database refuses the change that takes the last one away, also when two owners leave at the same moment.
 
+An app that changes to a shared team keeps the teams from before, and their owners can go on inviting strangers. The app has no page for this, because it happens once. The person who runs the app looks at these teams as the owner of the database, and deletes what must go, with all its data:
+
+```sql
+SELECT teams.id, teams.name, count(user_id) AS people
+FROM teams LEFT JOIN team_members ON team_id = teams.id WHERE NOT is_shared GROUP BY teams.id;
+DELETE FROM teams WHERE id = '...';
+```
+
 ### User management
 
 For administrators: find users, block and unblock them, end their sessions, and grant or remove administrator rights. Administrators see who is in which team, but not the data of the teams. They cannot sign in as somebody else, choose a password for them or change their address. Every change needs a recent sign-in, and is in the log with the IDs of both.
@@ -415,28 +423,37 @@ A feature uses these from core. Each has a short example at the top of its packa
 - A feature adds a file to a record with one function and one component. Files belong to a team, as all other data.
 - They are stored in a folder on the server. Backups include the folder. Storage such as S3 is not built: a backup and a restore would then need a second way of working, in all four ways to run the app, and few apps of this kind need it. Only `internal/core/files` knows where the files are, so an app that grows out of its server can change it there.
 - The name on disk is random. The name that the user gave is only data, so it cannot point to another folder.
-- There is a list of allowed types, checked by content and not only by name. HTML and SVG are not on it, because a browser can run them. A file can be 25 MB, and the server counts while it comes in. A team has space for 5 GB (`FILES_PER_TEAM_GB`).
+- There is a list of allowed types, checked by content and not only by name. HTML and SVG are not on it, because a browser can run them. A file can be 25 MB, and the server counts while it comes in. A team has space for 5 GB (`FILES_PER_TEAM_GB`). The server looks at the rights before the content comes in, and again when it is there.
+- Deleted files do not count for that space, but stay on the disk for two days. So there is also a limit per day: 300 files and 1,000 MB for a person, and 3,000 MB for a team. One thing remains: with open sign-up, somebody can make many accounts (one network at most 30 in an hour), and fill a disk with all of them. So an app that everybody can join needs a check on free space from the hosting provider.
 - The app itself serves each file after the access check for its record, as a download. Only PNG, JPEG, WebP and GIF are shown in the page.
-- The content is saved before the record, and deleted after it. So when something fails halfway, there can be content without a record, and never a record without content. A scheduled job deletes such content, and that of deleted records, after two days. By then it has been in a backup.
+- The content is saved before the record, and deleted after it. So when something fails halfway, there can be content without a record, and never a record without content. A scheduled job gives such content, and that of deleted records, another name, and deletes it two days later. Those days count from when the file was no longer used. So a backup from just before has the file, and somebody who restored the wrong backup can go back. When the database knows the file again, it gets its name back.
 
 ### Excel export
 
-One function takes columns with a type and writes a real `.xlsx` file: numbers are numbers and dates are dates. Text is always text, so a value that starts with `=` never becomes a formula. The export uses the same filters as the table on the screen. Times are in the time zone of the app (`TIME_ZONE`), because Excel knows no time zones. A file has at most 25,000 rows. There is no CSV export, because opening CSV in Excel is unsafe and depends on the language of the computer.
+One function takes columns with a type and writes a real `.xlsx` file: numbers are numbers and dates are dates. Text is always text, so a value that starts with `=` never becomes a formula. The export uses the same filters as the table on the screen. Times are in the time zone of the app (`TIME_ZONE`), because Excel knows no time zones. A file has at most 10,000 rows, and the app makes at most two at the same moment: with 5,000 signs in each row, those two take about 550 MB together, and with usual texts about 80 MB. A third person hears to try again in a moment. There is no CSV export, because opening CSV in Excel is unsafe and depends on the language of the computer.
 
 ### History
 
 A database trigger on each table of a feature records who changed what and when, with the old and new values, in the same transaction. A feature cannot forget it, because the catalog test in section 5 requires the trigger. Managers can see the history of the team, and each record can show its own. The app can read the history, and Postgres refuses every change of it by the app.
 
-- **What is not in it:** tables of core, so no passwords, sessions or links. A column with data that must really be gone after somebody deletes it, such as medical data, is a hidden column: the history then only tells that it changed.
+- **What is not in it:** tables of core, so no passwords, sessions or links. A column with data that must really be gone after somebody deletes it, such as medical data, is a hidden column: the history then only tells that it changed. When `file_id` is hidden, so is the name of the file.
 - **People:** the history has the ID of the person, not the name. After somebody deletes their account, what they did stays, without who did it. A job works for the person who caused it, and that person is in the history. A job at a fixed time is "the app".
 - **A team that is deleted** takes its history with it.
 - Entries are deleted after one year. This is not a setting, because Postgres itself limits what the app can delete. A migration can change it.
 
 ### Screens
 
-Table with search, sorting and pages, which are also in the address. Form with messages at the fields and protection against sending twice. Confirmation before deleting. Short messages after an action. Loading, empty and error states. Phone layout with a menu. Dark mode. All of these work with a keyboard, and the browser tests check the pages for accessibility problems.
+- **Table** with search, sorting and pages. These are also in the address, so a link and the back button work. On a phone, the columns of a row are below each other.
+- **Form** with a message next to each field, and protection against sending twice. The browser checks the fields with the same limits as the contract, and the page shows what is wrong in the language of the app. What only the server knows is above the button.
+- **Confirmation** before deleting, and a short message after an action. An error is never a short message: it stays on the page.
+- **States** for loading, for nothing to show, and for an error, with a button to try again when that can help.
+- **Phone** layout with a menu, and **dark mode**.
 
-Dates, numbers and amounts are shown through core, in the language and time zone of the app.
+All of these work with a keyboard. Each page that a browser test visits is checked for accessibility problems with axe, in light and in dark, on a computer and on a phone. Such a check finds only part of the problems: it cannot tell whether a text is clear.
+
+The windows over the page are the `<dialog>` of the browser, which already keeps the keyboard inside and closes with Escape. The short messages are from Radix. Libraries that add their own styles while they run, such as Sonner and the dialogs of Radix, would need a weaker Content Security Policy.
+
+Dates, numbers and amounts are shown through core, and the linter refuses other ways. The language is that of `web/index.html`, and the time zone is `TIME_ZONE`. An app has one language. Another one means changing its texts, which coding agents do well.
 
 ### Jobs and email
 
@@ -555,11 +572,11 @@ GitHub signs in to the server with a key that can only run the deployment script
 
 ### Size
 
-`make check` fails when the app has more than 13,000 lines written by hand. That is what somebody has to read to understand it and change it. Generated code and the shadcn/ui components do not count.
+`make check` fails when the app has more than 13,500 lines written by hand. That is what somebody has to read to understand it and change it. Generated code and the shadcn/ui components do not count.
 
 Tests, their helpers and the folder `template/` are counted and shown, but have no limit. Otherwise a test for security would have to compete with the code that it protects.
 
-This is how the limit came about. After everything that could go was gone, the app had 10,933 lines. Files, history, Excel and the screens of step 4 need about 1,100 more, and step 5 about 400. A new feature of `make feature` must still fit, and has about 480. After `make setup`, the limit is gone.
+This is how the limit came about. After everything that could go was gone, the app had 10,933 lines. Files, history, Excel and the screens of step 4 added 1,586, and step 5 needs about 400. A new feature of `make feature` must still fit, and has about 450. After `make setup`, the limit is gone.
 
 ### Guidance for agents
 

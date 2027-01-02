@@ -46,8 +46,6 @@ func (a *Auth) Offers(what string) bool {
 		return a.config.Mail
 	case "sso":
 		return a.config.SSO
-	case "sharedTeam":
-		return a.welcome.Shared()
 	}
 	return false
 }

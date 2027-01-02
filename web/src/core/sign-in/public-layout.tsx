@@ -19,7 +19,7 @@ export function Panel({ title, children }: { title: string; children: ReactNode 
       <CardHeader>
         <h1 className="text-xl font-semibold">{title}</h1>
       </CardHeader>
-      <CardContent className="space-y-4">{children}</CardContent>
+      <CardContent className="space-y-4 [&_button]:w-full">{children}</CardContent>
     </Card>
   );
 }

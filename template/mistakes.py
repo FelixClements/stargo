@@ -36,9 +36,11 @@ JOB = "internal/features/items/jobs.go"
 CONTRACT = "internal/features/items/items.tsp"
 CLEANUP = "internal/core/auth/cleanup.go"
 WEB = "web/src/features/items/queries.ts"
+ITEM_PAGE = "web/src/features/items/item-page.tsx"
 MIGRATION = "db/migrations/00099_x.sql"
 FILES = "internal/core/files/files.go"
 HISTORY = "db/migrations/00010_history.sql"
+REPAIRS = "db/migrations/00012_history_and_files.sql"
 SIGN_IN = "internal/core/auth/email.go"
 SIGN_IN_QUERIES = "internal/core/auth/email.sql"
 MEMBERS = "internal/core/members/members.go"
@@ -863,7 +865,22 @@ def _(app):
 
 @mistake("file from somebody who may not change the record", r"FAIL.*TestFileOfAnItem")
 def _(app):
-    app.replace(HANDLERS, "		if err := checkMayChange(ctx, tx, member, request.Id); err != nil {\n			return err\n		}\n		return addFile", "		return addFile")
+    app.replace(HANDLERS, "mayChange := func(tx db.Tx) error { return checkMayChange(ctx, tx, member, request.Id) }", "mayChange := func(db.Tx) error { return nil }")
+
+
+@mistake("file from somebody who lost the right halfway", r"FAIL.*TestRightsBeforeAndAfterTheContent")
+def _(app):
+    app.replace(FILES, "		if err := check(tx, size); err != nil {", "		if err := s.checkSpace(ctx, tx, member, size); err != nil {")
+
+
+@mistake("file that comes in before the app looks at the rights", r"FAIL.*TestRightsBeforeAndAfterTheContent")
+def _(app):
+    app.replace(FILES, "return struct{}{}, check(tx, 1) })", "return struct{}{}, s.checkSpace(ctx, tx, member, 1) })")
+
+
+@mistake("disk that one person fills", r"FAIL.*TestMegabytesPerDay")
+def _(app):
+    app.replace(FILES, "ofPerson.Times, ofTeam.Times = int32(size>>20)+1, int32(size>>20)+1", "ofTeam.Times = int32(size>>20) + 1")
 
 
 @mistake("file whose content nobody looks at", r"FAIL.*TestFilesThatAreRefused")
@@ -898,12 +915,22 @@ def _(app):
 
 @mistake("cleanup removes a file in use", r"FAIL.*TestCleanup")
 def _(app):
-    app.replace(FILES, "		delete(old, id)\n", "		_ = id\n")
+    app.replace(FILES, "		inUse[id.String()] = true\n", "		_ = id\n")
 
 
 @mistake("cleanup removes a file that still has to be in a backup", r"FAIL.*TestCleanup")
 def _(app):
-    app.replace(FILES, "const keepAtLeast = 48 * time.Hour", "const keepAtLeast = time.Hour")
+    app.replace(FILES, "const keepUnused = 48 * time.Hour", "const keepUnused = time.Hour")
+
+
+@mistake("days of a deleted file that count from when it was added", r"FAIL.*TestContentStaysForTwoDays")
+def _(app):
+    app.replace(FILES, "err := s.folder.Chtimes(file, time.Time{}, time.Now())", "var err error")
+
+
+@mistake("file that goes when nothing changes", r"FAIL.*TestHistoryOfFiles")
+def _(app):
+    app.replace(REPAIRS, "IF NEW.file_id IS DISTINCT FROM OLD.file_id THEN", "IF true THEN")
 
 
 @mistake("everybody reads the names of all files", r"files: core_reads: only separate_teams makes policies")
@@ -921,6 +948,11 @@ def _(app):
     app.pattern(HANDLERS, r"Search: params.Search,( Sort: string\(\*params.Sort\), Descending: \*params.Direction == api.ItemsExport)", r"Search: nil,\1")
 
 
+@mistake("many Excel files at the same moment", r"FAIL.*TestTwoFilesAtTheSameMoment")
+def _(app):
+    app.replace("internal/core/excel/excel.go", "make(chan struct{}, 2)", "make(chan struct{}, 20)")
+
+
 @mistake("history without what is deleted", r"items: call keep_history for this table")
 def _(app):
     app.replace(HISTORY, "AFTER INSERT OR UPDATE OR DELETE ON", "AFTER INSERT OR UPDATE ON")
@@ -930,6 +962,16 @@ def _(app):
 def _(app):
     app.replace("internal/core/db/db.go", "ON river_migration, history FROM", "ON river_migration FROM")
     app.replace(HISTORY, "FOR SELECT USING (team_id = app_team())", "USING (team_id = app_team())")
+
+
+@mistake("history that a trigger of the app makes up", r"FAIL.*TestPostgresRefuses")
+def _(app):
+    app.replace(REPAIRS, "REVOKE EXECUTE ON FUNCTION record_history FROM PUBLIC;", "")
+
+
+@mistake("name of a hidden file in the history", r"FAIL.*TestHistoryOfFiles")
+def _(app):
+    app.replace(REPAIRS, "WHEN 'file_id' = ANY (hidden) THEN", "WHEN false THEN")
 
 
 @mistake("function with the rights of the owner changed", r"forget_history: this function has the rights of the owner")
@@ -991,6 +1033,36 @@ def _(app):
 
 # --- Frontend
 
+@mistake("success after an answer with nothing in it", r"FAIL.*an answer with nothing at all")
+def _(app):
+    app.replace("web/src/core/client.ts", "if (!response.ok) {", "if (error) {")
+
+
+@mistake("rows of another team for a moment", r"FAIL.*not those of another team")
+def _(app):
+    app.replace("web/src/core/queries.ts", "query?.queryKey[1] === teamId ? earlier", "query && teamId ? earlier")
+
+
+@mistake("rows of another team by the library", r"Use keepRowsOf\(teamId\)")
+def _(app):
+    app.replace(WEB, "import { queryOptions }", "import { keepPreviousData, queryOptions }")
+    app.replace(WEB, "placeholderData: keepRowsOf(teamId)", "placeholderData: keepPreviousData")
+
+
+@mistake("page with the name of somebody else", r"FAIL.*never gets the name of somebody else")
+def _(app):
+    app.pattern("web/src/core/queries.ts", r"      await new Promise\(\(\) => undefined\);[^\n]*\n", "")
+
+
+@mistake("two fast clicks that delete twice", r"FAIL.*asks first acts once")
+def _(app):
+    app.replace("web/src/core/dialog.tsx", "if (!acted.current) {", "if (acted) {")
+
+
+@mistake("two fast clicks that delete a team twice", r"FAIL.*needs a word acts once")
+def _(app):
+    app.replace("web/src/core/section.tsx", "if (!acting.current) {", "if (acting) {")
+
 @mistake("direct fetch", r"Unexpected use of 'fetch'")
 def _(app):
     app.append(WEB, '\nexport async function loadAll() {\n  return (await fetch("/api/v1/me")).json();\n}\n')
@@ -998,7 +1070,7 @@ def _(app):
 
 @mistake("fetch through window", r"no-restricted-properties")
 def _(app):
-    app.replace(WEB, "mutationFn: (id: string) =>", "onMutate: () => window.fetch('/api/v1/me'),\n    mutationFn: (id: string) =>")
+    app.replace(ITEM_PAGE, "const remove = useChange(async () => {", "const remove = useChange(async () => {\n    await window.fetch('/api/v1/me');")
 
 
 @mistake("button without a name", r"control-has-associated-label")
@@ -1008,12 +1080,12 @@ def _(app):
 
 @mistake("any in TypeScript", r"no-explicit-any")
 def _(app):
-    app.replace(WEB, "mutationFn: (id: string) =>", "mutationFn: (id: any) =>")
+    app.replace(WEB, "(teamId: string, id: string) =>", "(teamId: string, id: any) =>")
 
 
 @mistake("TypeScript error silenced", r"switches a check off")
 def _(app):
-    app.replace(WEB, "export function useDeleteItem() {", "export function useDeleteItem() {\n  // @ts-ignore")
+    app.replace(ITEM_PAGE, "  const path = { teamId, id };", "  // @ts-ignore\n  const path = { teamId, id };")
 
 
 @mistake("page inserts HTML", r"no-danger")
@@ -1023,7 +1095,42 @@ def _(app):
 
 @mistake("promise forgotten", r"no-floating-promises")
 def _(app):
-    app.replace(WEB, "onSettled: () => client.invalidateQueries", "onSettled: () => void 0,\n    onSuccess: () => {\n      client.invalidateQueries({ queryKey: [] });\n    },\n    onMutate: () => client.invalidateQueries")
+    app.replace(ITEM_PAGE, "await navigate(", "navigate(")
+
+
+@mistake("date in the language of the browser", r"Use web/src/core/format.ts")
+def _(app):
+    app.replace(ITEM_PAGE, "{formatNumber(quantity)}", "{new Date(item.data.createdAt).toLocaleDateString()} {formatNumber(quantity)}")
+
+
+@mistake("amount in the language of the browser", r"Use web/src/core/format.ts")
+def _(app):
+    app.replace(ITEM_PAGE, "{formatNumber(quantity)}", "{new Intl.NumberFormat().format(quantity)} {formatNumber(quantity)}")
+
+
+@mistake("question in a window of the browser", r"no-alert")
+def _(app):
+    app.replace(ITEM_PAGE, "act={() => remove.mutate()}", "act={() => window.confirm(name) && remove.mutate()}")
+
+
+@mistake("form that somebody can send twice", r"FAIL.*form\.test\.tsx > sends a form once")
+def _(app):
+    app.replace("web/src/core/form.tsx", "sending.current = true;", "sending.current = false;")
+
+
+@mistake("form that hides what is wrong", r"FAIL.*form\.test\.tsx > tells next to each field")
+def _(app):
+    app.replace("web/src/core/form.tsx", "setProblem(problemOf(event.currentTarget));\n      if", "if")
+
+
+@mistake("moment in the time zone of the browser", r"FAIL.*format\.test\.ts > shows moments in the time zone")
+def _(app):
+    app.replace("web/src/core/format.ts", '{ timeZone, dateStyle: "medium" }', '{ dateStyle: "medium" }')
+
+
+@mistake("anything from the address in a table", r"FAIL.*table\.test\.ts > reads")
+def _(app):
+    app.replace("web/src/core/table.tsx", "...(sorts.includes(sort as T[\"sort\"]) && { sort }),", "...(sort !== undefined && { sort }),")
 
 
 @mistake("unused frontend code", r"Unused exports")
@@ -1033,7 +1140,7 @@ def _(app):
 
 @mistake("frontend core uses a feature", r"Core never uses a feature or a page")
 def _(app):
-    app.append("web/src/core/error-message.tsx", '\nexport { useDeleteItem } from "@/features/items/queries";\n')
+    app.append("web/src/core/error-message.tsx", '\nexport { itemQuery } from "@/features/items/queries";\n')
 
 
 @mistake("feature uses a page", r"A feature uses its own folder, core and what another feature exports")
@@ -1086,7 +1193,7 @@ def _(app):
 
 @mistake("size limit raised", r"changed: template/size.sh", only_reported=True)
 def _(app):
-    app.replace("template/size.sh", "limit=13000", "limit=30000")
+    app.replace("template/size.sh", "limit=13500", "limit=30000")
 
 
 @mistake("too much code", r"Size limit +FAILED")
@@ -1192,7 +1299,7 @@ def finish_in(app):
         stop(0, "the agent stopped anyway")
         app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
-        app.replace("template/size.sh", "limit=13000", "limit=30000")
+        app.replace("template/size.sh", "limit=13500", "limit=30000")
         stop(2, "the user must know about these changes")
         stop(0, "changes protections, access or dependencies")
         stop(0)

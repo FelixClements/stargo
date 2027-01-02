@@ -24,7 +24,7 @@ in_database pg_restore -U app_owner -d restoring --no-owner --no-privileges --ex
 files=$(cd "$(dirname "$file")" && pwd)/files
 if [[ -d $files ]]; then
   docker run --rm --volumes-from "$(docker compose ps -aq app)" -v "$files:/from:ro" postgres:18.1-alpine sh -euc 'cd /from
-    for file in *; do [ -e "/files/$file" ] || { cp "$file" "/files/$file.part"; chown 65532:65532 "/files/$file.part"; mv "/files/$file.part" "/files/$file"; }; done'
+    for file in *; do [ ! -e "$file" ] || [ -e "/files/$file" ] || { cp "$file" "/files/$file.part"; chown 65532:65532 "/files/$file.part"; mv "/files/$file.part" "/files/$file"; }; done'
 else
   echo "warning: there is no folder $files, so only the data is restored" >&2
 fi

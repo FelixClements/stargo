@@ -19,6 +19,7 @@ import (
 	"example.com/myapp/internal/core/auth"
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/excel"
 	"example.com/myapp/internal/core/files"
 	"example.com/myapp/internal/core/jobs"
 	"example.com/myapp/internal/core/mail"
@@ -104,6 +105,9 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	if err := database.CheckSchema(ctx); err != nil {
+		return err
+	}
+	if err := excel.CheckFolder(); err != nil {
 		return err
 	}
 	store, err := files.Open(filesConfig, database)

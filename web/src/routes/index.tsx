@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { meQuery } from "@/core/queries";
+import { Title } from "@/core/section";
 import { NewTeam } from "@/core/team/new-team";
 
 export const Route = createFileRoute("/")({ component: StartPage });
@@ -12,7 +13,7 @@ function StartPage() {
   if (!team) {
     return (
       <>
-        <h1 className="text-2xl font-semibold">You are not in a team</h1>
+        <Title name="You are not in a team" />
         <p>You have an account, but everything in this app belongs to a team. That is why you see nothing here.</p>
         <p>
           {me?.sharedTeam && "Were you in the team before? Then somebody removed you from it. "}

@@ -221,70 +221,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
       x-access: user
-  /api/v1/account/sessions/{id}:
-    delete:
-      operationId: AccountApi_endSession
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '204':
-          description: 'There is no content to send for this request, but the headers may be useful. '
-        default:
-          description: An unexpected error response.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-      x-access: user
-  /api/v1/admin/teams:
-    get:
-      operationId: OtherTeamsApi_list
-      parameters:
-        - $ref: '#/components/parameters/SearchQuery.search'
-        - $ref: '#/components/parameters/SearchQuery.page'
-        - $ref: '#/components/parameters/SearchQuery.pageSize'
-      responses:
-        '200':
-          description: The request has succeeded.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/TeamTable'
-        default:
-          description: An unexpected error response.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-      x-needs: sharedTeam
-      x-access: admin
-  /api/v1/admin/teams/{id}:
-    delete:
-      operationId: OtherTeamsApi_delete
-      description: Deletes the team and all its data, without showing that data.
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-      responses:
-        '204':
-          description: 'There is no content to send for this request, but the headers may be useful. '
-        default:
-          description: An unexpected error response.
-          content:
-            application/problem+json:
-              schema:
-                $ref: '#/components/schemas/Problem'
-      x-needs: sharedTeam
-      x-access: admin
   /api/v1/admin/users:
     get:
       operationId: UsersApi_list
@@ -1749,6 +1685,7 @@ components:
         - isAdmin
         - mayMakeTeam
         - sharedTeam
+        - timeZone
         - teams
       properties:
         id:
@@ -1766,6 +1703,9 @@ components:
         sharedTeam:
           type: boolean
           description: Everybody who is new joins the same team.
+        timeZone:
+          type: string
+          description: Of the app, such as Europe/Amsterdam. The pages show times in it.
         teams:
           type: array
           items:
@@ -1792,10 +1732,9 @@ components:
       enum:
         - email
         - sso
-        - sharedTeam
         - signUp
         - mail
-      description: What an app can have switched off. See SIGN_IN, SIGN_UP, NEW_USERS and SMTP_HOST in .env.example.
+      description: What an app can have switched off. See SIGN_IN, SIGN_UP and SMTP_HOST in .env.example.
     NewAccount:
       type: object
       required:
@@ -2053,41 +1992,6 @@ components:
           type: string
           minLength: 1
           maxLength: 100
-      additionalProperties: false
-    TeamSummary:
-      type: object
-      required:
-        - id
-        - name
-        - people
-        - createdAt
-      properties:
-        id:
-          type: string
-          format: uuid
-        name:
-          type: string
-        people:
-          type: integer
-          format: int32
-        createdAt:
-          type: string
-          format: date-time
-      additionalProperties: false
-    TeamTable:
-      type: object
-      required:
-        - teams
-        - count
-      properties:
-        teams:
-          type: array
-          items:
-            $ref: '#/components/schemas/TeamSummary'
-        count:
-          type: integer
-          format: int32
-          description: The number of teams on all pages together.
       additionalProperties: false
     UserDetails:
       type: object

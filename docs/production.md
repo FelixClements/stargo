@@ -17,7 +17,7 @@ Then choose one way to install the app. After that, make [the first administrato
 
 ## Docker
 
-Ports 80 and 443 must be open, also in the firewall of your hosting provider. Building the app needs about 1.5 GB of memory. On a smaller server, add swap first; running the app needs far less.
+Ports 80 and 443 must be open, also in the firewall of your hosting provider. Building the app needs about 1.5 GB of memory. On a smaller server, add swap first; running the app needs far less: about 100 MB, and up to 600 MB more while people make Excel files of long lists.
 
 1. Copy `.env.example` to `.env` on the server and fill it in. Run `chmod 600 .env`.
 2. Start it: `docker compose up -d --build --wait`
@@ -85,7 +85,7 @@ A backup is made daily, of the data and of the files that people added. The file
 
 A restore takes the files from the folder `files` next to the backup. Keep the two together.
 
-Restoring replaces all data. The replaced data stays in a second database, whose name ends with `before_restore`, until the next restore. A restore also brings back sign-in sessions from the time of the backup.
+Restoring replaces all data. The replaced data stays in a second database, whose name ends with `before_restore`, until the next restore. Files that only the replaced data knows stay on the server for two days, so go back within that time. A restore also brings back sign-in sessions from the time of the backup.
 
 ## The first administrator
 
@@ -107,7 +107,7 @@ With `SIGN_IN=sso`, sign in first. Then run `admin grant you@example.com` in the
 - An account has one way to sign in. With `SIGN_IN=both`, somebody who uses both has two accounts: to block that person, search for the address and block both. To move from passwords to single sign-on, use `both` for a while. Invite everybody again, let them accept with single sign-on, and give the new accounts the roles of the old ones, first of all the owners and an administrator. Then use `sso`. What people made stays in the team, with the old account as its author.
 - `NEW_USERS` decides where a new user starts: with `own-team` in a team of their own, and with `shared-team` in one team for everybody. The first person who gets an account then owns that team. A change of this setting is only for people who are new after it. Somebody who makes an account with an invitation is only in the team of the invitation. With `shared-team`, only administrators can make more teams. `SIGN_UP=open` and `NEW_USERS=shared-team` do not go together when people sign in by email: the app then refuses to start, because every stranger would see the data of that team.
 - With single sign-on, users with the value `OIDC_ADMIN_VALUE` in the claim `OIDC_ADMIN_CLAIM` are administrators of the app. This is updated at every sign-in. To take these rights away at once, use the page Users or `admin revoke`, and also change it at your provider: otherwise they come back at the next sign-in. An administrator has no access to the data of teams.
-- Administrators have a page **Users**: find somebody, block them, sign them out everywhere, or make them administrator. A block works at once. With `shared-team`, there is also a page with the teams that exist next to that one.
+- Administrators have a page **Users**: find somebody, block them, sign them out everywhere, or make them administrator. A block works at once.
 - When nobody is administrator any more, or the only one is blocked, use the commands on the server: `admin grant`, `admin revoke` and `admin unblock`, each with an email address or the ID of a user. Put `docker compose exec app /app`, `sudo /opt/myapp/app` or `& "C:\Program Files\myapp\app.exe"` before the command.
 - People stay signed in for 30 days with a password and for 12 hours with single sign-on, and a session that nobody uses for 7 days ends. Somebody who is disabled at the sign-in provider keeps access until then. To end it now, block them on the page Users.
 - `admin grant` accepts an email address only when it is certain that the address belongs to that user. Otherwise it shows the ID of the user, to use instead.

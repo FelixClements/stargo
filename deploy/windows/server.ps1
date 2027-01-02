@@ -143,11 +143,12 @@ function Install-App {
 }
 
 # Copies files that people added. They never change, so each one is copied once, for all backups together.
-# A copy gets the time of the last backup that needs it.
+# A copy gets the time of the last backup that needs it. What somebody deleted in the last two days ends
+# with .gone, and the database in this backup can still know it.
 function Copy-Files([string]$From, [string]$To) {
   New-Item -ItemType Directory -Force $To | Out-Null
   Get-ChildItem $From -File -Exclude *.part -Recurse | ForEach-Object {
-    $copy = "$To\$($_.Name)"
+    $copy = "$To\$($_.Name -replace '\.gone$')"
     if (-not (Test-Path $copy)) {
       Copy-Item $_.FullName "$copy.part"
       Move-Item "$copy.part" $copy

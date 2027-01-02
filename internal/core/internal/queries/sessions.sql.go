@@ -69,23 +69,6 @@ func (q *Queries) DeleteSession(ctx context.Context, tokenHash []byte) error {
 	return err
 }
 
-const deleteSessionByID = `-- name: DeleteSessionByID :execrows
-DELETE FROM sessions WHERE id = $1 AND user_id = $2
-`
-
-type DeleteSessionByIDParams struct {
-	ID     uuid.UUID
-	UserID uuid.UUID
-}
-
-func (q *Queries) DeleteSessionByID(ctx context.Context, arg DeleteSessionByIDParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteSessionByID, arg.ID, arg.UserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const deleteUserSessions = `-- name: DeleteUserSessions :execrows
 DELETE FROM sessions WHERE user_id = $1 AND token_hash IS DISTINCT FROM $2::bytea
 `

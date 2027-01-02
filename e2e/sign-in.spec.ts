@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { askForEmail, expectToFit, finishAccount, linkInEmail, signIn, signInAs, signInThere } from "./sign-in";
+import { askForEmail, expectGoodPage, finishAccount, linkInEmail, openMenu, signIn, signInAs, signInThere } from "./sign-in";
 
 /** Fails for example when the Content-Security-Policy refuses a script or a style. */
 function problemsOn(page: Page) {
@@ -13,16 +13,16 @@ test("somebody makes an account, signs in, and chooses a new password", async ({
   const email = `nora.${Date.now()}@example.com`;
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
-  await expectToFit(page);
+  await expectGoodPage(page);
   await page.getByRole("link", { name: "Make one" }).click();
   const link = await linkInEmail(page, email, async () => {
     await askForEmail(page, email);
     await expect(page.getByRole("heading", { name: "Look at your email" })).toBeVisible();
-    await expectToFit(page);
+    await expectGoodPage(page);
   });
   await page.goto(link);
   await expect(page.getByLabel("Email address")).toHaveValue(email);
-  await expectToFit(page);
+  await expectGoodPage(page);
   // The secret is not in the address, so it is not in the history of the browser either.
   expect(await page.evaluate(() => window.location.href)).toBe("http://localhost:4100/link");
   await page.reload();
@@ -32,10 +32,10 @@ test("somebody makes an account, signs in, and chooses a new password", async ({
   await expect(page.getByRole("heading", { name: "Welcome, Nora" })).toBeVisible();
 
   // The link worked once.
-  const later = await browser.newPage();
+  const later = await (await browser.newContext()).newPage();
   await later.goto(link);
   await expect(later.getByText("This link does not work any more.")).toBeVisible();
-  await expectToFit(later);
+  await expectGoodPage(later);
 
   // Forgotten, on another device. The first one is signed out.
   await later.getByRole("link", { name: "Back to signing in" }).click();
@@ -55,6 +55,7 @@ test("somebody makes an account, signs in, and chooses a new password", async ({
   await expect(page.getByRole("cell", { name: "Nora (you)" })).toBeVisible();
   expect(problems).toEqual([]);
 
+  await openMenu(page);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   expect((await page.request.get("/api/v1/me")).status()).toBe(401);

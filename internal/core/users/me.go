@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"time"
 
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/teams"
@@ -12,6 +13,7 @@ import (
 type MeApi struct {
 	Welcome  teams.Welcome
 	Database *db.Database
+	Zone     *time.Location
 }
 
 func (h MeApi) MeApiGet(ctx context.Context, _ api.MeApiGetRequestObject) (api.MeApiGetResponseObject, error) {
@@ -26,6 +28,7 @@ func (h MeApi) MeApiGet(ctx context.Context, _ api.MeApiGetRequestObject) (api.M
 		Id: actor.UserID, Email: actor.Email, Name: actor.Name, IsAdmin: actor.IsAdmin(),
 		MayMakeTeam: h.Welcome.MayCreate(actor.IsAdmin()),
 		SharedTeam:  h.Welcome.Shared(),
+		TimeZone:    h.Zone.String(),
 		Teams:       make([]api.MyTeam, len(memberships)),
 	}
 	for i, team := range memberships {

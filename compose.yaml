@@ -55,6 +55,8 @@ services:
       SMTP_TLS: ${SMTP_TLS:-}
     volumes:
       - files:/files
+    # For Excel files while the app makes them. This is memory, so it has a limit.
+    tmpfs: ["/tmp:size=256m,mode=1777"]
     networks: [web, database]
     stop_grace_period: 30s
     healthcheck:

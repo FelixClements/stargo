@@ -227,22 +227,6 @@ func Delete(ctx context.Context, tx db.Tx, teamID uuid.UUID) error {
 	return nil
 }
 
-// Other is a team next to the shared one. An administrator sees no more of it than this.
-type Other = queries.ListOtherTeamsRow
-
-func Others(ctx context.Context, tx db.Tx, search string, limit, offset int32) ([]Other, int32, error) {
-	q := queries.New(tx)
-	count, err := q.CountOtherTeams(ctx, search)
-	if err != nil {
-		return nil, 0, fmt.Errorf("count teams: %w", err)
-	}
-	found, err := q.ListOtherTeams(ctx, queries.ListOtherTeamsParams{Search: search, MaxRows: limit, SkipRows: offset})
-	if err != nil {
-		return nil, 0, fmt.Errorf("list teams: %w", err)
-	}
-	return found, int32(count), nil
-}
-
 // Colleague is a person in a team, for the list of members.
 type Colleague = queries.ListMembersRow
 

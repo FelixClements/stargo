@@ -1,9 +1,10 @@
 import { type ChangeEvent, useId } from "react";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { Schemas } from "@/core/client";
-import { ErrorMessage } from "@/core/error-message";
+import { ConfirmButton } from "@/core/dialog";
+import { Empty, ErrorMessage } from "@/core/error-message";
+import { formatNumber } from "@/core/format";
 import { useChange } from "@/core/queries";
 
 const maxBytes = 25 * 1024 * 1024; // MaxBytes in internal/core/files
@@ -29,8 +30,8 @@ export function Files(props: {
       throw new Error("This file is too large. A file can be 25 MB.");
     }
     await props.add(file);
-  });
-  const remove = useChange(props.remove);
+  }, "File added.");
+  const remove = useChange(props.remove, "File deleted.");
 
   function choose(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -42,7 +43,7 @@ export function Files(props: {
 
   return (
     <div className="space-y-4">
-      {props.files.length === 0 && <p className="text-muted-foreground">There are no files yet.</p>}
+      {props.files.length === 0 && <Empty>There are no files yet.</Empty>}
       <ul aria-label="Files" className="divide-y">
         {props.files.map((file) => (
           <li key={file.id} className="flex items-center gap-3 py-3">
@@ -54,15 +55,15 @@ export function Files(props: {
             </a>
             <span className="text-muted-foreground text-sm">{sizeOf(file.size)}</span>
             {props.mayChange && (
-              <Button
-                variant="outline"
+              <ConfirmButton
                 size="sm"
                 aria-label={`Delete ${file.name}`}
+                question={`Delete “${file.name}”?`}
                 disabled={remove.isPending}
-                onClick={() => window.confirm(`Delete "${file.name}"?`) && remove.mutate(file.id)}
+                act={() => remove.mutate(file.id)}
               >
                 Delete
-              </Button>
+              </ConfirmButton>
             )}
           </li>
         ))}
@@ -82,7 +83,7 @@ export function Files(props: {
 /** Such as 340 KB or 2.5 MB. */
 export function sizeOf(bytes: number) {
   const kilobytes = Math.max(1, Math.round(bytes / 1024));
-  return kilobytes < 1000 ? `${kilobytes} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+  return kilobytes < 1000 ? `${kilobytes} KB` : `${formatNumber(Math.round(bytes / 1024 / 102.4) / 10)} MB`;
 }
 
 /** Saves the answer of `api.GET(…, { parseAs: "blob" })` as a file on the computer of this person. @public */

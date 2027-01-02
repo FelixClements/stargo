@@ -31,6 +31,10 @@
       {
         "name": "sessionStorage",
         "message": "Keep data on the server."
+      },
+      {
+        "name": "Intl",
+        "message": "Use web/src/core/format.ts, so the whole app has one language and time zone."
       }
     ],
     "typescript/no-explicit-any": "error",
@@ -100,14 +104,28 @@
         "object": "self",
         "property": "sessionStorage",
         "message": "Keep data on the server."
+      },
+      {
+        "property": "toLocaleString",
+        "message": "Use web/src/core/format.ts, so the whole app has one language and time zone."
+      },
+      {
+        "property": "toLocaleDateString",
+        "message": "Use web/src/core/format.ts, so the whole app has one language and time zone."
+      },
+      {
+        "property": "toLocaleTimeString",
+        "message": "Use web/src/core/format.ts, so the whole app has one language and time zone."
       }
     ],
-    "jsx-a11y/control-has-associated-label": "error"
+    "jsx-a11y/control-has-associated-label": "error",
+    "no-alert": "error"
   },
   "overrides": [
     {
       "files": [
-        "src/core/client.ts"
+        "src/core/client.ts",
+        "src/core/format.ts"
       ],
       "rules": {
         "no-restricted-globals": "off",
@@ -141,6 +159,13 @@
         "no-restricted-imports": [
           "error",
           {
+            "paths": [
+              {
+                "name": "@tanstack/react-query",
+                "importNames": ["keepPreviousData"],
+                "message": "This would show the rows of another team for a moment. Use keepRowsOf(teamId) of web/src/core/queries.ts."
+              }
+            ],
             "patterns": [
               {
                 "group": ["../*", "@/routes/**"],

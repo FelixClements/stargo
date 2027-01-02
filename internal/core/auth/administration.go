@@ -180,29 +180,3 @@ func (a *Auth) UsersApiEndSessions(ctx context.Context, request api.UsersApiEndS
 	slog.InfoContext(ctx, "administrator ended the sessions of a user", "admin_id", users.Current(ctx).UserID, "user_id", request.Id)
 	return api.UsersApiEndSessions204Response{}, nil
 }
-
-func (a *Auth) OtherTeamsApiList(ctx context.Context, request api.OtherTeamsApiListRequestObject) (api.OtherTeamsApiListResponseObject, error) {
-	search, limit, offset := page(request.Params.Search, request.Params.Page, request.Params.PageSize)
-	return db.InCore(ctx, a.database, func(tx db.Tx) (api.OtherTeamsApiList200JSONResponse, error) {
-		found, count, err := teams.Others(ctx, tx, search, limit, offset)
-		answer := api.OtherTeamsApiList200JSONResponse{Teams: make([]api.TeamSummary, len(found)), Count: count}
-		for i, team := range found {
-			answer.Teams[i] = api.TeamSummary{Id: team.ID, Name: team.Name, People: team.People, CreatedAt: team.CreatedAt}
-		}
-		return answer, err
-	})
-}
-
-func (a *Auth) OtherTeamsApiDelete(ctx context.Context, request api.OtherTeamsApiDeleteRequestObject) (api.OtherTeamsApiDeleteResponseObject, error) {
-	err := a.administer(ctx, func(tx db.Tx) error {
-		if err := teams.Lock(ctx, tx, request.Id); err != nil {
-			return err
-		}
-		return teams.Delete(ctx, tx, request.Id)
-	})
-	if err != nil {
-		return nil, err
-	}
-	slog.InfoContext(ctx, "administrator deleted a team", "admin_id", users.Current(ctx).UserID, "team_id", request.Id)
-	return api.OtherTeamsApiDelete204Response{}, nil
-}

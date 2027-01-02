@@ -17,7 +17,6 @@ import { Route as LinkRouteImport } from './routes/link'
 import { Route as NewAccountRouteImport } from './routes/new-account'
 import { Route as NewAddressRouteImport } from './routes/new-address'
 import { Route as SignInRouteImport } from './routes/sign-in'
-import { Route as TeamsRouteImport } from './routes/teams'
 import { Route as TTeamIdRouteImport } from './routes/t/$teamId'
 import { Route as UsersIndexRouteImport } from './routes/users.index'
 import { Route as UsersUserIdRouteImport } from './routes/users.$userId'
@@ -65,11 +64,6 @@ const NewAddressRoute = NewAddressRouteImport.update({
 const SignInRoute = SignInRouteImport.update({
   id: '/sign-in',
   path: '/sign-in',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const TeamsRoute = TeamsRouteImport.update({
-  id: '/teams',
-  path: '/teams',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TTeamIdRoute = TTeamIdRouteImport.update({
@@ -122,7 +116,6 @@ export interface FileRoutesByFullPath {
   '/new-account': typeof NewAccountRoute
   '/new-address': typeof NewAddressRoute
   '/sign-in': typeof SignInRoute
-  '/teams': typeof TeamsRoute
   '/t/$teamId': typeof TTeamIdRouteWithChildren
   '/users/$userId': typeof UsersUserIdRoute
   '/users/': typeof UsersIndexRoute
@@ -141,7 +134,6 @@ export interface FileRoutesByTo {
   '/new-account': typeof NewAccountRoute
   '/new-address': typeof NewAddressRoute
   '/sign-in': typeof SignInRoute
-  '/teams': typeof TeamsRoute
   '/users/$userId': typeof UsersUserIdRoute
   '/users': typeof UsersIndexRoute
   '/t/$teamId/history': typeof TTeamIdHistoryRoute
@@ -160,7 +152,6 @@ export interface FileRoutesById {
   '/new-account': typeof NewAccountRoute
   '/new-address': typeof NewAddressRoute
   '/sign-in': typeof SignInRoute
-  '/teams': typeof TeamsRoute
   '/t/$teamId': typeof TTeamIdRouteWithChildren
   '/users/$userId': typeof UsersUserIdRoute
   '/users/': typeof UsersIndexRoute
@@ -181,7 +172,6 @@ export interface FileRouteTypes {
     | '/new-account'
     | '/new-address'
     | '/sign-in'
-    | '/teams'
     | '/t/$teamId'
     | '/users/$userId'
     | '/users/'
@@ -200,7 +190,6 @@ export interface FileRouteTypes {
     | '/new-account'
     | '/new-address'
     | '/sign-in'
-    | '/teams'
     | '/users/$userId'
     | '/users'
     | '/t/$teamId/history'
@@ -218,7 +207,6 @@ export interface FileRouteTypes {
     | '/new-account'
     | '/new-address'
     | '/sign-in'
-    | '/teams'
     | '/t/$teamId'
     | '/users/$userId'
     | '/users/'
@@ -238,7 +226,6 @@ export interface RootRouteChildren {
   NewAccountRoute: typeof NewAccountRoute
   NewAddressRoute: typeof NewAddressRoute
   SignInRoute: typeof SignInRoute
-  TeamsRoute: typeof TeamsRoute
   TTeamIdRoute: typeof TTeamIdRouteWithChildren
   UsersUserIdRoute: typeof UsersUserIdRoute
   UsersIndexRoute: typeof UsersIndexRoute
@@ -300,13 +287,6 @@ declare module '@tanstack/react-router' {
       path: '/sign-in'
       fullPath: '/sign-in'
       preLoaderRoute: typeof SignInRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/teams': {
-      id: '/teams'
-      path: '/teams'
-      fullPath: '/teams'
-      preLoaderRoute: typeof TeamsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/t/$teamId': {
@@ -396,7 +376,6 @@ const rootRouteChildren: RootRouteChildren = {
   NewAccountRoute: NewAccountRoute,
   NewAddressRoute: NewAddressRoute,
   SignInRoute: SignInRoute,
-  TeamsRoute: TeamsRoute,
   TTeamIdRoute: TTeamIdRouteWithChildren,
   UsersUserIdRoute: UsersUserIdRoute,
   UsersIndexRoute: UsersIndexRoute,

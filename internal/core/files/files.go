@@ -5,7 +5,7 @@
 // file goes together with its record. See item_files in the example. The feature also decides who may
 // see or change a file: that is never more than for the record itself.
 //
-//	file, err := h.Files.Add(ctx, member, name, body, func(tx db.Tx, file files.File) error { ... })
+//	file, err := h.Files.Add(ctx, member, name, body, mayChange, link)
 package files
 
 import (
@@ -56,9 +56,13 @@ var (
 	errGone     = problem.New(http.StatusNotFound, "file_gone", "The content of this file is not on the server any more.")
 )
 
-// uploads stops somebody who fills the disk by adding and deleting files again and again. What is
-// deleted takes space until Clean removes it, and does not count for the team.
-var uploads = limits.Limit{Name: "files", Max: 300, Per: 24 * time.Hour}
+// These stop somebody who fills the disk by adding and deleting files again and again. What is
+// deleted takes space until Clean removes it, and does not count for the space of the team.
+var (
+	uploads           = limits.Limit{Name: "files", Max: 300, Per: 24 * time.Hour}
+	megabytesOfPerson = limits.Limit{Name: "megabytes of a person", Max: 1000, Per: 24 * time.Hour}
+	megabytesOfTeam   = limits.Limit{Name: "megabytes of a team", Max: 3000, Per: 24 * time.Hour}
+)
 
 type Config struct {
 	Folder  string
@@ -103,25 +107,43 @@ func Open(config Config, database *db.Database) (*Store, error) {
 // File is what the app knows about a file.
 type File = queries.File
 
-// Add saves a file of a request. link connects it to a record, and refuses somebody who may not change
-// that record. When it fails, there is no file.
-func (s *Store) Add(ctx context.Context, member teams.Member, name string, content io.Reader, link func(tx db.Tx, file File) error) (File, error) {
+// Add saves a file of a request. mayChange refuses somebody who may not change the record: before
+// anything comes in, and again when it is there. link connects the file to the record. When something
+// fails, there is no file.
+func (s *Store) Add(ctx context.Context, member teams.Member, name string, content io.Reader, mayChange func(tx db.Tx) error, link func(tx db.Tx, file File) error) (File, error) {
 	name = cleanName(name)
 	kind, known := types[strings.ToLower(filepath.Ext(name))]
 	if !known {
 		return File{}, errType
 	}
-	if err := limits.Count(ctx, s.database, uploads.By(member.UserID.String())); err != nil {
+	check := func(tx db.Tx, size int64) error {
+		if err := mayChange(tx); err != nil {
+			return err
+		}
+		return s.checkSpace(ctx, tx, member, size)
+	}
+	_, err := db.InTx(ctx, member.Team, func(tx db.Tx) (struct{}, error) { return struct{}{}, check(tx, 1) })
+	if err != nil {
+		return File{}, err
+	}
+	person, team := member.UserID.String(), member.Team.ID().String()
+	if err := limits.Count(ctx, s.database, uploads.By(person)); err != nil {
 		return File{}, err
 	}
 	id := db.NewID()
-	size, err := s.receive(ctx, member, id, kind, content)
+	size, err := s.receive(id, kind, content)
 	if err != nil {
+		return File{}, err
+	}
+	ofPerson, ofTeam := megabytesOfPerson.By(person), megabytesOfTeam.By(team)
+	ofPerson.Times, ofTeam.Times = int32(size>>20)+1, int32(size>>20)+1
+	if err := limits.Count(ctx, s.database, ofPerson, ofTeam); err != nil {
+		s.remove(id.String())
 		return File{}, err
 	}
 	refused := true
 	file, err := db.InTx(ctx, member.Team, func(tx db.Tx) (File, error) {
-		if err := s.checkSpace(ctx, tx, member, size); err != nil {
+		if err := check(tx, size); err != nil {
 			return File{}, err
 		}
 		file, err := queries.New(tx).SaveFile(ctx, queries.SaveFileParams{ID: id, Name: name, Type: kind, Size: size, Now: db.Now()})
@@ -141,11 +163,7 @@ func (s *Store) Add(ctx context.Context, member teams.Member, name string, conte
 }
 
 // receive looks at the start of the file before it saves anything.
-func (s *Store) receive(ctx context.Context, member teams.Member, id uuid.UUID, kind string, content io.Reader) (int64, error) {
-	_, err := db.InTx(ctx, member.Team, func(tx db.Tx) (struct{}, error) { return struct{}{}, s.checkSpace(ctx, tx, member, 1) })
-	if err != nil {
-		return 0, err
-	}
+func (s *Store) receive(id uuid.UUID, kind string, content io.Reader) (int64, error) {
 	start := make([]byte, 64<<10)
 	n, err := io.ReadFull(content, start)
 	if errors.Is(err, io.EOF) {
@@ -242,10 +260,13 @@ func (s *Store) remove(name string) {
 	_ = s.folder.Remove(name)
 }
 
-// keepAtLeast is longer than the time between two backups. So every file that was in use has been in one.
-const keepAtLeast = 48 * time.Hour
+// keepUnused is longer than the time between two backups. So each file of a backup is in a backup, and
+// somebody who restored the wrong one can go back to the data of before.
+const keepUnused = 48 * time.Hour
 
-// Clean removes content that no team uses: the record is gone, or something failed halfway.
+// Clean removes content that no team uses: the record is gone, or something failed halfway. It first
+// gives the content another name, ending with ".gone", and removes it two days later. When the database
+// knows the file again, because somebody restored a backup, it gets its own name back.
 func (s *Store) Clean(ctx context.Context) error {
 	folder, err := s.folder.Open(".")
 	if err != nil {
@@ -256,29 +277,43 @@ func (s *Store) Clean(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("read folder for files: %w", err)
 	}
-	old := map[uuid.UUID]string{}
+	ages := map[string]time.Duration{}
+	var ids []uuid.UUID
 	for _, entry := range entries {
-		id, err := uuid.Parse(strings.TrimSuffix(entry.Name(), ".part"))
+		name, _, _ := strings.Cut(entry.Name(), ".")
+		id, err := uuid.Parse(name)
 		if err != nil {
 			continue // not of this app
 		}
-		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > keepAtLeast {
-			old[id] = entry.Name()
+		if info, err := entry.Info(); err == nil {
+			ages[entry.Name()] = time.Since(info.ModTime())
+			ids = append(ids, id)
 		}
 	}
-	ids := make([]uuid.UUID, 0, len(old))
-	for id := range old {
-		ids = append(ids, id)
-	}
-	inUse, err := db.InCore(ctx, s.database, func(tx db.Tx) ([]uuid.UUID, error) { return queries.New(tx).FilesInUse(ctx, ids) })
+	found, err := db.InCore(ctx, s.database, func(tx db.Tx) ([]uuid.UUID, error) { return queries.New(tx).FilesInUse(ctx, ids) })
 	if err != nil {
 		return fmt.Errorf("find files in use: %w", err)
 	}
-	for _, id := range inUse {
-		delete(old, id)
+	inUse := map[string]bool{}
+	for _, id := range found {
+		inUse[id.String()] = true
 	}
-	for _, name := range old {
-		s.remove(name)
+	var problems []error
+	for file, age := range ages {
+		name, end, _ := strings.Cut(file, ".")
+		switch {
+		case end == "gone" && inUse[name]:
+			problems = append(problems, s.folder.Rename(file, name))
+		case end != "" && age > keepUnused:
+			problems = append(problems, s.folder.Remove(file))
+		case end == "" && !inUse[name] && age > time.Hour: // not one that comes in at this moment
+			// From now on, the time of the file tells how long it is unused.
+			err := s.folder.Chtimes(file, time.Time{}, time.Now())
+			if err == nil {
+				err = s.folder.Rename(file, name+".gone")
+			}
+			problems = append(problems, err)
+		}
 	}
-	return nil
+	return errors.Join(problems...)
 }

@@ -4,10 +4,11 @@ import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { type Appearance, api, appearance, type Schemas, setAppearance, unwrap } from "@/core/client";
-import { ErrorMessage } from "@/core/error-message";
-import { Field, onSubmit } from "@/core/field";
+import { ErrorMessage, Waiting } from "@/core/error-message";
+import { Field, Form } from "@/core/form";
+import { formatTime } from "@/core/format";
 import { accountQuery, signInQuery, useChange } from "@/core/queries";
-import { Section, TypeToConfirm } from "@/core/section";
+import { Section, Title, TypeToConfirm } from "@/core/section";
 import { roleNames } from "@/core/team/roles";
 import { Proven } from "./proof";
 import { newPassword } from "./new-password";
@@ -18,12 +19,12 @@ export function AccountPage() {
   const account = useQuery(accountQuery);
   const options = useQuery(signInQuery);
   if (!account.data || !options.data) {
-    return account.error || options.error ? <ErrorMessage error={account.error ?? options.error} /> : <p>Loading…</p>;
+    return <Waiting on={account.data ? options : account} />;
   }
   const hasPassword = options.data.email && account.data.hasPassword;
   return (
     <>
-      <h1 className="text-2xl font-semibold">Your account</h1>
+      <Title name="Your account" />
       <Section title="Name">
         {hasPassword ? (
           <Rename name={account.data.name} />
@@ -62,16 +63,15 @@ export function AccountPage() {
 }
 
 function Rename({ name }: { name: string }) {
-  const rename = useChange((to: string) => unwrap(api.PUT("/api/v1/account/name", { body: { name: to } })));
   return (
-    <form onSubmit={onSubmit((read) => rename.mutate(read("name")))} className="space-y-4">
+    <Form
+      button="Save name"
+      look="outline"
+      send={(read) => unwrap(api.PUT("/api/v1/account/name", { body: { name: read("name") } }))}
+      done="Name saved."
+    >
       <Field label="Your name" name="name" autoComplete="name" maxLength={100} defaultValue={name} required />
-      <ErrorMessage error={rename.error} />
-      <Button type="submit" variant="outline" disabled={rename.isPending}>
-        Save name
-      </Button>
-      {rename.isSuccess && <output className="block">Saved.</output>}
-    </form>
+    </Form>
   );
 }
 
@@ -118,26 +118,18 @@ function Teams({ teams }: { teams: Account["teams"] }) {
 }
 
 function Sessions({ sessions }: { sessions: Account["sessions"] }) {
-  const end = useChange((id: string) => unwrap(api.DELETE("/api/v1/account/sessions/{id}", { params: { path: { id } } })));
-  const endOthers = useChange(() => unwrap(api.DELETE("/api/v1/account/sessions")));
+  const endOthers = useChange(() => unwrap(api.DELETE("/api/v1/account/sessions")), "Signed out everywhere else.");
   return (
     <>
-      <ErrorMessage error={end.error ?? endOthers.error} />
+      <ErrorMessage error={endOthers.error} />
       <ul className="divide-y">
         {sessions.map(({ id, device, seenAt, isCurrent }) => (
-          <li key={id} className="flex flex-wrap items-center justify-between gap-2 py-3">
-            <div>
-              <p className="font-medium">
-                {device || "Unknown device"}
-                {isCurrent && " (this one)"}
-              </p>
-              <p className="text-muted-foreground text-sm">Last used {new Date(seenAt).toLocaleString()}</p>
-            </div>
-            {!isCurrent && (
-              <Button variant="outline" size="sm" aria-label={`Sign out ${device || "unknown device"}`} disabled={end.isPending} onClick={() => end.mutate(id)}>
-                Sign out
-              </Button>
-            )}
+          <li key={id} className="py-3">
+            <p className="font-medium">
+              {device || "Unknown device"}
+              {isCurrent && " (this one)"}
+            </p>
+            <p className="text-muted-foreground text-sm">Last used {formatTime(seenAt)}</p>
           </li>
         ))}
       </ul>
@@ -151,44 +143,42 @@ function Sessions({ sessions }: { sessions: Account["sessions"] }) {
 }
 
 function Address({ now }: { now: string }) {
-  const change = useChange((email: string) => unwrap(api.POST("/api/v1/account/address", { body: { email } })));
-  if (change.isSuccess) {
+  const [asked, setAsked] = useState("");
+  if (asked) {
     return (
       <output className="block wrap-anywhere">
-        We sent an email to <strong>{change.variables}</strong>. Open the link in it within an hour, in this browser. Until then, nothing changes.
+        We sent an email to <strong>{asked}</strong>. Open the link in it within an hour, in this browser. Until then, nothing changes.
       </output>
     );
   }
   return (
-    <form onSubmit={onSubmit((read) => change.mutate(read("email")))} className="space-y-4">
+    <Form
+      button="Send link"
+      look="outline"
+      send={async (read) => {
+        await unwrap(api.POST("/api/v1/account/address", { body: { email: read("email") } }));
+        setAsked(read("email"));
+      }}
+    >
       <p className="wrap-anywhere">
         Your address is {now}. For another one, we first send a link to it.
       </p>
       <Field label="New email address" name="email" type="email" autoComplete="email" maxLength={254} required />
-      <ErrorMessage error={change.error} />
-      <Button type="submit" variant="outline" disabled={change.isPending}>
-        Send link
-      </Button>
-    </form>
+    </Form>
   );
 }
 
 function Password() {
-  const change = useChange((password: string) => unwrap(api.PUT("/api/v1/account/password", { body: { password } })));
   return (
-    <form
-      onSubmit={onSubmit((read, form) => change.mutate(read("password"), { onSuccess: () => form.reset() }))}
-      className="space-y-4"
+    <Form
+      button="Save password"
+      look="outline"
+      send={(read) => unwrap(api.PUT("/api/v1/account/password", { body: { password: read("password") } }))}
+      done="Password saved. You are signed out everywhere else."
     >
       <Field label="New password" {...newPassword} />
-      <ErrorMessage error={change.error} />
-      <Button type="submit" variant="outline" disabled={change.isPending}>
-        Save password
-      </Button>
-      <output className="text-muted-foreground block text-sm">
-        {change.isSuccess ? "Saved. You are signed out everywhere else." : "This also signs you out everywhere else."}
-      </output>
-    </form>
+      <p className="text-muted-foreground text-sm">This also signs you out everywhere else.</p>
+    </Form>
   );
 }
 

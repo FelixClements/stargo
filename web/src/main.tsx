@@ -18,7 +18,7 @@ declare module "@tanstack/react-router" {
   }
 
   interface StaticDataRouteOption {
-    /** Adds the page to the menu. */
+    /** Adds the page to the menu. Those of core come last, from 10000. */
     nav?: { label: string; order: number; adminOnly?: boolean; managersOnly?: boolean };
     /** The page is for people who are not signed in. */
     public?: true;
