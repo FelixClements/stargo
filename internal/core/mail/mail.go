@@ -3,23 +3,24 @@ package mail
 
 import (
 	"context"
-	"crypto/tls"
+	"crypto/rand"
 	"fmt"
 	"log/slog"
-	"mime"
-	"mime/quotedprintable"
-	"net"
 	netmail "net/mail"
-	"net/smtp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
+
+	gomail "github.com/wneessen/go-mail"
 
 	"example.com/myapp/internal/core/config"
 )
 
 type Config struct {
-	Host, Port, User, Password, From string
+	Host, User, Password, From string
+
+	Port int
 	// TLS is "starttls", "implicit" or "none". Use "none" only for a mail catcher.
 	TLS string
 }
@@ -29,14 +30,15 @@ func LoadConfig(env *config.Env) Config {
 	if settings.Host == "" {
 		return settings
 	}
-	settings.Port = env.Optional("SMTP_PORT", "587")
+	port, err := strconv.ParseUint(env.Optional("SMTP_PORT", "587"), 10, 16)
+	if err != nil {
+		env.Fail("SMTP_PORT", "is not the number of a port")
+	}
+	settings.Port = int(port)
 	settings.User = env.Optional("SMTP_USER", "")
 	settings.Password = env.Optional("SMTP_PASSWORD", "")
 	settings.From = env.Required("SMTP_FROM")
-	settings.TLS = env.Optional("SMTP_TLS", "starttls")
-	if settings.TLS != "starttls" && settings.TLS != "implicit" && settings.TLS != "none" {
-		env.Fail("SMTP_TLS", "must be starttls, implicit or none")
-	}
+	settings.TLS = env.OneOf("SMTP_TLS", "starttls", "implicit", "none")
 	if _, err := netmail.ParseAddress(settings.From); settings.From != "" && err != nil {
 		env.Fail("SMTP_FROM", "is not a valid email address")
 	}
@@ -97,79 +99,48 @@ func (m *Mailer) Send(ctx context.Context, to string, content Message) error {
 		slog.WarnContext(ctx, "email not sent: SMTP_HOST is not set")
 		return nil
 	}
-	recipient, err := netmail.ParseAddress(to)
+	message, err := m.message(to, content)
 	if err != nil {
-		return fmt.Errorf("recipient address: %w", err)
+		return err
 	}
-	sender, err := netmail.ParseAddress(m.config.From)
+	client, err := gomail.NewClient(m.config.Host, m.config.options()...)
 	if err != nil {
-		return fmt.Errorf("sender address: %w", err)
+		return fmt.Errorf("mail settings: %w", err)
 	}
-
-	client, err := m.connect(ctx)
-	if err != nil {
-		return fmt.Errorf("connect to mail server: %w", err)
-	}
-	defer client.Close()
-	if err := client.Mail(sender.Address); err != nil {
-		return fmt.Errorf("mail server refused sender: %w", err)
-	}
-	if err := client.Rcpt(recipient.Address); err != nil {
-		return fmt.Errorf("mail server refused recipient: %w", err)
-	}
-	message, err := client.Data()
-	if err != nil {
-		return fmt.Errorf("start message: %w", err)
-	}
-	// Address.String and QEncoding also make line breaks harmless, so user input cannot add headers.
-	fmt.Fprintf(message, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMIME-Version: 1.0\r\n"+
-		"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
-		sender, recipient, mime.QEncoding.Encode("utf-8", oneLine(string(content.Subject))), time.Now().UTC().Format(time.RFC1123Z))
-	text := quotedprintable.NewWriter(message)
-	if _, err := text.Write([]byte(content.body(m.publicURL))); err != nil {
-		return fmt.Errorf("write message: %w", err)
-	}
-	if err := text.Close(); err != nil {
-		return fmt.Errorf("write message: %w", err)
-	}
-	if err := message.Close(); err != nil {
-		return fmt.Errorf("mail server refused message: %w", err)
-	}
-	return client.Quit()
+	return client.DialAndSendWithContext(ctx, message)
 }
 
-func (m *Mailer) connect(ctx context.Context) (*smtp.Client, error) {
-	address := net.JoinHostPort(m.config.Host, m.config.Port)
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
-	conn, err := dialer.DialContext(ctx, "tcp", address)
-	if err != nil {
-		return nil, err
+// message makes line breaks harmless, so user input cannot add headers.
+func (m *Mailer) message(to string, content Message) (*gomail.Msg, error) {
+	message := gomail.NewMsg(gomail.WithNoDefaultUserAgent())
+	if err := message.From(m.config.From); err != nil {
+		return nil, fmt.Errorf("sender address: %w", err)
 	}
-	if err := conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
-		return nil, err
+	if err := message.To(to); err != nil {
+		return nil, fmt.Errorf("recipient address: %w", err)
 	}
-	tlsConfig := &tls.Config{ServerName: m.config.Host, MinVersion: tls.VersionTLS12}
-	if m.config.TLS == "implicit" {
-		conn = tls.Client(conn, tlsConfig)
-	}
-	client, err := smtp.NewClient(conn, m.config.Host)
-	if err != nil {
-		conn.Close()
-		return nil, err
-	}
-	if m.config.TLS == "starttls" {
-		if err := client.StartTLS(tlsConfig); err != nil {
-			client.Close()
-			return nil, err
-		}
-	}
-	if m.config.User != "" {
-		if err := client.Auth(smtp.PlainAuth("", m.config.User, m.config.Password, m.config.Host)); err != nil {
-			client.Close()
-			return nil, err
-		}
-	}
-	return client, nil
+	// Without this, the name of the server is in every email.
+	_, domain, _ := strings.Cut(message.GetFrom()[0].Address, "@")
+	message.SetMessageIDWithValue(rand.Text() + "@" + domain)
+	message.Subject(string(content.Subject))
+	message.SetBodyString(gomail.TypeTextPlain, content.body(m.publicURL))
+	return message, nil
 }
 
-func oneLine(s string) string { return strings.NewReplacer("\r", " ", "\n", " ").Replace(s) }
+func (c Config) options() []gomail.Option {
+	options := []gomail.Option{gomail.WithPort(c.Port), gomail.WithTimeout(30 * time.Second), gomail.WithHELO("localhost")}
+	switch c.TLS {
+	case "implicit":
+		options = append(options, gomail.WithSSL())
+	case "none":
+		options = append(options, gomail.WithTLSPolicy(gomail.NoTLS))
+	default:
+		options = append(options, gomail.WithTLSPolicy(gomail.TLSMandatory))
+	}
+	if c.User != "" {
+		// It picks the safest way that the server knows, and sends no readable password without TLS.
+		options = append(options, gomail.WithSMTPAuth(gomail.SMTPAuthAutoDiscover),
+			gomail.WithUsername(c.User), gomail.WithPassword(c.Password))
+	}
+	return options
+}

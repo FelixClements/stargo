@@ -28,7 +28,19 @@ func TestLayout(t *testing.T) {
 	if want := "One.\n\nTwo.\n\nhttps://app.example.com/x\n\n-- \nSent by https://app.example.com\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
-	if strings.Contains(oneLine("a\r\nBcc: b"), "\n") {
-		t.Error("a subject can add a header")
+}
+
+func TestSubjectAddsNoHeader(t *testing.T) {
+	mailer := New(Config{From: "App <app@example.com>"}, "https://app.example.com")
+	message, err := mailer.message("a@example.com", Message{Subject: "a\r\nBcc: b@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sent strings.Builder
+	if _, err := message.WriteTo(&sent); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sent.String(), "\nBcc:") || !strings.Contains(sent.String(), "\nSubject: =?UTF-8?q?a=0D=0ABcc:") {
+		t.Errorf("a subject can add a header: %s", sent.String())
 	}
 }

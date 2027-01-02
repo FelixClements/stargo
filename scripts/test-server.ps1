@@ -89,7 +89,6 @@ try {
   Test-That 'an update lets the app use a new table' { Invoke-Server "$work\server.ps1" install }
   Test-That 'app role sees one team at a time' { Test-OneTeam }
   Test-That 'app role cannot change the schema' { Invoke-Sql 'CREATE TABLE x (y int)'; $LASTEXITCODE -ne 0 }
-  Test-That 'admin command works' { (& "$app\app.exe" admin revoke-sessions e@example.com) -like 'Ended 0 sessions*' }
   Test-That 'the first administrator gets a link' { "$(& "$app\app.exe" admin create first@example.com)" -like '*https://app.example.com/link#*' }
 
   Stop-Process -Name app -Force

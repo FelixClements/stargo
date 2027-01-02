@@ -33,11 +33,8 @@ func newMailbox(t *testing.T) *Mailbox {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { listener.Close() })
-	host, port, err := net.SplitHostPort(listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	box := &Mailbox{t: t, config: mail.Config{Host: host, Port: port, From: "app@example.com", TLS: "none"}}
+	port := listener.Addr().(*net.TCPAddr).Port
+	box := &Mailbox{t: t, config: mail.Config{Host: "127.0.0.1", Port: port, From: "app@example.com", TLS: "none"}}
 	go func() {
 		for {
 			conn, err := listener.Accept()

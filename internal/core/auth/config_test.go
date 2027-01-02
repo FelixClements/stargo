@@ -3,7 +3,6 @@ package auth
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/mail"
@@ -25,7 +24,6 @@ func TestLoadConfig(t *testing.T) {
 		"invited people in one team":   {"SMTP_HOST=mail NEW_USERS=shared-team", ""},
 		"a method that does not exist": {"SMTP_HOST=mail SIGN_IN=none", "SIGN_IN must be one of: email, sso, both"},
 		"a typing mistake":             {"SMTP_HOST=mail SIGN_UP=opne", "SIGN_UP must be one of: invite, open"},
-		"a very short session":         {"SMTP_HOST=mail SESSION_LIFETIME=1s", "SESSION_LIFETIME must be"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("SMTP_FROM", "app@example.com")
@@ -39,7 +37,7 @@ func TestLoadConfig(t *testing.T) {
 			if (err == nil) != (test.problem == "") || err != nil && !strings.Contains(err.Error(), test.problem) {
 				t.Errorf("got error %v, want one about %q", err, test.problem)
 			}
-			if name == "nothing chosen" && (!got.Email || got.SSO || got.SignUp || got.EmailSession != 30*24*time.Hour || got.SSOSession != 12*time.Hour) {
+			if name == "nothing chosen" && (!got.Email || got.SSO || got.SignUp) {
 				t.Errorf("got %+v, want only email, by invitation", got)
 			}
 		})

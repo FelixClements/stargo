@@ -28,7 +28,7 @@ type Auth struct {
 	welcome  teams.Welcome
 	database *db.Database
 	queue    *jobs.Queue
-	sso      sso
+	sso      *sso
 }
 
 func New(app config.Config, config Config, welcome teams.Welcome, database *db.Database, queue *jobs.Queue) *Auth {
@@ -116,9 +116,7 @@ func (a *Auth) newSession(ctx context.Context, tx db.Tx, from visitor, userID uu
 }
 
 func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
-	_, err := db.InCore(r.Context(), a.database, func(tx db.Tx) (struct{}, error) {
-		return struct{}{}, deleteSession(r.Context(), tx, a.visitor(r).session)
-	})
+	err := db.DoInCore(r.Context(), a.database, func(tx db.Tx) error { return deleteSession(r.Context(), tx, a.visitor(r).session) })
 	if err != nil {
 		a.fail(w, r, http.StatusInternalServerError, "Signing out failed. Try again.", err)
 		return

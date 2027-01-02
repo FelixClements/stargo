@@ -126,12 +126,12 @@ func sendInvitation(ctx context.Context, deps jobs.Deps, args invitationSaved) e
 	token, hash := secret.New()
 	invitation, err := db.InCore(ctx, deps.Database, func(tx db.Tx) (Invitation, error) {
 		_, err := queries.New(tx).SetInvitationToken(ctx, queries.SetInvitationTokenParams{ID: args.InvitationID, TokenHash: hash, Now: db.Now()})
-		if err := db.Found(err, "set secret of invitation"); err != nil {
+		if err := db.FoundOr(err, "set secret of invitation", ErrInvitationGone); err != nil {
 			return Invitation{}, err
 		}
 		return FindInvitation(ctx, tx, token)
 	})
-	if errors.Is(err, db.ErrNotFound) {
+	if errors.Is(err, ErrInvitationGone) {
 		return nil // withdrawn, replaced or too old
 	}
 	if err != nil {
@@ -162,7 +162,7 @@ var ErrInvitationGone = problem.New(http.StatusNotFound, "invitation_gone",
 // FindInvitation does not use it up.
 func FindInvitation(ctx context.Context, tx db.Tx, token string) (Invitation, error) {
 	row, err := queries.New(tx).GetInvitation(ctx, queries.GetInvitationParams{TokenHash: secret.Hash(token), Now: db.Now()})
-	return Invitation{Email: row.Email, Team: row.Team, InvitedBy: row.InvitedBy, Role: teams.Role(row.Role), teamID: row.TeamID}, db.Found(err, "find invitation")
+	return Invitation{Email: row.Email, Team: row.Team, InvitedBy: row.InvitedBy, Role: teams.Role(row.Role), teamID: row.TeamID}, db.FoundOr(err, "find invitation", ErrInvitationGone)
 }
 
 // Accept uses the invitation up and puts the user in the team. Only somebody whose address was
@@ -172,9 +172,6 @@ func Accept(ctx context.Context, tx db.Tx, token string, userID uuid.UUID) (uuid
 		return uuid.Nil, err
 	}
 	invitation, err := FindInvitation(ctx, tx, token)
-	if errors.Is(err, db.ErrNotFound) {
-		return uuid.Nil, ErrInvitationGone
-	}
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -186,16 +183,12 @@ func Accept(ctx context.Context, tx db.Tx, token string, userID uuid.UUID) (uuid
 		return uuid.Nil, problem.New(http.StatusForbidden, "other_address",
 			"This invitation is for "+invitation.Email+". Sign out, and sign in with that address.")
 	}
-	if err := teams.Lock(ctx, tx, invitation.teamID); errors.Is(err, db.ErrNotFound) {
-		return uuid.Nil, ErrInvitationGone
-	} else if err != nil {
+	if err := db.FoundOr(teams.Lock(ctx, tx, invitation.teamID), "accept invitation", ErrInvitationGone); err != nil {
 		return uuid.Nil, err
 	}
 	// In the meantime, somebody may have used, withdrawn or changed it.
 	role, err := queries.New(tx).UseInvitation(ctx, queries.UseInvitationParams{TokenHash: secret.Hash(token), Now: db.Now()})
-	if err := db.Found(err, "use invitation"); errors.Is(err, db.ErrNotFound) {
-		return uuid.Nil, ErrInvitationGone
-	} else if err != nil {
+	if err := db.FoundOr(err, "use invitation", ErrInvitationGone); err != nil {
 		return uuid.Nil, err
 	}
 	current, err := teams.RoleOf(ctx, tx, invitation.teamID, userID)

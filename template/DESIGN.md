@@ -288,7 +288,7 @@ It does not protect against a compromised server or a malicious administrator.
 - Browsers do not keep the pages (`no-store`), so the back button after signing out shows nothing. A tab that still shows somebody else starts again when it comes to the front.
 - `/api/v1/me` tells the frontend who is signed in and in which teams. On a 401, the frontend goes to the sign-in page and returns to the same page afterwards.
 - A session remembers when somebody last showed in it who they are. Important changes need that to be at most 10 minutes ago: see [recent sign-in](#recent-sign-in).
-- The account page shows the user's sessions and can end them. An administrator can end all sessions of a user, also with `app admin revoke-sessions <user>`.
+- The account page shows the user's sessions and can end them. An administrator can end all sessions of a user.
 
 ### Single sign-on
 
@@ -550,7 +550,11 @@ GitHub signs in to the server with a key that can only run the deployment script
 
 ### Size
 
-The template has at most 19,200 lines written by hand, of which the largest part is core. Generated code and the shadcn/ui components do not count. `make check` fails above the limit. After `make setup`, the limit is gone.
+`make check` fails when the app has more than 13,000 lines written by hand. That is what somebody has to read to understand it and change it. Generated code and the shadcn/ui components do not count.
+
+Tests, their helpers and the folder `template/` are counted and shown, but have no limit. Otherwise a test for security would have to compete with the code that it protects.
+
+This is how the limit came about. After everything that could go was gone, the app had 10,933 lines. Files, history, Excel and the screens of step 4 need about 1,100 more, and step 5 about 400. A new feature of `make feature` must still fit, and has about 480. After `make setup`, the limit is gone.
 
 ### Guidance for agents
 

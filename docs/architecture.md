@@ -45,7 +45,7 @@ Postgres checks this for every row, with a policy on each table (row-level secur
 - A new record gets the team and the author by itself: `DEFAULT app_team()` and `DEFAULT app_user()`.
 - References between tables of features include `team_id`, so they cannot point to a record of another team.
 - The app signs in to Postgres with a user that does not own the tables and cannot skip the policies. It refuses to start with another kind of user. Migrations use the owner, which the policies do not limit.
-- Core has transactions of its own (`db.InCore`), for users, sessions and teams. The tables of features are empty in those. The linter keeps features away from them.
+- Core has transactions of its own (`db.InCore` and `db.DoInCore`), for users, sessions and teams. The tables of features are empty in those. The linter keeps features away from them.
 - `internal/core/db/catalog_test.go` reads the structure of the migrated database. It fails when a table lacks one of these protections, or when a view or function goes around them.
 
 In the transaction of a team, `users` and `team_members` have only the people of that team. How they sign in is in other tables, such as `passwords` and `sessions`. In the transaction of a team, those are empty.

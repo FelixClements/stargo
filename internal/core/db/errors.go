@@ -3,15 +3,18 @@ package db
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"example.com/myapp/internal/core/problem"
 )
 
 // ErrNotFound means that the record does not exist, or that this user may not know that it does.
-var ErrNotFound = errors.New("not found")
+var ErrNotFound = problem.New(http.StatusNotFound, "not_found", "Not found")
 
 // VersionConflictError means that someone else changed the record first.
 type VersionConflictError struct{ Current int32 }
@@ -21,12 +24,15 @@ func (e VersionConflictError) Error() string {
 }
 
 // Found turns "no rows" of a query for one record into ErrNotFound, and explains other errors.
-func Found(err error, doing string) error {
+func Found(err error, doing string) error { return FoundOr(err, doing, ErrNotFound) }
+
+// FoundOr is Found with another error for a record that is not there.
+func FoundOr(err error, doing string, missing error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, pgx.ErrNoRows):
-		return ErrNotFound
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, ErrNotFound):
+		return missing
 	}
 	return fmt.Errorf("%s: %w", doing, err)
 }

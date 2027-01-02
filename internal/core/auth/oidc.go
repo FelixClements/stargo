@@ -38,35 +38,29 @@ type sso struct {
 	config      Config
 	redirectURL string
 	client      *http.Client
-	state       *ssoState
-}
 
-type ssoState struct {
-	mu       sync.Mutex
+	mu       sync.Mutex // of provider
 	provider *oidc.Provider
 }
 
-func newSSO(app config.Config, config Config) sso {
-	return sso{
-		config: config, redirectURL: app.PublicURL + "/auth/callback",
-		client: &http.Client{Timeout: 10 * time.Second}, state: &ssoState{},
-	}
+func newSSO(app config.Config, config Config) *sso {
+	return &sso{config: config, redirectURL: app.PublicURL + "/auth/callback", client: &http.Client{Timeout: 10 * time.Second}}
 }
 
-func (s sso) connect(ctx context.Context) (*oidc.Provider, *oauth2.Config, error) {
-	s.state.mu.Lock()
-	defer s.state.mu.Unlock()
-	if s.state.provider == nil {
+func (s *sso) connect(ctx context.Context) (*oidc.Provider, *oauth2.Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.provider == nil {
 		// The provider keeps this context to fetch keys later, so it must outlive the request.
 		provider, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), s.client), s.config.Issuer)
 		if err != nil {
 			return nil, nil, fmt.Errorf("connect to OIDC provider: %w", err)
 		}
-		s.state.provider = provider
+		s.provider = provider
 	}
-	return s.state.provider, &oauth2.Config{
+	return s.provider, &oauth2.Config{
 		ClientID: s.config.ClientID, ClientSecret: s.config.ClientSecret,
-		Endpoint: s.state.provider.Endpoint(), RedirectURL: s.redirectURL, Scopes: s.config.Scopes,
+		Endpoint: s.provider.Endpoint(), RedirectURL: s.redirectURL, Scopes: s.config.Scopes,
 	}, nil
 }
 
@@ -129,17 +123,15 @@ func (a *Auth) start(ctx context.Context, purpose, next string, session []byte) 
 		// Somebody who finds a browser where the provider is still open must not get through.
 		options = append(options, oauth2.SetAuthURLParam("prompt", "login"), oauth2.SetAuthURLParam("max_age", "0"))
 	}
-	_, err = db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {
+	err = db.DoInCore(ctx, a.database, func(tx db.Tx) error {
 		q := queries.New(tx)
 		if purpose == toProve {
 			_, err := q.HoldSession(ctx, session)
-			if err := db.Found(err, "hold session"); errors.Is(err, db.ErrNotFound) {
-				return none{}, errSessionGone
-			} else if err != nil {
-				return none{}, err
+			if err := db.FoundOr(err, "hold session", errSessionGone); err != nil {
+				return err
 			}
 		}
-		return none{}, q.CreateStart(ctx, queries.CreateStartParams{
+		return q.CreateStart(ctx, queries.CreateStartParams{
 			TokenHash: hash, Purpose: purpose, SessionHash: session, Nonce: nonce, Verifier: verifier, Next: next, ExpiresAt: db.Now().Add(startLifetime),
 		})
 	})
@@ -209,7 +201,7 @@ func (a *Auth) signIn(w http.ResponseWriter, r *http.Request, identity users.Ide
 			return nil, err
 		}
 		slog.InfoContext(ctx, "signed in", "user_id", userID, "admin", user.IsAdmin())
-		return a.newSession(ctx, tx, a.visitor(r), userID, a.config.SSOSession, provenAt)
+		return a.newSession(ctx, tx, a.visitor(r), userID, ssoSession, provenAt)
 	})
 	if err == nil {
 		http.SetCookie(w, cookie)
@@ -254,13 +246,13 @@ func (a *Auth) proveAgain(r *http.Request, started queries.SignInStart, identity
 }
 
 func (a *Auth) AccountApiProveWithSso(ctx context.Context, _ api.AccountApiProveWithSsoRequestObject) (api.AccountApiProveWithSsoResponseObject, error) {
-	_, err := db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {
+	err := db.DoInCore(ctx, a.database, func(tx db.Tx) error {
 		if _, err := passwordOf(ctx, tx, users.Current(ctx).UserID); err == nil {
-			return none{}, errHasPassword
+			return errHasPassword
 		} else if !errors.Is(err, errNoPassword) {
-			return none{}, err
+			return err
 		}
-		return none{}, limits.CountIn(ctx, tx, ssoRequests.By(visitorOf(ctx).network))
+		return limits.CountIn(ctx, tx, ssoRequests.By(visitorOf(ctx).network))
 	})
 	if err != nil {
 		return nil, err
@@ -280,7 +272,7 @@ func (a *Auth) AccountApiProveWithSso(ctx context.Context, _ api.AccountApiProve
 // finish exchanges the code and checks the ID token. It also returns when this person showed who
 // they are. A provider can leave that out. Then this moment counts, but only when the app asked for
 // a new sign-in: otherwise the provider can still have been open for somebody else.
-func (s sso) finish(ctx context.Context, started queries.SignInStart, code string) (users.Identity, time.Time, error) {
+func (s *sso) finish(ctx context.Context, started queries.SignInStart, code string) (users.Identity, time.Time, error) {
 	claims, identity, err := s.identity(ctx, started, code)
 	provenAt := db.Now()
 	if seconds, told := claims["auth_time"].(float64); told {
@@ -293,7 +285,7 @@ func (s sso) finish(ctx context.Context, started queries.SignInStart, code strin
 	return identity, provenAt, err
 }
 
-func (s sso) identity(ctx context.Context, started queries.SignInStart, code string) (map[string]any, users.Identity, error) {
+func (s *sso) identity(ctx context.Context, started queries.SignInStart, code string) (map[string]any, users.Identity, error) {
 	provider, client, err := s.connect(ctx)
 	if err != nil {
 		return nil, users.Identity{}, err
@@ -354,7 +346,7 @@ func (s sso) identity(ctx context.Context, started queries.SignInStart, code str
 
 // userInfo asks the provider for more claims. UserInfo of the library refuses the whole answer
 // when it does not understand email_verified.
-func (s sso) userInfo(ctx context.Context, provider *oidc.Provider, token *oauth2.Token, subject string) (map[string]any, error) {
+func (s *sso) userInfo(ctx context.Context, provider *oidc.Provider, token *oauth2.Token, subject string) (map[string]any, error) {
 	if provider.UserInfoEndpoint() == "" {
 		return nil, nil
 	}

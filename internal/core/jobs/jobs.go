@@ -138,21 +138,20 @@ func addForEveryTeam(ctx context.Context, deps Deps, args forEveryTeam) error {
 	if !known {
 		return nil // an earlier version of the app had this job
 	}
-	_, err := db.InCore(ctx, deps.Database, func(tx db.Tx) (struct{}, error) {
+	return db.DoInCore(ctx, deps.Database, func(tx db.Tx) error {
 		ids, err := teams.IDs(ctx, tx)
 		if err != nil {
-			return struct{}{}, err
+			return err
 		}
 		client := river.ClientFromContext[pgx.Tx](ctx)
 		raw, _, _ := tx.ForJobs()
 		for _, id := range ids {
 			if err := insert(ctx, client, raw, job, owner{TeamID: id, UserID: uuid.Nil}); err != nil {
-				return struct{}{}, err
+				return err
 			}
 		}
-		return struct{}{}, nil
+		return nil
 	})
-	return err
 }
 
 // checkArguments stops the app at the start when a job stores more than it may. Arguments stay

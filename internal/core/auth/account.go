@@ -22,8 +22,6 @@ import (
 	"example.com/myapp/internal/gen/api"
 )
 
-type none struct{}
-
 var errNoPassword = problem.New(http.StatusConflict, "no_password", "This account signs in with single sign-on. The sign-in service decides about the name, the address and the password.")
 
 // change runs fn for an account that the person who asks may change now: they showed not long ago
@@ -33,45 +31,38 @@ var errNoPassword = problem.New(http.StatusConflict, "no_password", "This accoun
 // internal/core/users/access.go describes.
 func (a *Auth) change(ctx context.Context, fn func(tx db.Tx, userID uuid.UUID) error, addresses ...string) error {
 	id := users.Current(ctx).UserID
-	_, err := db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {
+	return db.DoInCore(ctx, a.database, func(tx db.Tx) error {
 		if err := users.LockAccounts(ctx, tx); err != nil {
-			return none{}, err
+			return err
 		}
 		for _, address := range addresses {
 			if err := users.Lock(ctx, tx, address); err != nil {
-				return none{}, err
+				return err
 			}
 		}
 		if err := users.HoldForChange(ctx, tx, id); err != nil {
-			return none{}, err
+			return err
 		}
 		if err := a.checkProof(ctx, tx); err != nil {
-			return none{}, err
+			return err
 		}
-		return none{}, fn(tx, id)
+		return fn(tx, id)
 	})
-	return err
 }
 
 // checkProof looks at the session as it is now. A new password or a block may just have ended it.
 func (a *Auth) checkProof(ctx context.Context, tx db.Tx) error {
 	session, err := findSession(ctx, tx, visitorOf(ctx).session)
-	if errors.Is(err, db.ErrNotFound) {
-		return errSessionGone
-	}
 	if err == nil && !isProven(session) {
 		return errProveFirst
 	}
-	return err
+	return db.FoundOr(err, "check proof", errSessionGone)
 }
 
 // passwordOf refuses an account of single sign-on.
 func passwordOf(ctx context.Context, tx db.Tx, userID uuid.UUID) (queries.GetPasswordOfRow, error) {
 	password, err := queries.New(tx).GetPasswordOf(ctx, userID)
-	if err = db.Found(err, "get password of user"); errors.Is(err, db.ErrNotFound) {
-		err = errNoPassword
-	}
-	return password, err
+	return password, db.FoundOr(err, "get password of user", errNoPassword)
 }
 
 func (a *Auth) AccountApiGet(ctx context.Context, _ api.AccountApiGetRequestObject) (api.AccountApiGetResponseObject, error) {
@@ -121,14 +112,14 @@ func (a *Auth) AccountApiRename(ctx context.Context, request api.AccountApiRenam
 		return nil, err
 	}
 	id := users.Current(ctx).UserID
-	return db.InCore(ctx, a.database, func(tx db.Tx) (api.AccountApiRename204Response, error) {
+	return api.AccountApiRename204Response{}, db.DoInCore(ctx, a.database, func(tx db.Tx) error {
 		if err := users.HoldForChange(ctx, tx, id); err != nil {
-			return api.AccountApiRename204Response{}, err
+			return err
 		}
 		if _, err := passwordOf(ctx, tx, id); err != nil {
-			return api.AccountApiRename204Response{}, err
+			return err
 		}
-		return api.AccountApiRename204Response{}, users.Rename(ctx, tx, id, name)
+		return users.Rename(ctx, tx, id, name)
 	})
 }
 
@@ -138,11 +129,11 @@ func (a *Auth) AccountApiProveWithPassword(ctx context.Context, request api.Acco
 	if err != nil {
 		return nil, err
 	}
-	_, err = withPassword(ctx, a, own.Email, request.Body.Password, func(tx db.Tx, userID uuid.UUID) (none, error) {
+	_, err = withPassword(ctx, a, own.Email, request.Body.Password, func(tx db.Tx, userID uuid.UUID) (struct{}, error) {
 		if userID != id {
-			return none{}, errWrongPassword // the address went to somebody else in the meantime
+			return struct{}{}, errWrongPassword // the address went to somebody else in the meantime
 		}
-		return none{}, prove(ctx, tx, userID, visitorOf(ctx).session, db.Now())
+		return struct{}{}, prove(ctx, tx, userID, visitorOf(ctx).session, db.Now())
 	})
 	if errors.Is(err, errWrongPassword) {
 		err = problem.New(http.StatusForbidden, "wrong_password", "The password is not right.")
@@ -198,18 +189,18 @@ func (a *Auth) endOtherSessions(ctx context.Context, tx db.Tx, userID uuid.UUID)
 }
 
 func (a *Auth) AccountApiEndOtherSessions(ctx context.Context, _ api.AccountApiEndOtherSessionsRequestObject) (api.AccountApiEndOtherSessionsResponseObject, error) {
-	return db.InCore(ctx, a.database, func(tx db.Tx) (api.AccountApiEndOtherSessions204Response, error) {
-		return api.AccountApiEndOtherSessions204Response{}, a.endOtherSessions(ctx, tx, users.Current(ctx).UserID)
+	return api.AccountApiEndOtherSessions204Response{}, db.DoInCore(ctx, a.database, func(tx db.Tx) error {
+		return a.endOtherSessions(ctx, tx, users.Current(ctx).UserID)
 	})
 }
 
 func (a *Auth) AccountApiEndSession(ctx context.Context, request api.AccountApiEndSessionRequestObject) (api.AccountApiEndSessionResponseObject, error) {
-	return db.InCore(ctx, a.database, func(tx db.Tx) (api.AccountApiEndSession204Response, error) {
+	return api.AccountApiEndSession204Response{}, db.DoInCore(ctx, a.database, func(tx db.Tx) error {
 		count, err := queries.New(tx).DeleteSessionByID(ctx, queries.DeleteSessionByIDParams{ID: request.Id, UserID: users.Current(ctx).UserID})
 		if err == nil && count == 0 {
 			err = db.ErrNotFound
 		}
-		return api.AccountApiEndSession204Response{}, err
+		return err
 	})
 }
 
@@ -300,9 +291,7 @@ func (a *Auth) AccountApiConfirmAddress(ctx context.Context, request api.Account
 	return api.AccountApiConfirmAddress204Response{}, a.change(ctx, func(tx db.Tx, userID uuid.UUID) error {
 		q := queries.New(tx)
 		_, err := q.UseEmailLink(ctx, queries.UseEmailLinkParams{TokenHash: secret.Hash(request.Body.Token), Now: db.Now()})
-		if err := db.Found(err, "use link"); errors.Is(err, db.ErrNotFound) {
-			return errLinkGone
-		} else if err != nil {
+		if err := db.FoundOr(err, "use link", errLinkGone); err != nil {
 			return err
 		}
 		if err := users.TakeAddress(ctx, tx, email, users.WithPassword); err != nil {
@@ -352,16 +341,12 @@ func withPassword[T any](ctx context.Context, a *Auth, email, password string, f
 		return nothing, errWrongPassword
 	}
 	return db.InCore(ctx, a.database, func(tx db.Tx) (T, error) {
-		if err := users.Hold(ctx, tx, account.UserID); errors.Is(err, db.ErrNotFound) {
-			return nothing, errWrongPassword // deleted in the meantime
-		} else if err != nil {
-			return nothing, err
+		if err := db.FoundOr(users.Hold(ctx, tx, account.UserID), "sign in", errWrongPassword); err != nil {
+			return nothing, err // also when it was deleted in the meantime
 		}
 		// Somebody may just have chosen a new password, which ends all sessions. This one must not escape.
 		_, err := queries.New(tx).KeepPassword(ctx, queries.KeepPasswordParams(account))
-		if err := db.Found(err, "keep password"); errors.Is(err, db.ErrNotFound) {
-			return nothing, errWrongPassword
-		} else if err != nil {
+		if err := db.FoundOr(err, "keep password", errWrongPassword); err != nil {
 			return nothing, err
 		}
 		result, err := fn(tx, account.UserID)

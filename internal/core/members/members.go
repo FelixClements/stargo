@@ -23,26 +23,23 @@ type Api struct {
 	Queue    *jobs.Queue
 }
 
-type none struct{}
-
 // change runs fn when nobody else changes the people in the team. It gives fn the role that the
 // person who asks has at that moment, because somebody may just have taken it away or blocked them.
 func change(ctx context.Context, database *db.Database, fn func(tx db.Tx, team uuid.UUID, own teams.Role) error) error {
 	member := teams.Current(ctx)
-	_, err := db.InCore(ctx, database, func(tx db.Tx) (none, error) {
+	return db.DoInCore(ctx, database, func(tx db.Tx) error {
 		if err := users.Hold(ctx, tx, member.UserID); err != nil {
-			return none{}, err
+			return err
 		}
 		if err := teams.Lock(ctx, tx, member.Team.ID()); err != nil {
-			return none{}, err
+			return err
 		}
 		own, err := teams.RoleOf(ctx, tx, member.Team.ID(), member.UserID)
 		if err != nil {
-			return none{}, err
+			return err
 		}
-		return none{}, fn(tx, member.Team.ID(), own)
+		return fn(tx, member.Team.ID(), own)
 	})
-	return err
 }
 
 var newTeams = limits.Limit{Name: "new team", Max: 20, Per: 24 * time.Hour}
@@ -107,8 +104,8 @@ func (h Api) MembersApiList(ctx context.Context, _ api.MembersApiListRequestObje
 	response := api.MembersApiList200JSONResponse{Members: make([]api.TeamMember, len(found))}
 	for i, person := range found {
 		response.Members[i] = api.TeamMember{
-			UserId: person.UserID, Name: person.Name, Email: person.Email, Role: api.Role(person.Role),
-			MayChange: mayRemove(member.Role, person.Role),
+			UserId: person.ID, Name: person.Name, Email: person.Email, Role: api.Role(person.Role),
+			MayChange: mayRemove(member.Role, teams.Role(person.Role)),
 		}
 	}
 	return response, nil

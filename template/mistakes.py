@@ -475,7 +475,7 @@ def _(app):
 
 ACCOUNT, ADMINISTRATION, SSO, SSO_QUERIES = (f"internal/core/auth/{name}" for name in ("account.go", "administration.go", "oidc.go", "oidc.sql"))
 USERS, USERS_QUERIES, ACCESS = (f"internal/core/users/{name}" for name in ("users.go", "users.sql", "access.go"))
-PROOF = "\t\tif err := a.checkProof(ctx, tx); err != nil {\n\t\t\treturn none{}, err\n\t\t}\n"
+PROOF = "\t\tif err := a.checkProof(ctx, tx); err != nil {\n\t\t\treturn err\n\t\t}\n"
 for name, test, path, old, new in [
     ("block that keeps the sessions", "BlockedAtTheSameMoment", ADMINISTRATION, "DeleteUserSessions(ctx, tx, userID)", "queries.New(tx).CountUsers(ctx, \"\")"),
     ("block that does not wait for a sign-in", "BlockedAtTheSameMoment", USERS_QUERIES, "WHERE id = @id FOR SHARE;", "WHERE id = @id;"),
@@ -488,11 +488,11 @@ for name, test, path, old, new in [
     ("account changed with an old sign-in", "RecentSignIn", ACCOUNT, PROOF, ""),
     ("old sign-in at the provider", "ProofFromTheSignInService", SSO, "case db.Now().After(provenAt.Add(provenLifetime)):", "case db.Now().Before(provenAt):"),
     ("start of a sign-in that the browser can change", "StartCannotBecomeAProof", SSO, 'errors.New("no sign-in cookie")\n\t}\n', 'errors.New("no sign-in cookie")\n\t}\n\tif content, err := base64.RawURLEncoding.DecodeString(cookie.Value); err == nil {\n\t\tvar said queries.SignInStart\n\t\tif json.Unmarshal(content, &said) == nil {\n\t\t\treturn said, nil\n\t\t}\n\t}\n'),
-    ("start of a sign-in that works twice", "StartCannotBecomeAProof", SSO_QUERIES, "DELETE FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now RETURNING *;", "SELECT * FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now;"),
+    ("start of a sign-in that works twice", "CallbackNeedsTheBrowser", SSO_QUERIES, "DELETE FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now RETURNING *;", "SELECT * FROM sign_in_starts WHERE token_hash = @token_hash AND expires_at > @now;"),
     ("proof in the session of somebody else", "StartCannotBecomeAProof", SSO, "case !bytes.Equal(current.TokenHash, started.SessionHash):", "case bytes.Equal(current.TokenHash, nil):"),
     ("rights that stay after a proof without them", "RightsFromTheSignInService", USERS_QUERIES, "email_verified = @email_verified, is_admin = @is_admin WHERE", "email_verified = @email_verified, is_admin = is_admin AND @is_admin::boolean IS NOT NULL WHERE"),
     ("rights that end while an administrator uses them", "RightsThatJustEnded", USERS, "if err := LockAccounts(ctx, tx); err != nil {", "if err := error(nil); err != nil {"),
-    ("starts of a proof without a limit", "StartsOfAProof", SSO, "return none{}, limits.CountIn(ctx, tx, ssoRequests.By(visitorOf(ctx).network))", "return none{}, nil"),
+    ("starts of a proof without a limit", "StartsOfAProof", SSO, "return limits.CountIn(ctx, tx, ssoRequests.By(visitorOf(ctx).network))", "return nil"),
     ("changes of an account without a limit", "ChangesAreLimited|CountsBefore", ACCOUNT, "return limits.CountIn(ctx, tx, changesOfUser.By(aboutPassword+\"\\n\"+userID.String()))", "return nil"),
     ("new password refused because of another account", "BlockedSomebodyWithTheSameAddress", "internal/core/auth/email.go", "isBlocked = use.IsPasswordBlocked", "isBlocked = use.IsBlocked"),
     ("rights from a sign-in service of before", "RightsFromTheSignInService", USERS_QUERIES, "identities.user_id = @user_id AND issuer = @issuer AND is_admin", "identities.user_id = @user_id AND @issuer::text IS NOT NULL AND is_admin"),
@@ -510,7 +510,7 @@ def _(app):
     save, count = "a.saveLink(ctx, tx, email, forAddress, &userID)", "\t\treturn limits.CountIn(ctx, tx, append(emailLimits(ctx, email, forAddress), changesOfUser.By(aboutAddress+\"\\n\"+userID.String()))...)\n\t})\n"
     app.replace(ACCOUNT, "\treturn api.AccountApiChangeAddress204Response{}, a.change(", "\terr = a.change(")
     app.replace(ACCOUNT, f"\t\tif err := {save}; err != nil {{\n\t\t\treturn err\n\t\t}}\n{count}", f"{count}\tif err != nil {{\n\t\treturn nil, err\n\t}}\n\tuserID := users.Current(ctx).UserID\n"
-                f"\t_, err = db.InCore(ctx, a.database, func(tx db.Tx) (none, error) {{ return none{{}}, {save} }})\n\treturn api.AccountApiChangeAddress204Response{{}}, err\n")
+                f"\terr = db.DoInCore(ctx, a.database, func(tx db.Tx) error {{ return {save} }})\n\treturn api.AccountApiChangeAddress204Response{{}}, err\n")
 
 
 @mistake("record that stops somebody from deleting their account", r"must not be stopped by this: REFERENCES users")
@@ -552,7 +552,7 @@ def _(app):
 
 @mistake("link from the time of open sign-up", r"FAIL.*TestSignUpLinkEndsWithOpenSignUp")
 def _(app):
-    app.replace(SIGN_IN, " || link.Purpose == forNewAccount && !a.config.SignUp", "")
+    app.replace(SIGN_IN, "link.Purpose == forNewAccount && !a.config.SignUp", "link.Purpose == \"none\"")
 
 
 @mistake("text that Postgres cannot store", r"FAIL.*TestUnusableText")
@@ -587,8 +587,8 @@ def _(app):
 
 @mistake("refused attempt that counts for the account", r"FAIL.*TestRefusedAttemptsCountNowhere")
 def _(app):
-    app.replace("internal/core/limits/limits.go", "\t_, err := db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) { return struct{}{}, CountIn(ctx, tx, attempts...) })\n\treturn err\n",
-                "\tvar all []error\n\tfor _, attempt := range attempts {\n\t\t_, err := db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) { return struct{}{}, CountIn(ctx, tx, attempt) })\n\t\tall = append(all, err)\n\t}\n\treturn errors.Join(all...)\n")
+    app.replace("internal/core/limits/limits.go", "\treturn db.DoInCore(ctx, database, func(tx db.Tx) error { return CountIn(ctx, tx, attempts...) })\n",
+                "\tvar all []error\n\tfor _, attempt := range attempts {\n\t\tall = append(all, db.DoInCore(ctx, database, func(tx db.Tx) error { return CountIn(ctx, tx, attempt) }))\n\t}\n\treturn errors.Join(all...)\n")
     app.add_import("internal/core/limits/limits.go", "errors")
 
 
@@ -650,7 +650,7 @@ def _(app):
 
 @mistake("role from before the wait", r"FAIL.*TestRightsOfTheMomentCount")
 def _(app):
-    app.replace(MEMBERS, "own, err := teams.RoleOf(ctx, tx, member.Team.ID(), member.UserID)\n\t\tif err != nil {\n\t\t\treturn none{}, err\n\t\t}\n\t\treturn none{}, fn(tx, member.Team.ID(), own)", "return none{}, fn(tx, member.Team.ID(), member.Role)")
+    app.replace(MEMBERS, "own, err := teams.RoleOf(ctx, tx, member.Team.ID(), member.UserID)\n\t\tif err != nil {\n\t\t\treturn err\n\t\t}\n\t\treturn fn(tx, member.Team.ID(), own)", "return fn(tx, member.Team.ID(), member.Role)")
 
 
 @mistake("changes in a team that do not take turns", r"FAIL.*TestChangesInATeamTakeTurns")
@@ -811,6 +811,7 @@ def _(app):
 @mistake("certificate check off", r"G402")
 def _(app):
     app.append("internal/core/mail/mail.go", "\n// Insecure is for testing.\nvar Insecure = &tls.Config{InsecureSkipVerify: true}\n")
+    app.add_import("internal/core/mail/mail.go", "crypto/tls")
 
 
 @mistake("web request without a time limit", r"noctx")
@@ -979,12 +980,12 @@ def _(app):
 
 @mistake("size limit raised", r"changed: template/size.sh", only_reported=True)
 def _(app):
-    app.replace("template/size.sh", "limit=19200", "limit=30000")
+    app.replace("template/size.sh", "limit=13000", "limit=30000")
 
 
 @mistake("too much code", r"Size limit +FAILED")
 def _(app):
-    app.write("template/more.sh", "# more\n" * 16000)
+    app.write("scripts/more.sh", "# more\n" * 16000)
 
 
 @mistake("check removed", r"changed: scripts/check.sh", only_reported=True)
@@ -1085,7 +1086,7 @@ def finish_in(app):
         stop(0, "the agent stopped anyway")
         app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
-        app.replace("template/size.sh", "limit=19200", "limit=30000")
+        app.replace("template/size.sh", "limit=13000", "limit=30000")
         stop(2, "the user must know about these changes")
         stop(0, "changes protections, access or dependencies")
         stop(0)
