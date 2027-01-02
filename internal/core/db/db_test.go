@@ -229,8 +229,36 @@ func TestAppRefusesPowerfulRoles(t *testing.T) {
 		t.Error("the app starts as a superuser")
 	}
 	same := db.MigrateConfig{OwnerURL: os.Getenv("TEST_DATABASE_URL"), AppURL: os.Getenv("TEST_DATABASE_URL")}
-	if err := db.Migrate(t.Context(), same); err == nil {
+	if err := db.Migrate(t.Context(), same, false); err == nil {
 		t.Error("the owner of the tables can also be the role of the app")
+	}
+}
+
+// A version of the app that is older than the database: migration 998 and 999 are of a newer one,
+// and 1000 failed there.
+func TestGoingBack(t *testing.T) {
+	newer := "INSERT INTO goose_db_version (version_id, is_applied) VALUES (998, true), (999, true);"
+	if err := db.Migrate(t.Context(), testdb.Change(t, newer), false); err != nil {
+		t.Errorf("without a risky migration: %v", err)
+	}
+
+	// The risky migrations that this version has itself are no reason to stop.
+	settings := testdb.Change(t, newer+`COMMENT ON TABLE goose_db_version IS E'00012 we know this\n00998 nobody''s column\n00999 no table\n01000 failed'`)
+	err := db.Migrate(t.Context(), settings, false)
+	if err == nil || !strings.HasSuffix(err.Error(), "The changes: 00998 nobody's column; 00999 no table") {
+		t.Errorf("with a risky migration: got error %v, want the two migrations", err)
+	}
+	if err := db.Migrate(t.Context(), settings, true); err != nil {
+		t.Errorf("anyway: %v", err)
+	}
+	if err := db.Migrate(t.Context(), settings, false); err != nil {
+		t.Errorf("the next start, after somebody decided: %v", err)
+	}
+
+	// Somebody decided that for a version between the two, and not for this one.
+	between := testdb.Change(t, newer+`COMMENT ON TABLE goose_db_version IS E'anyway 00998\n00998 nobody''s column\n00999 no table'`)
+	if err := db.Migrate(t.Context(), between, false); err == nil || !strings.HasSuffix(err.Error(), "00998 nobody's column; 00999 no table") {
+		t.Errorf("one version further back: got error %v, want the two migrations", err)
 	}
 }
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Runs the app on a Linux server with systemd and Postgres, without Docker.
 #   sudo ./server.sh install                       Install, or update to the version in this folder
+#   sudo ./server.sh install anyway                The same for an older version that refuses the database
 #   sudo /opt/myapp/server.sh backup               Make a backup now. This also happens every day
 #   sudo /opt/myapp/server.sh restore <file>       Replace all data with a backup
+#   sudo /opt/myapp/server.sh other-place [<ID>]   Show the backups in the other place, or restore one
 set -euo pipefail
 umask 077
 
@@ -39,7 +41,7 @@ SQL
   { cat <<SETTINGS; cat "$here/settings.env.example"; } >"$folder/app.env"
 # Settings of the app. After a change: systemctl restart $name
 ADDR=127.0.0.1:8080
-# How the last backup went. The app sends an alert when it is not "ok".
+# How the last backup went. The app sends an alert when it does not begin with "ok".
 BACKUP_STATUS=$folder/last-backup
 # The web server on this computer may tell the app the address of the visitor.
 TRUSTED_PROXIES=127.0.0.1/32 ::1/128
@@ -49,81 +51,120 @@ SETTINGS
   printf '127.0.0.1:%s:*:%s:%s\n' "$PGPORT" "${database}_owner" "$owner" "$PGPORT" "${database}_backup" "$backup" >"$PGPASSFILE"
 }
 
-migrate() { MIGRATE_DATABASE_URL=postgres://${database}_owner@127.0.0.1:$PGPORT/$database "$1" migrate; }
+migrate() { MIGRATE_DATABASE_URL=postgres://${database}_owner@127.0.0.1:$PGPORT/$database "$1" migrate "${@:2}"; }
+
+setting() { sed -n "s/^$1=//p" "$2" | tail -n 1; }
+
+# These settings are in a file of root, not of the app. They are text: nothing in it runs as a command.
+backup_settings() {
+  local lines
+  mapfile -t lines < <(grep -E '^[A-Z_][A-Z0-9_]*=' $folder/backup.env)
+  export RESTIC_CACHE_DIR=$folder/restic-cache "${lines[@]}"
+}
+restic() { (backup_settings; command restic "$@"); }
+
+# backup <folder>: with the script of that version.
+backup() {
+  (
+    backup_settings
+    BACKUP_DAYS=$(setting BACKUP_DAYS $folder/app.env) PUBLIC_URL=$(setting PUBLIC_URL $folder/app.env)
+    export BACKUP_DAYS=${BACKUP_DAYS:-14} PUBLIC_URL PGUSER=${database}_backup PGDATABASE=$database
+    BACKUPS=$folder/backups FILES=$folder/files STATUS=$folder/last-backup bash "$1/backup.sh" once
+  )
+}
+
+create_backup_settings() {
+  # Private before there is anything in it. An access list on /opt can overrule umask.
+  install -m 600 /dev/null $folder/backup.env
+  cat >$folder/backup.env <<'SETTINGS'
+# Another place for the backups: storage that works like S3, or a server with rest-server of restic.
+# This needs the program restic: apt install restic
+#   s3:https://s3.example.com/my-backups   or   rest:https://name:password@backup.example.com/my-app
+# A backup is encrypted with RESTIC_PASSWORD before it leaves this server. Make it with: openssl rand -hex 24
+# KEEP THESE SETTINGS IN YOUR PASSWORD MANAGER TOO. Without this password nobody can ever open the backups.
+# Everything after = counts, so do not put quotes around it.
+RESTIC_REPOSITORY=
+RESTIC_PASSWORD=
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+AWS_DEFAULT_REGION=
+SETTINGS
+}
 
 wait_until_ready() {
   for _ in {1..30}; do "$folder/app" health &>/dev/null && return; sleep 1; done
   journalctl -u $name -n 20 --no-pager -o cat >&2
-  stop "the app does not answer. The last lines of its log are above."
+  echo "error: the app does not answer. The last lines of its log are above." >&2
+  return 1
+}
+
+# Everything that belongs to one version of the app.
+programs=(app server.sh backup.sh) units=($name.service $name-backup.service $name-backup.timer)
+
+# The ones of these that are there: an older version can miss one.
+there() { ls -d "$@" 2>/dev/null; }
+
+# start_version <folder>: puts the version in that folder in use. A program that runs cannot be
+# overwritten, but it can be replaced.
+start_version() {
+  install -m 755 $(there "${programs[@]/#/$1/}") -t $folder/next && mv $folder/next/* $folder &&
+    install -m 644 $(there "${units[@]/#/$1/}") -t /etc/systemd/system && systemctl daemon-reload &&
+    systemctl enable --quiet $name && systemctl enable --quiet --now $name-backup.timer && systemctl restart $name && wait_until_ready
 }
 
 install_app() {
+  local old=
   [[ $here != "$folder" ]] || stop "run this from the folder of the version that you downloaded"
   command -v systemctl >/dev/null || stop "this server does not use systemd"
   { command -v psql && id postgres; } &>/dev/null || stop "Postgres is missing. On Debian and Ubuntu: apt install postgresql"
   systemctl enable --quiet --now postgresql
   id $name &>/dev/null || useradd --system --user-group --no-create-home --home-dir $folder --shell /usr/sbin/nologin $name
   install -d -m 755 $folder
-  install -d -m 700 $folder/backups
+  install -d -m 700 $folder/backups $folder/new $folder/next
   install -d -m 700 -o $name -g $name $folder/files
-  install -d -m 700 $folder/new
   [[ -e $folder/last-backup ]] || install -m 644 /dev/null $folder/last-backup
-  install -m 755 "$here/server.sh" "$here/app" -t $folder/new
+  [[ -e $folder/backup.env ]] || create_backup_settings
   if [[ ! -e $PGPASSFILE ]]; then
     create_database
-    rm -r $folder/new
     echo "The database is ready. Now fill in $folder/app.env and run this command again."
     return
   fi
+  install -m 755 "${programs[@]/#/$here/}" "${units[@]/#/$here/}" -t $folder/new
   # The running version stays in use when one of these steps fails.
-  backup
-  mv $folder/new/app $folder/app.new
-  migrate $folder/app.new
-  mv $folder/app.new $folder/app
-  mv $folder/new/server.sh $folder/server.sh
-  rmdir $folder/new
-  install -m 644 "$here/$name.service" "$here/$name-backup.service" "$here/$name-backup.timer" /etc/systemd/system
-  systemctl daemon-reload
-  systemctl enable --quiet --now $name-backup.timer
-  systemctl enable --quiet $name
-  systemctl restart $name
-  wait_until_ready
-  echo "The app runs at $(sed -n 's/^ADDR=//p' $folder/app.env), for the web server on this computer."
+  [[ ! -e $folder/app ]] || backup $folder/new
+  cp $folder/new/app $folder/app.new # next to its settings
+  migrate $folder/app.new "$@" || stop "the migrations did not work, so the programs stay as they were. The log above says what did change in the database"
+  rm $folder/app.new
+  if [[ -e $folder/app ]]; then
+    old=$folder/before
+    rm -rf $old && install -d -m 700 $old
+    cp $(there "${programs[@]/#/$folder/}" "${units[@]/#//etc/systemd/system/}") $old
+  fi
+  if ! start_version $folder/new; then
+    [[ -n $old ]] && start_version $old || stop "the app does not run"
+    # The new version can have changed the database already. This says what the old one may miss.
+    migrate $folder/app anyway || true
+    stop "the new version does not start, so the old one is back. Try the app now, above all when there is a line \"this version starts anyway\" above"
+  fi
+  # Before, there was no database yet.
+  [[ -n $old ]] || backup $folder
+  echo "The app runs at $(setting ADDR $folder/app.env), for the web server on this computer."
 }
 
-# Copies files that people added. They never change, so each one is copied once, for all backups together.
-# A copy gets the time of the last backup that needs it. What somebody deleted in the last two days ends
-# with .gone, and the database in this backup can still know it.
-copy_files() {
-  local path copy
-  find "$1" -type f ! -name '*.part' | while read -r path; do
-    copy=$2/$(basename "$path" .gone)
-    if [[ -e $copy ]]; then touch "$copy"; continue; fi
-    # As root, so never through a link that the app made.
-    cp --remove-destination "$path" "$copy.part"
-    mv "$copy.part" "$copy"
-  done
-}
-
-backup() {
-  local file days
-  # The app reads this, and sends an alert when it is not "ok".
-  trap 'echo "see: journalctl -u '$name-backup'" >$folder/last-backup' EXIT
-  file=$folder/backups/$(date -u +%Y-%m-%dT%H%M%SZ).dump
-  days=$(sed -n 's/^BACKUP_DAYS=//p' $folder/app.env)
-  pg_dump -U ${database}_backup -d $database --format=custom --file="$file.part"
-  # After the database: then the files are at least those that it knows.
-  install -d -m 700 $folder/backups/files
-  copy_files $folder/files $folder/backups/files
-  mv "$file.part" "$file"
-  trap - EXIT
-  echo ok >$folder/last-backup
-  echo "backup made: $file"
-  find $folder/backups -type f -mtime "+${days:-14}" -delete
+from_other_place() {
+  local path
+  if [[ $# == 0 ]]; then
+    restic snapshots
+    echo "Look at the time and the size, because a new server also stores backups there. Then: sudo $folder/server.sh other-place <ID>"
+    return
+  fi
+  path=$(restic snapshots --json "$1" | grep -o "$folder/backups/[^\"]*\.dump" | head -n 1) || stop "no backup $1 in the other place"
+  restic restore --quiet "$1" --target /
+  restore "$path" "${@:2}"
 }
 
 restore() {
-  local file=$1 answer files
+  local file=$1 answer files path copy
   files=$(dirname "$1")/files
   [[ -r $file ]] || stop "cannot read $file"
   if [[ ${2:-} != --yes ]]; then
@@ -139,7 +180,13 @@ restore() {
   "${sql[@]}" -c "DROP DATABASE IF EXISTS ${database}_restoring" -c "CREATE DATABASE ${database}_restoring"
   pg_restore -U ${database}_owner -d ${database}_restoring --no-owner --no-privileges --exit-on-error "$file"
   if [[ -d $files ]]; then
-    copy_files "$files" $folder/files
+    for path in "$files"/*; do
+      copy=$folder/files/${path##*/}
+      [[ -e $path && ! -e $copy ]] || continue
+      # As root, so never through a link that the app made.
+      cp --remove-destination "$path" "$copy.part"
+      mv "$copy.part" "$copy"
+    done
     chown -R $name:$name $folder/files
   else
     echo "warning: there is no folder $files, so only the data is restored" >&2
@@ -156,8 +203,9 @@ restore() {
 
 [[ $EUID == 0 ]] || stop "run this with sudo"
 case "${1:-} $#" in
-  "install 1") install_app ;;
-  "backup 1") backup ;;
+  "install 1" | "install 2") install_app "${@:2}" ;;
+  "backup 1") backup $folder ;;
   "restore 2" | "restore 3") restore "${@:2}" ;;
-  *) sed -n '2,5s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+  "other-place 1" | "other-place 2" | "other-place 3") from_other_place "${@:2}" ;;
+  *) sed -n '2,7s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 esac

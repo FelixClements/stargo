@@ -3,6 +3,7 @@ package app_test
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -494,8 +495,9 @@ func TestStartCannotBecomeAProof(t *testing.T) {
 	started := nora.Visit("GET", "/auth/login")
 	forged := *started.Cookies()[0]
 	forged.Value = base64.RawURLEncoding.EncodeToString([]byte(`{"State":"s","Nonce":"n","Verifier":"v","Next":"/","For":"proof","User":"` + nora.UserID.String() + `"}`))
-	if got := back(t, service, nora, started.Header.Get("Location"), "nora", []*http.Cookie{&forged}).StatusCode; got != http.StatusBadRequest {
-		t.Errorf("a cookie with other content: got status %d, want 400", got)
+	got := back(t, service, nora, started.Header.Get("Location"), "nora", []*http.Cookie{&forged})
+	if page, err := io.ReadAll(got.Body); err != nil || !strings.Contains(string(page), "started in another browser") {
+		t.Errorf("a cookie with other content: got status %d and %s", got.StatusCode, page)
 	}
 	address, _ := nora.Start(account + "/proof/sso")
 	if query, err := url.ParseQuery(address); err != nil || query.Get("prompt") != "login" || query.Get("max_age") != "0" {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -19,6 +20,7 @@ type Provider struct {
 	IDToken, UserInfo map[string]any
 	UserInfoStatus    int
 	Verifier          string
+	Refusal           string // what it answers to a code, when it does not accept it
 }
 
 func New(t *testing.T) *Provider {
@@ -62,7 +64,13 @@ func New(t *testing.T) *Provider {
 			t.Error(err)
 		}
 	})
-	answer("/token", func(r *http.Request) any {
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if p.Refusal != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			fmt.Fprintf(w, `{"error": %q}`, p.Refusal)
+			return
+		}
 		p.Verifier = r.FormValue("code_verifier")
 		payload, err := json.Marshal(p.IDToken)
 		if err != nil {
@@ -76,7 +84,9 @@ func New(t *testing.T) *Provider {
 		if err != nil {
 			t.Error(err)
 		}
-		return map[string]any{"access_token": "a", "token_type": "Bearer", "id_token": compact}
+		if err := json.NewEncoder(w).Encode(map[string]any{"access_token": "a", "token_type": "Bearer", "id_token": compact}); err != nil {
+			t.Error(err)
+		}
 	})
 	p.IDToken = map[string]any{
 		"iss": p.URL, "aud": "app", "sub": "s1", "exp": time.Now().Add(time.Hour).Unix(),

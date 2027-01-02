@@ -214,6 +214,22 @@ func TestCallbackNeedsTheBrowserThatStarted(t *testing.T) {
 	}
 }
 
+// Everybody can make up a code, so only what is wrong with the app or the service may give an alert.
+func TestCodeThatIsRefused(t *testing.T) {
+	p := testProvider{provider.New(t)}
+	a := p.auth(testdb.New(t))
+	for refusal, want := range map[string]int{
+		"invalid_grant": http.StatusBadRequest, "invalid_request": http.StatusBadRequest, "invalid_client": http.StatusBadGateway, "": http.StatusSeeOther,
+	} {
+		started := visit(a, "GET", "/auth/login", nil)
+		callback := p.callback(t, started)
+		p.Refusal = refusal
+		if got := visit(a, "GET", callback, started.Cookies()).StatusCode; got != want {
+			t.Errorf("%q: got status %d, want %d", refusal, got, want)
+		}
+	}
+}
+
 // Whatever a page says, it is text and never becomes a part of the page.
 func TestPageOfAnErrorIsText(t *testing.T) {
 	w := httptest.NewRecorder()

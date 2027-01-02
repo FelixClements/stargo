@@ -73,7 +73,14 @@ func TestManyRequestsFail(t *testing.T) {
 			time.Sleep(9 * time.Minute)
 		}
 		box.want(t)
-		for range 9 {
+		// It counts the last five minutes, and not those from the first failure.
+		alarm.RequestFailed()
+		time.Sleep(4 * time.Minute)
+		for range 5 {
+			alarm.RequestFailed()
+		}
+		time.Sleep(2 * time.Minute)
+		for range 4 {
 			alarm.RequestFailed()
 		}
 		box.want(t)
@@ -96,8 +103,8 @@ func TestJobFailsAgainAndAgain(t *testing.T) {
 		alarm.JobFailed("item_created", 10, false)
 		alarm.JobFailed("item_created", 10, false)
 		box.want(t, "The job item_created failed 10 times. The app goes on trying.")
-		alarm.JobFailed("send_email", 25, true)
-		box.want(t, "The job send_email failed 25 times. The app stops trying.")
+		alarm.JobFailed("item_created", 25, true)
+		box.want(t, "The job item_created failed 25 times. The app stops trying.")
 	})
 }
 
@@ -116,6 +123,9 @@ func TestBackups(t *testing.T) {
 		box.want(t)
 		time.Sleep(3 * time.Minute)
 		box.want(t, "There is no backup yet.")
+		write("ok, the first backup is being made")
+		time.Sleep(time.Hour)
+		box.want(t)
 		write("ok")
 		time.Sleep(25 * time.Hour)
 		box.want(t)
@@ -125,6 +135,9 @@ func TestBackups(t *testing.T) {
 		box.want(t, "The last backup is of "+last+" UTC. There must be one every day.")
 		time.Sleep(24 * time.Hour)
 		box.want(t, "The last backup is of "+last+" UTC. There must be one every day.")
+		write("ok, but only on this server")
+		time.Sleep(time.Hour)
+		box.want(t)
 		// Another problem is another alert, also on the same day.
 		write("it could not be made")
 		time.Sleep(2 * time.Minute)

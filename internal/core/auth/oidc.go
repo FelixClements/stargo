@@ -174,7 +174,7 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	identity, provenAt, err := a.sso.finish(r.Context(), started, r.URL.Query().Get("code"))
 	if err != nil {
-		a.fail(w, r, http.StatusBadGateway, "The sign-in could not be verified.", err)
+		a.refuse(w, r, errors.Join(err, errNotVerified))
 		return
 	}
 	if started.Purpose == toProve {
@@ -269,6 +269,12 @@ func (a *Auth) AccountApiProveWithSso(ctx context.Context, _ api.AccountApiProve
 	}, nil
 }
 
+// Everybody can come back with a code that they made up, so that is no failure of the app.
+var (
+	errWrongCode   = problem.New(http.StatusBadRequest, "wrong_code", "The sign-in service does not know this sign-in.")
+	errNotVerified = problem.New(http.StatusBadGateway, "not_verified", "The sign-in could not be verified.")
+)
+
 // finish exchanges the code and checks the ID token. It also returns when this person showed who
 // they are. A provider can leave that out. Then this moment counts, but only when the app asked for
 // a new sign-in: otherwise the provider can still have been open for somebody else.
@@ -296,7 +302,10 @@ func (s *sso) identity(ctx context.Context, started queries.SignInStart, code st
 		// The error of the library can contain the answer of the provider, which may hold secrets.
 		var refused *oauth2.RetrieveError
 		if errors.As(err, &refused) {
-			return nil, users.Identity{}, fmt.Errorf("exchange code: provider answered %q", refused.ErrorCode)
+			err = fmt.Errorf("provider answered %q", refused.ErrorCode)
+			if refused.ErrorCode == "invalid_grant" || refused.ErrorCode == "invalid_request" {
+				err = fmt.Errorf("%w: %w", errWrongCode, err)
+			}
 		}
 		return nil, users.Identity{}, fmt.Errorf("exchange code: %w", err)
 	}
@@ -307,7 +316,7 @@ func (s *sso) identity(ctx context.Context, started queries.SignInStart, code st
 		return nil, users.Identity{}, fmt.Errorf("verify ID token: %w", err)
 	}
 	if subtle.ConstantTimeCompare([]byte(idToken.Nonce), []byte(started.Nonce)) != 1 {
-		return nil, users.Identity{}, errors.New("verify ID token: nonce does not match")
+		return nil, users.Identity{}, fmt.Errorf("%w: nonce does not match", errWrongCode)
 	}
 	claims := map[string]any{}
 	if err := idToken.Claims(&claims); err != nil {

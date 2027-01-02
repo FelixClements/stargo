@@ -12,7 +12,7 @@ export DOMAIN=localhost HTTP_PORT=8480 HTTPS_PORT=8443 PUBLIC_URL=https://localh
 export DB_OWNER_PASSWORD=owner-test DB_APP_PASSWORD=app-test DB_BACKUP_PASSWORD=backup-test
 export SMTP_HOST=mail.invalid SMTP_FROM=app@example.com ALERT_URL=http://chat:9999/
 # Always the whole of compose.yaml: the last part of this test leaves Caddy out.
-trap 'docker rm -f $COMPOSE_PROJECT_NAME-chat $COMPOSE_PROJECT_NAME-visitor >/dev/null 2>&1; COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -c "rm -rf /b/*"; rmdir "$BACKUP_DIR"' EXIT
+trap 'docker rm -f $COMPOSE_PROJECT_NAME-chat $COMPOSE_PROJECT_NAME-visitor >/dev/null 2>&1; COMPOSE_FILE=compose.yaml docker compose down -v --timeout 5 >/dev/null 2>&1; docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine find /b -mindepth 1 -delete; rmdir "$BACKUP_DIR"' EXIT
 
 check() { if "${@:2}" >/dev/null 2>&1; then echo "ok      $1"; else echo "FAILED  $1"; docker compose logs --tail 30 app migrate backup caddy; exit 1; fi; }
 # As on another server: the whole folder, which belongs to somebody else.
@@ -58,7 +58,10 @@ seen_as() {
   docker compose logs app | grep "seen-as-$2" | grep -q "\"ip\":\"$2\""
 }
 
-docker compose --progress quiet up -d --build --wait
+# The first backup goes to another place that does not answer, which takes two minutes. The app does not wait for it.
+RESTIC_REPOSITORY=rest:http://192.0.2.1/ RESTIC_PASSWORD=test docker compose --progress quiet up -d --build --wait
+check "the app starts while the first backup is busy" docker compose exec -T backup grep -qx 'ok, the first backup is being made' /status/backup
+docker compose --progress quiet up -d --wait
 # Docker does not wait for the certificate that Caddy makes when it starts.
 check "HTTPS serves the frontend" eventually status 200 /
 check "API asks to sign in" status 401 /api/v1/me
@@ -73,7 +76,7 @@ check "a mistake in a page can be sent" curl -skf -H 'Content-Type: application/
 check "a mistake in a page is in the log" bash -c "docker compose logs app | grep -q 'TypeError: x is not defined'"
 check "there is a backup from the start" eventually bash -c "docker compose logs backup | grep -q 'backup made'"
 copy_backups
-check "a backup without files can be restored" scripts/restore.sh "$copies"/*.dump --yes
+check "a backup without files can be restored" scripts/restore.sh "$(ls "$copies"/*.dump | head -n 1)" --yes
 rm -r "$copies"
 check "a record of each of two teams" owner "$(cat scripts/test-server.sql)"
 docker compose run --rm migrate >/dev/null 2>&1 # lets the app use the new table
@@ -133,11 +136,30 @@ printf "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 END
   exec nc -lk -p 9999 -e sh /answer' >/dev/null
 chat_heard() { for _ in {1..90}; do docker exec $COMPOSE_PROJECT_NAME-chat grep -q "$1" /heard 2>/dev/null && return; sleep 1; done; return 1; }
+check "the app can read that the backups are only on this server" docker compose run --rm --entrypoint grep backup -qx 'ok, but only on this server' /status/backup
 check "a test alert can be sent" docker compose exec -T app /app alert
 check "the test alert arrives" chat_heard "This is a test"
 docker compose run --rm -d --name $COMPOSE_PROJECT_NAME-broken -e PGDATABASE=missing backup >/dev/null 2>&1
 check "a backup that fails gives an alert" chat_heard "The last backup failed"
 docker rm -f $COMPOSE_PROJECT_NAME-broken >/dev/null
+
+once() { docker compose run --rm -T backup once; }
+healthy() { docker compose exec -T backup sh -c "$(docker inspect -f '{{index .Config.Healthcheck.Test 1}}' $COMPOSE_PROJECT_NAME-backup-1)"; }
+in_backups() { docker run --rm -v "$BACKUP_DIR:/b" postgres:18.1-alpine sh -euc "cd /b; $1"; }
+check "then a backup works" once
+check "the backup is healthy" healthy
+# The clock of the server jumps back, to before the oldest of 14 backups.
+in_backups 'ls >/b/before; for day in $(seq 10 23); do echo later >2099-01-${day}T030000Z.dump; done'
+check "a backup with a clock that is wrong has failed" refuses once
+check "the app can read why" docker compose exec -T backup grep -q 'the clock of the server' /status/backup
+check "it is not healthy" refuses healthy
+check "the new backup and all others are still there" in_backups '[ $(ls | grep -c "^20[^9].*dump$") -gt $(grep -c "^20.*dump$" before) ]'
+check "the files too" in_backups 'for file in $(ls files); do [ -s "files/$file" ]; done; [ $(ls files | wc -l) -gt 0 ]'
+in_backups 'rm 2099-* before'
+check "when the clock is right, a backup works" once
+docker compose exec -T backup rm /status/backup
+check "without a word from the backup, it is not healthy" refuses healthy
+check "and with one it is" once
 
 # The same installation behind another web server.
 docker compose rm -sf caddy >/dev/null 2>&1

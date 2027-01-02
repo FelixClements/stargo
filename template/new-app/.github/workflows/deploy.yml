@@ -1,0 +1,38 @@
+# Runs scripts/deploy.sh on a server and looks whether the app answers. check.yml and production.yml use it.
+name: deploy
+on:
+  workflow_call:
+    inputs:
+      command: { type: string, required: true }
+      server: { type: string, required: true }
+      server-key: { type: string, required: true }
+      url: { type: string, required: true }
+    secrets:
+      key: { required: true }
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The server gets this token, so it can only read. Otherwise staging could change what production gets.
+    permissions: { packages: read }
+    concurrency: { group: "${{ inputs.server }}", cancel-in-progress: false }
+    env:
+      COMMAND: ${{ inputs.command }}
+      SERVER: ${{ inputs.server }}
+      URL: ${{ inputs.url }}
+      TOKEN: ${{ github.token }}
+    steps:
+      - name: Start the version on the server
+        run: |
+          umask 077
+          echo "$KEY" >key
+          echo "${SERVER#*@} $SERVER_KEY" >known_hosts
+          ssh -i key -o UserKnownHostsFile=known_hosts -o StrictHostKeyChecking=yes "$SERVER" "$COMMAND" <<<"$GITHUB_ACTOR $TOKEN"
+        env: { KEY: "${{ secrets.key }}", SERVER_KEY: "${{ inputs.server-key }}" }
+      - name: The app answers, with its page and its program
+        run: |
+          get() { curl --fail --silent --show-error --retry 10 --retry-all-errors "$URL$1"; }
+          get /readyz
+          program=$(get / | grep -o '/assets/[^"]*\.js' | head -n 1)
+          get "$program" >/dev/null

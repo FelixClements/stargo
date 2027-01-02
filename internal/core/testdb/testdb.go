@@ -112,7 +112,7 @@ var template = sync.OnceValues(func() (string, error) {
 	if err := execute("", "CREATE DATABASE "+name); err != nil {
 		return "", err
 	}
-	return name, migrate(name)
+	return name, db.Migrate(context.Background(), settingsOf(name), false)
 })
 
 // New returns an empty database. It needs TEST_DATABASE_URL, which `make check` sets. It never
@@ -121,6 +121,23 @@ func New(t *testing.T) *db.Database { return NewWith(t, "") }
 
 // NewWith also runs statements as the owner of the tables, as a migration would.
 func NewWith(t *testing.T, statements string) *db.Database {
+	t.Helper()
+	settings := Change(t, statements)
+	if statements != "" {
+		if err := db.Migrate(t.Context(), settings, false); err != nil { // gives the role of the app access to new tables
+			t.Fatalf("migrate: %v", err)
+		}
+	}
+	database, err := db.Open(t.Context(), settings.AppURL)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(database.Close)
+	return database
+}
+
+// Change makes a database, runs statements as the owner of the tables, and returns how to migrate it.
+func Change(t *testing.T, statements string) db.MigrateConfig {
 	t.Helper()
 	slog.SetLogLoggerLevel(slog.LevelWarn) // a failed test shows only what went wrong
 	if os.Getenv("TEST_DATABASE_URL") == "" {
@@ -137,25 +154,17 @@ func NewWith(t *testing.T, statements string) *db.Database {
 	if err := execute("", "CREATE DATABASE "+name+" TEMPLATE "+source); err != nil {
 		t.Fatalf("create database: %v", err)
 	}
-	if statements != "" {
-		if err := execute(name, statements); err != nil {
-			t.Fatalf("change database: %v", err)
-		}
-		if err := migrate(name); err != nil { // gives the role of the app access to new tables
-			t.Fatalf("migrate: %v", err)
-		}
-	}
-	database, err := db.Open(t.Context(), addressOf(name, url.UserPassword(appRole, "test")))
-	if err != nil {
-		t.Fatalf("open database: %v", err)
-	}
 	t.Cleanup(func() {
-		database.Close()
 		if err := execute("", "DROP DATABASE "+name+" WITH (FORCE)"); err != nil {
 			t.Errorf("drop database: %v", err)
 		}
 	})
-	return database
+	if statements != "" {
+		if err := execute(name, statements); err != nil {
+			t.Fatalf("change database: %v", err)
+		}
+	}
+	return settingsOf(name)
 }
 
 // Issuer is the sign-in service of the people that NewUser makes.
@@ -179,10 +188,8 @@ func NewUser(t *testing.T, database *db.Database, name string, isAdmin bool) use
 	return user
 }
 
-func migrate(name string) error {
-	return db.Migrate(context.Background(), db.MigrateConfig{
-		OwnerURL: addressOf(name, nil), AppURL: addressOf(name, url.User(appRole)),
-	})
+func settingsOf(name string) db.MigrateConfig {
+	return db.MigrateConfig{OwnerURL: addressOf(name, nil), AppURL: addressOf(name, url.UserPassword(appRole, "test"))}
 }
 
 func newName() string { return fmt.Sprintf("%s_%d", program, made.Add(1)) }

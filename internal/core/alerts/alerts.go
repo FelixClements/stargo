@@ -33,12 +33,15 @@ const (
 
 	// A backup is made every day, and takes some time.
 	backupAge = 26 * time.Hour
+
+	// What a backup writes when it has no RESTIC_REPOSITORY.
+	onlyHere = "ok, but only on this server"
 )
 
 type Config struct {
 	// Email and URL are where alerts go. Both can be empty.
 	Email, URL string
-	// BackupStatus is a file in which each backup writes "ok", or what went wrong.
+	// BackupStatus is a file in which each backup writes what went wrong, or something that begins with "ok".
 	BackupStatus string
 }
 
@@ -61,8 +64,7 @@ type Alerts struct {
 
 	mutex  sync.Mutex
 	sent   map[string]time.Time
-	failed int
-	since  time.Time
+	failed []time.Time // the last ones, never more than Failures
 }
 
 func New(config Config, mail *mail.Mailer, publicURL string) *Alerts {
@@ -75,17 +77,16 @@ func (a *Alerts) JobFailed(kind string, times int, isLast bool) {
 	if isLast {
 		then = "The app stops trying."
 	}
-	a.raise("job "+kind, time.Hour, fmt.Sprintf("The job %s failed %d times. %s", kind, times, then))
+	a.raise("job "+kind+then, time.Hour, fmt.Sprintf("The job %s failed %d times. %s", kind, times, then))
 }
 
 // RequestFailed counts a request that failed because of the app itself.
 func (a *Alerts) RequestFailed() {
 	a.mutex.Lock()
-	if now := db.Now(); now.Sub(a.since) > Within {
-		a.failed, a.since = 0, now
-	}
-	a.failed++
-	many := a.failed == Failures
+	now := db.Now()
+	a.failed = append(a.failed, now)
+	a.failed = a.failed[max(0, len(a.failed)-Failures):]
+	many := len(a.failed) == Failures && now.Sub(a.failed[0]) <= Within
 	a.mutex.Unlock()
 	if many {
 		a.raise("requests", time.Hour, fmt.Sprintf("%d requests failed within %d minutes.", Failures, int(Within.Minutes())))
@@ -98,38 +99,46 @@ func (a *Alerts) Watch(ctx context.Context) {
 	if a.config.Email == "" && a.config.URL == "" {
 		slog.WarnContext(ctx, "nobody gets alerts: ALERT_EMAIL and ALERT_URL are not set")
 	}
+	warned := false
 	for a.config.BackupStatus != "" {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(time.Minute):
 		}
-		if problem := a.backupProblem(); problem != "" {
+		status, problem := a.backup()
+		if problem != "" {
 			a.raise(problem, 24*time.Hour, problem)
+		}
+		if status == onlyHere && !warned {
+			warned = true
+			slog.WarnContext(ctx, "the backups are only on this server, and get lost together with it: RESTIC_REPOSITORY is not set")
 		}
 	}
 }
 
-func (a *Alerts) backupProblem() string {
-	status, err := os.ReadFile(a.config.BackupStatus)
+// backup returns what the last backup wrote, and what somebody must know about it.
+func (a *Alerts) backup() (status, problem string) {
+	text, err := os.ReadFile(a.config.BackupStatus)
 	if errors.Is(err, fs.ErrNotExist) {
 		if db.Now().Sub(a.started) < time.Hour {
-			return "" // the first one is still being made
+			return "", "" // the first one is still being made
 		}
-		return "There is no backup yet."
+		return "", "There is no backup yet."
 	}
 	info, statErr := os.Stat(a.config.BackupStatus)
 	if err := errors.Join(err, statErr); err != nil {
 		slog.Error("backup status", "error", err)
-		return "The app cannot see whether there are backups."
+		return "", "The app cannot see whether there are backups."
 	}
-	if text := strings.TrimSpace(string(status)); text != "ok" {
-		return "The last backup failed: " + text
+	status = strings.TrimSpace(string(text))
+	if !strings.HasPrefix(status, "ok") {
+		return status, "The last backup failed: " + status
 	}
 	if db.Now().Sub(info.ModTime()) > backupAge {
-		return "The last backup is of " + info.ModTime().UTC().Format("2 January 2006, 15:04") + " UTC. There must be one every day."
+		return status, "The last backup is of " + info.ModTime().UTC().Format("2 January 2006, 15:04") + " UTC. There must be one every day."
 	}
-	return ""
+	return status, ""
 }
 
 // raise sends an alert, unless the same one went out less than `every` ago.

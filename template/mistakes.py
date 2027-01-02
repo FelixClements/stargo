@@ -865,7 +865,27 @@ def _(app):
 
 @mistake("backup that fails and nobody hears it", r"FAIL.*TestBackups")
 def _(app):
-    app.replace("internal/core/alerts/alerts.go", 'text != "ok"', 'text == ""')
+    app.replace("internal/core/alerts/alerts.go", '!strings.HasPrefix(status, "ok")', 'status == ""')
+
+
+@mistake("an older version starts after a migration that removed something", r"FAIL.*TestGoingBack")
+def _(app):
+    app.replace("internal/core/db/back.go", "len(changes) == 0 ||", "len(changes) < 2 || !anyway ||")
+
+
+@mistake("going back anyway works only once", r"FAIL.*TestGoingBack")
+def _(app):
+    app.replace("internal/core/db/back.go", "|| newest >= started", "")
+
+
+@mistake("going back anyway also counts for an even older version", r"FAIL.*TestGoingBack")
+def _(app):
+    app.replace("internal/core/db/back.go", "newest >= started", "started < math.MaxInt64")
+
+
+@mistake("alert that everybody can cause", r"FAIL.*TestCodeThatIsRefused")
+def _(app):
+    app.replace("internal/core/auth/oidc.go", 'refused.ErrorCode == "invalid_grant" ||', "")
 
 
 @mistake("secret address of the alerts in the log", r"FAIL.*TestAddressStaysOutOfTheLog")
@@ -1230,7 +1250,7 @@ def _(app):
 
 @mistake("size limit raised", r"changed: template/size.sh", only_reported=True)
 def _(app):
-    app.replace("template/size.sh", "limit=13500", "limit=30000")
+    app.replace("template/size.sh", "limit=13550", "limit=30000")
 
 
 @mistake("too much code", r"Size limit +FAILED")
@@ -1288,7 +1308,8 @@ def _(app):
 
 @correct("feature with an irregular plural")
 def _(app):
-    result = app.run("make feature NAME=statuses")
+    # Without the example there is room for it within the size limit, which counts here as always.
+    result = app.run("make remove-example && make feature NAME=statuses")
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -1336,7 +1357,7 @@ def finish_in(app):
         stop(0, "the agent stopped anyway")
         app.pattern(STORE, r"\nfunc later\(\) \{\}\n", "\n// The end.\n")
         stop(0)
-        app.replace("template/size.sh", "limit=13500", "limit=30000")
+        app.replace("template/size.sh", "limit=13550", "limit=30000")
         stop(2, "the user must know about these changes")
         stop(0, "changes protections, access or dependencies")
         stop(0)

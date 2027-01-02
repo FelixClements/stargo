@@ -21,6 +21,10 @@ FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=server /out/app /app
 # A new volume gets the owner of this folder.
 COPY --from=server --chown=nonroot:nonroot /out/files /files
+# What a server needs to run this version: see scripts/deploy.sh.
+COPY compose.yaml compose.own-proxy.yaml /server/
+COPY deploy /server/deploy
+COPY scripts/deploy.sh scripts/restore.sh /server/scripts/
 ENV FILES_FOLDER=/files
 EXPOSE 8080
 ENTRYPOINT ["/app"]

@@ -154,7 +154,8 @@ func migrations(sqlDB *sql.DB) (*goose.Provider, error) {
 
 // Migrate brings the tables of the app and of the job queue up to date. Then it
 // gives the role of the running app access to the data, but not to the schema.
-func Migrate(ctx context.Context, config MigrateConfig) error {
+// After going back to an older version, there is nothing to migrate: see checkGoingBack.
+func Migrate(ctx context.Context, config MigrateConfig, anyway bool) error {
 	owner, err := Open(ctx, config.OwnerURL)
 	if err != nil {
 		return err
@@ -167,7 +168,17 @@ func Migrate(ctx context.Context, config MigrateConfig) error {
 	if err != nil {
 		return fmt.Errorf("read migrations: %w", err)
 	}
+	if err := checkGoingBack(ctx, owner.pool, provider, anyway); err != nil {
+		return fmt.Errorf("compare with the database: %w", err)
+	}
 	results, err := provider.Up(ctx)
+	if partial, ok := errors.AsType[*goose.PartialError](err); ok && len(partial.Applied) > 0 {
+		var stay []string
+		for _, result := range partial.Applied {
+			stay = append(stay, result.Source.Path)
+		}
+		err = fmt.Errorf("%w. These migrations worked, and stay: %s", err, strings.Join(stay, ", "))
+	}
 	if err != nil {
 		return fmt.Errorf("migrate app tables: %w", err)
 	}
@@ -210,8 +221,7 @@ func grantToAppRole(ctx context.Context, pool *pgxpool.Pool, appURL string) erro
 	if app.User == pool.Config().ConnConfig.User {
 		return errors.New("DATABASE_URL and MIGRATE_DATABASE_URL must have different users: the owner of the tables can read the data of every team")
 	}
-	name := "'" + strings.ReplaceAll(app.User, "'", "''") + "'"
-	if _, err := pool.Exec(ctx, fmt.Sprintf(grants, name)); err != nil {
+	if _, err := pool.Exec(ctx, fmt.Sprintf(grants, quote(app.User))); err != nil {
 		return fmt.Errorf("grant access to the app role: %w", err)
 	}
 	return nil
