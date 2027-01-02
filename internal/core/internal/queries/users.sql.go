@@ -26,6 +26,34 @@ func (q *Queries) AddAdministrator(ctx context.Context, arg AddAdministratorPara
 	return err
 }
 
+const blockUser = `-- name: BlockUser :one
+UPDATE users SET blocked_at = coalesce(blocked_at, $1) WHERE id = $2 RETURNING id
+`
+
+type BlockUserParams struct {
+	Now *time.Time
+	ID  uuid.UUID
+}
+
+func (q *Queries) BlockUser(ctx context.Context, arg BlockUserParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, blockUser, arg.Now, arg.ID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const countUsers = `-- name: CountUsers :one
+SELECT count(*) FROM users
+WHERE strpos(lower(name), lower($1::text)) > 0 OR strpos(lower(email), lower($1::text)) > 0 OR id::text = lower($1::text)
+`
+
+func (q *Queries) CountUsers(ctx context.Context, search string) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsers, search)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createIdentity = `-- name: CreateIdentity :exec
 INSERT INTO identities (issuer, subject, user_id, email, email_verified, is_admin)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -54,14 +82,15 @@ func (q *Queries) CreateIdentity(ctx context.Context, arg CreateIdentityParams) 
 
 const createUser = `-- name: CreateUser :exec
 
-INSERT INTO users (id, email, name, created_at, updated_at) VALUES ($1, $2, $3, $4, $4)
+INSERT INTO users (id, email, name, signs_in_with, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)
 `
 
 type CreateUserParams struct {
-	ID    uuid.UUID
-	Email string
-	Name  string
-	Now   time.Time
+	ID          uuid.UUID
+	Email       string
+	Name        string
+	SignsInWith string
+	Now         time.Time
 }
 
 // owns: users, identities, administrators
@@ -70,13 +99,55 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 		arg.ID,
 		arg.Email,
 		arg.Name,
+		arg.SignsInWith,
 		arg.Now,
 	)
 	return err
 }
 
+const deleteUser = `-- name: DeleteUser :exec
+DELETE FROM users WHERE id = $1
+`
+
+func (q *Queries) DeleteUser(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUser, id)
+	return err
+}
+
+const describeUser = `-- name: DescribeUser :one
+SELECT users.id, users.email, users.name, users.created_at, users.updated_at, users.blocked_at, users.signs_in_with, (SELECT count(*) FROM sessions WHERE sessions.user_id = users.id AND expires_at > now())::integer AS sessions
+FROM users WHERE users.id = $1
+`
+
+type DescribeUserRow struct {
+	ID          uuid.UUID
+	Email       string
+	Name        string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	BlockedAt   *time.Time
+	SignsInWith string
+	Sessions    int32
+}
+
+func (q *Queries) DescribeUser(ctx context.Context, id uuid.UUID) (DescribeUserRow, error) {
+	row := q.db.QueryRow(ctx, describeUser, id)
+	var i DescribeUserRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.BlockedAt,
+		&i.SignsInWith,
+		&i.Sessions,
+	)
+	return i, err
+}
+
 const findUsersByEmail = `-- name: FindUsersByEmail :many
-SELECT id, email, name, created_at, updated_at FROM users WHERE users.email = $1
+SELECT id, email, name, created_at, updated_at, blocked_at, signs_in_with FROM users WHERE users.email = $1
     OR id IN (SELECT user_id FROM passwords WHERE passwords.email = $2)
     OR id IN (SELECT user_id FROM identities WHERE identities.email = $2)
 ORDER BY created_at LIMIT 10
@@ -103,6 +174,8 @@ func (q *Queries) FindUsersByEmail(ctx context.Context, arg FindUsersByEmailPara
 			&i.Name,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.BlockedAt,
+			&i.SignsInWith,
 		); err != nil {
 			return nil, err
 		}
@@ -114,8 +187,99 @@ func (q *Queries) FindUsersByEmail(ctx context.Context, arg FindUsersByEmailPara
 	return items, nil
 }
 
+const forgetAdminBySSO = `-- name: ForgetAdminBySSO :exec
+UPDATE identities SET is_admin = false WHERE user_id = $1
+`
+
+// Until the provider says it again.
+func (q *Queries) ForgetAdminBySSO(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, forgetAdminBySSO, userID)
+	return err
+}
+
+const getAddressOf = `-- name: GetAddressOf :one
+SELECT coalesce((SELECT passwords.email FROM passwords WHERE passwords.user_id = $1),
+    (SELECT identities.email FROM identities WHERE identities.user_id = $1), '')::text AS address
+`
+
+// The address with which others can find this account. Empty when the one of the provider has a strange form.
+func (q *Queries) GetAddressOf(ctx context.Context, userID uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getAddressOf, userID)
+	var address string
+	err := row.Scan(&address)
+	return address, err
+}
+
+const getOwnerOfIdentity = `-- name: GetOwnerOfIdentity :one
+SELECT user_id, email FROM identities WHERE issuer = $1 AND subject = $2
+`
+
+type GetOwnerOfIdentityParams struct {
+	Issuer  string
+	Subject string
+}
+
+type GetOwnerOfIdentityRow struct {
+	UserID uuid.UUID
+	Email  *string
+}
+
+func (q *Queries) GetOwnerOfIdentity(ctx context.Context, arg GetOwnerOfIdentityParams) (GetOwnerOfIdentityRow, error) {
+	row := q.db.QueryRow(ctx, getOwnerOfIdentity, arg.Issuer, arg.Subject)
+	var i GetOwnerOfIdentityRow
+	err := row.Scan(&i.UserID, &i.Email)
+	return i, err
+}
+
+const getRights = `-- name: GetRights :one
+SELECT EXISTS (SELECT FROM administrators WHERE administrators.user_id = $1) AS of_app,
+    ($2::boolean AND EXISTS (SELECT FROM identities WHERE identities.user_id = $1 AND issuer = $3 AND is_admin))::boolean AS of_sso
+`
+
+type GetRightsParams struct {
+	UserID     uuid.UUID
+	AdminBySso bool
+	Issuer     string
+}
+
+type GetRightsRow struct {
+	OfApp bool
+	OfSso bool
+}
+
+func (q *Queries) GetRights(ctx context.Context, arg GetRightsParams) (GetRightsRow, error) {
+	row := q.db.QueryRow(ctx, getRights, arg.UserID, arg.AdminBySso, arg.Issuer)
+	var i GetRightsRow
+	err := row.Scan(&i.OfApp, &i.OfSso)
+	return i, err
+}
+
+const getUseOfAddress = `-- name: GetUseOfAddress :one
+SELECT EXISTS (SELECT FROM passwords WHERE passwords.email = $1) AS has_password,
+    EXISTS (SELECT FROM passwords JOIN users ON users.id = user_id WHERE passwords.email = $1 AND blocked_at IS NOT NULL) AS is_password_blocked, EXISTS (
+    SELECT FROM users WHERE blocked_at IS NOT NULL
+        AND (id IN (SELECT user_id FROM passwords WHERE passwords.email = $1)
+            OR id IN (SELECT user_id FROM identities WHERE identities.email = $1 AND email_verified IS DISTINCT FROM false))
+) AS is_blocked
+`
+
+type GetUseOfAddressRow struct {
+	HasPassword       bool
+	IsPasswordBlocked bool
+	IsBlocked         bool
+}
+
+// Whether somebody has a password with this address, whether that account is blocked, and whether any
+// account with this address is.
+func (q *Queries) GetUseOfAddress(ctx context.Context, email string) (GetUseOfAddressRow, error) {
+	row := q.db.QueryRow(ctx, getUseOfAddress, email)
+	var i GetUseOfAddressRow
+	err := row.Scan(&i.HasPassword, &i.IsPasswordBlocked, &i.IsBlocked)
+	return i, err
+}
+
 const getUser = `-- name: GetUser :one
-SELECT id, email, name, created_at, updated_at FROM users WHERE id = $1
+SELECT id, email, name, created_at, updated_at, blocked_at, signs_in_with FROM users WHERE id = $1
 `
 
 func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
@@ -127,20 +291,121 @@ func (q *Queries) GetUser(ctx context.Context, id uuid.UUID) (User, error) {
 		&i.Name,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.BlockedAt,
+		&i.SignsInWith,
 	)
 	return i, err
 }
 
-const isAdministrator = `-- name: IsAdministrator :one
-SELECT (EXISTS (SELECT FROM administrators WHERE administrators.user_id = $1)
-    OR EXISTS (SELECT FROM identities WHERE identities.user_id = $1 AND is_admin))::boolean
+const hasOtherAdministrator = `-- name: HasOtherAdministrator :one
+SELECT EXISTS (
+    SELECT FROM users LEFT JOIN identities ON identities.user_id = users.id AND identities.issuer = $1
+    WHERE users.id <> $2 AND blocked_at IS NULL
+        AND (users.signs_in_with = 'password' AND $3::boolean OR identities.user_id IS NOT NULL)
+        AND (EXISTS (SELECT FROM administrators WHERE administrators.user_id = users.id)
+            OR identities.is_admin AND $4::boolean AND NOT $5::boolean)
+)
 `
 
-func (q *Queries) IsAdministrator(ctx context.Context, userID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, isAdministrator, userID)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
+type HasOtherAdministratorParams struct {
+	Issuer     string
+	UserID     uuid.UUID
+	ByPassword bool
+	AdminBySso bool
+	OnlyOfApp  bool
+}
+
+// Only somebody who is not blocked and can sign in.
+func (q *Queries) HasOtherAdministrator(ctx context.Context, arg HasOtherAdministratorParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasOtherAdministrator,
+		arg.Issuer,
+		arg.UserID,
+		arg.ByPassword,
+		arg.AdminBySso,
+		arg.OnlyOfApp,
+	)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const holdUser = `-- name: HoldUser :one
+SELECT (blocked_at IS NOT NULL)::boolean AS is_blocked FROM users WHERE id = $1 FOR SHARE
+`
+
+// After waiting, Postgres looks at the record again, so this is true as soon as the block is saved.
+func (q *Queries) HoldUser(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, holdUser, id)
+	var is_blocked bool
+	err := row.Scan(&is_blocked)
+	return is_blocked, err
+}
+
+const holdUserForChange = `-- name: HoldUserForChange :one
+SELECT (blocked_at IS NOT NULL)::boolean AS is_blocked FROM users WHERE id = $1 FOR NO KEY UPDATE
+`
+
+func (q *Queries) HoldUserForChange(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, holdUserForChange, id)
+	var is_blocked bool
+	err := row.Scan(&is_blocked)
+	return is_blocked, err
+}
+
+const listUsers = `-- name: ListUsers :many
+SELECT users.id, users.email, users.name, users.created_at, users.updated_at, users.blocked_at, users.signs_in_with, (EXISTS (SELECT FROM administrators WHERE administrators.user_id = users.id)
+    OR $1::boolean AND EXISTS (SELECT FROM identities WHERE identities.user_id = users.id AND issuer = $2 AND is_admin))::boolean AS is_admin FROM users
+WHERE strpos(lower(users.name), lower($3::text)) > 0 OR strpos(lower(users.email), lower($3::text)) > 0 OR users.id::text = lower($3::text)
+ORDER BY lower(users.name), users.id
+LIMIT $4 OFFSET $5
+`
+
+type ListUsersParams struct {
+	AdminBySso bool
+	Issuer     string
+	Search     string
+	MaxRows    int32
+	SkipRows   int32
+}
+
+type ListUsersRow struct {
+	User    User
+	IsAdmin bool
+}
+
+func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]ListUsersRow, error) {
+	rows, err := q.db.Query(ctx, listUsers,
+		arg.AdminBySso,
+		arg.Issuer,
+		arg.Search,
+		arg.MaxRows,
+		arg.SkipRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListUsersRow{}
+	for rows.Next() {
+		var i ListUsersRow
+		if err := rows.Scan(
+			&i.User.ID,
+			&i.User.Email,
+			&i.User.Name,
+			&i.User.CreatedAt,
+			&i.User.UpdatedAt,
+			&i.User.BlockedAt,
+			&i.User.SignsInWith,
+			&i.IsAdmin,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockText = `-- name: LockText :exec
@@ -152,36 +417,79 @@ func (q *Queries) LockText(ctx context.Context, text string) error {
 	return err
 }
 
-const updateIdentity = `-- name: UpdateIdentity :one
-UPDATE identities SET email = $1, email_verified = $2, is_admin = $3
-WHERE issuer = $4 AND subject = $5
-RETURNING user_id
+const removeAdministrator = `-- name: RemoveAdministrator :exec
+DELETE FROM administrators WHERE user_id = $1
+`
+
+func (q *Queries) RemoveAdministrator(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, removeAdministrator, userID)
+	return err
+}
+
+const renameUser = `-- name: RenameUser :exec
+UPDATE users SET name = $1, updated_at = $2 WHERE id = $3
+`
+
+type RenameUserParams struct {
+	Name string
+	Now  time.Time
+	ID   uuid.UUID
+}
+
+func (q *Queries) RenameUser(ctx context.Context, arg RenameUserParams) error {
+	_, err := q.db.Exec(ctx, renameUser, arg.Name, arg.Now, arg.ID)
+	return err
+}
+
+const setUserEmail = `-- name: SetUserEmail :exec
+UPDATE users SET email = $1, updated_at = $2 WHERE id = $3
+`
+
+type SetUserEmailParams struct {
+	Email string
+	Now   time.Time
+	ID    uuid.UUID
+}
+
+func (q *Queries) SetUserEmail(ctx context.Context, arg SetUserEmailParams) error {
+	_, err := q.db.Exec(ctx, setUserEmail, arg.Email, arg.Now, arg.ID)
+	return err
+}
+
+const unblockUser = `-- name: UnblockUser :one
+UPDATE users SET blocked_at = NULL WHERE id = $1 RETURNING id
+`
+
+func (q *Queries) UnblockUser(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, unblockUser, id)
+	var id_2 uuid.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
+const updateIdentity = `-- name: UpdateIdentity :exec
+UPDATE identities SET email = $1, email_verified = $2, is_admin = $3 WHERE user_id = $4
 `
 
 type UpdateIdentityParams struct {
 	Email         *string
 	EmailVerified *bool
 	IsAdmin       bool
-	Issuer        string
-	Subject       string
+	UserID        uuid.UUID
 }
 
-func (q *Queries) UpdateIdentity(ctx context.Context, arg UpdateIdentityParams) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, updateIdentity,
+func (q *Queries) UpdateIdentity(ctx context.Context, arg UpdateIdentityParams) error {
+	_, err := q.db.Exec(ctx, updateIdentity,
 		arg.Email,
 		arg.EmailVerified,
 		arg.IsAdmin,
-		arg.Issuer,
-		arg.Subject,
+		arg.UserID,
 	)
-	var user_id uuid.UUID
-	err := row.Scan(&user_id)
-	return user_id, err
+	return err
 }
 
 const updateUserFromIdentity = `-- name: UpdateUserFromIdentity :exec
-UPDATE users SET email = $1, name = $2, updated_at = $3
-WHERE id = $4 AND NOT EXISTS (SELECT FROM passwords WHERE user_id = users.id)
+UPDATE users SET email = $1, name = $2, updated_at = $3 WHERE id = $4
 `
 
 type UpdateUserFromIdentityParams struct {
@@ -191,7 +499,7 @@ type UpdateUserFromIdentityParams struct {
 	ID    uuid.UUID
 }
 
-// The provider decides about the name and address, unless the user also has a password here.
+// The provider decides about the name and address.
 func (q *Queries) UpdateUserFromIdentity(ctx context.Context, arg UpdateUserFromIdentityParams) error {
 	_, err := q.db.Exec(ctx, updateUserFromIdentity,
 		arg.Email,

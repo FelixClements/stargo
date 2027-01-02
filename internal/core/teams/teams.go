@@ -7,10 +7,12 @@
 package teams
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 
@@ -18,6 +20,7 @@ import (
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/internal/queries"
 	"example.com/myapp/internal/core/problem"
+	"example.com/myapp/internal/gen/api"
 )
 
 // Role is what somebody may do in a team. A higher role may do everything of a lower one.
@@ -69,10 +72,13 @@ func Current(ctx context.Context) Member {
 	return *seat
 }
 
-// Find returns the role of a user in a team, or ErrNotFound for everybody else.
+// Find returns the role of somebody who wants to do something in a team. It is ErrNotFound for
+// everybody else, and for somebody who is blocked.
 func Find(ctx context.Context, database *db.Database, teamID, userID uuid.UUID) (Member, error) {
-	role, err := db.InCore(ctx, database, func(tx db.Tx) (Role, error) { return RoleOf(ctx, tx, teamID, userID) })
-	return Member{Team: database.Team(teamID, userID), UserID: userID, Role: role}, err
+	role, err := db.InCore(ctx, database, func(tx db.Tx) (string, error) {
+		return queries.New(tx).GetActiveRole(ctx, queries.GetActiveRoleParams{TeamID: teamID, UserID: userID})
+	})
+	return Member{Team: database.Team(teamID, userID), UserID: userID, Role: Role(role)}, db.Found(err, "get role")
 }
 
 // RoleOf returns the role of a user in a team, or ErrNotFound.
@@ -86,6 +92,20 @@ type Membership struct {
 	ID   uuid.UUID
 	Name string
 	Role Role
+
+	IsAlone     bool // nobody else is in the team
+	IsOnlyOwner bool // nobody else is owner
+}
+
+// AfterDeletion tells what happens to the team when this user deletes their account.
+func (m Membership) AfterDeletion() api.AfterDeletion {
+	switch {
+	case m.IsAlone:
+		return api.AfterDeletionGoes
+	case m.Role == RoleOwner && m.IsOnlyOwner:
+		return api.AfterDeletionNeedsOwner
+	}
+	return api.AfterDeletionStays
 }
 
 // OfUser returns the teams of a user, sorted by name.
@@ -96,9 +116,42 @@ func OfUser(ctx context.Context, tx db.Tx, userID uuid.UUID) ([]Membership, erro
 	}
 	teams := make([]Membership, len(rows))
 	for i, row := range rows {
-		teams[i] = Membership{ID: row.ID, Name: row.Name, Role: Role(row.Role)}
+		teams[i] = Membership{ID: row.ID, Name: row.Name, Role: Role(row.Role), IsAlone: row.IsAlone, IsOnlyOwner: row.IsOnlyOwner}
 	}
 	return teams, nil
+}
+
+// LeaveAll prepares deleting a user, whom the transaction holds for a change. It deletes the teams
+// in which nobody else is left, but only those that this person agreed to.
+func LeaveAll(ctx context.Context, tx db.Tx, userID uuid.UUID, agreed []uuid.UUID) error {
+	own, err := OfUser(ctx, tx, userID)
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(own, func(a, b Membership) int { return bytes.Compare(a.ID[:], b.ID[:]) })
+	for _, team := range own {
+		if err := Lock(ctx, tx, team.ID); err != nil && !errors.Is(err, db.ErrNotFound) {
+			return err
+		}
+	}
+	// From now on, nobody comes or goes. What is true now can differ from what the page said.
+	if own, err = OfUser(ctx, tx, userID); err != nil {
+		return err
+	}
+	for _, team := range own {
+		switch team.AfterDeletion() {
+		case api.AfterDeletionNeedsOwner:
+			return problem.New(http.StatusConflict, "last_owner", "You are the only owner of the team "+team.Name+". First make somebody else owner, or delete the team.")
+		case api.AfterDeletionGoes:
+			if !slices.Contains(agreed, team.ID) {
+				return problem.New(http.StatusConflict, "teams_changed", "Nobody else is in the team "+team.Name+" any more, so it would be deleted too. Look at the list again.")
+			}
+			if err := queries.New(tx).DeleteTeamOfOne(ctx, team.ID); err != nil {
+				return fmt.Errorf("delete team: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 // IDs returns every team, for jobs that run at fixed times.
@@ -174,6 +227,22 @@ func Delete(ctx context.Context, tx db.Tx, teamID uuid.UUID) error {
 	return nil
 }
 
+// Other is a team next to the shared one. An administrator sees no more of it than this.
+type Other = queries.ListOtherTeamsRow
+
+func Others(ctx context.Context, tx db.Tx, search string, limit, offset int32) ([]Other, int32, error) {
+	q := queries.New(tx)
+	count, err := q.CountOtherTeams(ctx, search)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count teams: %w", err)
+	}
+	found, err := q.ListOtherTeams(ctx, queries.ListOtherTeamsParams{Search: search, MaxRows: limit, SkipRows: offset})
+	if err != nil {
+		return nil, 0, fmt.Errorf("list teams: %w", err)
+	}
+	return found, int32(count), nil
+}
+
 // Colleague is a person in a team, for the list of members.
 type Colleague struct {
 	UserID      uuid.UUID
@@ -212,13 +281,10 @@ func (w Welcome) NewUser(ctx context.Context, tx db.Tx, userID uuid.UUID, name s
 		return err
 	}
 	q := queries.New(tx)
-	if err := q.CreateSharedTeam(ctx, queries.CreateSharedTeamParams{ID: db.NewID(), Name: "Everyone", Now: db.Now()}); err != nil {
-		return fmt.Errorf("create shared team: %w", err)
-	}
-	// The lock lets two people who sign in first at the same moment take turns.
-	teamID, err := q.LockSharedTeam(ctx)
+	// This locks the team, so two people who sign in first at the same moment take turns.
+	teamID, err := q.SaveSharedTeam(ctx, queries.SaveSharedTeamParams{ID: db.NewID(), Name: "Everyone", Now: db.Now()})
 	if err != nil {
-		return fmt.Errorf("find shared team: %w", err)
+		return fmt.Errorf("save shared team: %w", err)
 	}
 	hasMembers, err := q.HasMembers(ctx, teamID)
 	if err != nil {

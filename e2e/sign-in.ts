@@ -1,9 +1,10 @@
+import { execFileSync } from "node:child_process";
 import { type Browser, expect, type Page } from "@playwright/test";
 
-const password = "a long password for tests";
+export const password = "a long password for tests";
 const mail = "http://localhost:8025/api/v1";
 
-const addressOf = (name: string) => `${name.toLowerCase().replaceAll(" ", ".")}@example.com`;
+export const addressOf = (name: string) => `${name.toLowerCase().replaceAll(" ", ".")}@example.com`;
 
 /** Opens the app in a browser of its own, as somebody with this name. */
 export async function openAs(browser: Browser, name: string): Promise<Page> {
@@ -52,14 +53,19 @@ export async function finishAccount(page: Page, name: string, button: string) {
   await page.getByRole("button", { name: button }).click();
 }
 
+/** The emails to an address, with these words in the subject. */
+export async function emailsTo(page: Page, to: string, subject = "") {
+  const query = encodeURIComponent(`to:"${to}"${subject && ` subject:"${subject}"`}`);
+  return (await page.request.get(`${mail}/search?query=${query}`)).json();
+}
+
 /** Does something that sends an email, and returns the link in that email. */
 export async function linkInEmail(page: Page, to: string, act: () => Promise<unknown>): Promise<string> {
-  const find = async () => (await page.request.get(`${mail}/search?query=${encodeURIComponent(`to:"${to}"`)}`)).json();
-  const before = (await find()).messages_count;
+  const before = (await emailsTo(page, to)).messages_count;
   await act();
   let id = "";
   await expect(async () => {
-    const found = await find();
+    const found = await emailsTo(page, to);
     expect(found.messages_count).toBeGreaterThan(before);
     id = found.messages[0].ID;
   }).toPass({ timeout: 10_000 });
@@ -67,6 +73,19 @@ export async function linkInEmail(page: Page, to: string, act: () => Promise<unk
   const link = /http:\S+#\S+/.exec(Text)?.[0];
   expect(link, `a link in: ${Text}`).toBeTruthy();
   return link ?? "";
+}
+
+/** Signs in at the test sign-in service, which has `admin@example.com` and `user@example.com`. */
+export async function signInThere(page: Page, email: string) {
+  await page.locator("#login").fill(email);
+  await page.locator("#password").fill("password");
+  await page.locator("#submit-login").click();
+}
+
+/** Makes every sign-in one of long ago, so important changes ask again who is there. */
+export function forgetProofs() {
+  const change = ["psql", "-qU", "postgres", "e2e", "-c", "UPDATE sessions SET proven_at = 'epoch'"];
+  execFileSync("docker", ["compose", "-f", "../compose.dev.yaml", "exec", "-T", "postgres", ...change]);
 }
 
 /** Only a table may be wider than the screen, because it scrolls by itself. */

@@ -30,7 +30,7 @@ func (q *Queries) ChangePassword(ctx context.Context, arg ChangePasswordParams) 
 }
 
 const createEmailLink = `-- name: CreateEmailLink :exec
-INSERT INTO email_links (id, email, purpose, token_hash, expires_at) VALUES ($1, $2, $3, $4, $5)
+INSERT INTO email_links (id, email, purpose, token_hash, expires_at, user_id) VALUES ($1, $2, $3, $4, $5, $6)
 `
 
 type CreateEmailLinkParams struct {
@@ -39,6 +39,7 @@ type CreateEmailLinkParams struct {
 	Purpose   string
 	TokenHash []byte
 	ExpiresAt time.Time
+	UserID    *uuid.UUID
 }
 
 func (q *Queries) CreateEmailLink(ctx context.Context, arg CreateEmailLinkParams) error {
@@ -48,13 +49,13 @@ func (q *Queries) CreateEmailLink(ctx context.Context, arg CreateEmailLinkParams
 		arg.Purpose,
 		arg.TokenHash,
 		arg.ExpiresAt,
+		arg.UserID,
 	)
 	return err
 }
 
-const createPassword = `-- name: CreatePassword :execrows
+const createPassword = `-- name: CreatePassword :exec
 INSERT INTO passwords (user_id, email, hash, changed_at) VALUES ($1, $2, $3, $4)
-ON CONFLICT (email) DO NOTHING
 `
 
 type CreatePasswordParams struct {
@@ -64,17 +65,14 @@ type CreatePasswordParams struct {
 	Now    time.Time
 }
 
-func (q *Queries) CreatePassword(ctx context.Context, arg CreatePasswordParams) (int64, error) {
-	result, err := q.db.Exec(ctx, createPassword,
+func (q *Queries) CreatePassword(ctx context.Context, arg CreatePasswordParams) error {
+	_, err := q.db.Exec(ctx, createPassword,
 		arg.UserID,
 		arg.Email,
 		arg.Hash,
 		arg.Now,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	return err
 }
 
 const deleteEmailLinks = `-- name: DeleteEmailLinks :exec
@@ -83,6 +81,16 @@ DELETE FROM email_links WHERE email = $1
 
 func (q *Queries) DeleteEmailLinks(ctx context.Context, email string) error {
 	_, err := q.db.Exec(ctx, deleteEmailLinks, email)
+	return err
+}
+
+const deleteEmailLinksOf = `-- name: DeleteEmailLinksOf :exec
+DELETE FROM email_links WHERE email_links.user_id = $1 OR email IN (SELECT passwords.email FROM passwords WHERE passwords.user_id = $1)
+`
+
+// Those to choose another password, and those to confirm another address.
+func (q *Queries) DeleteEmailLinksOf(ctx context.Context, userID *uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteEmailLinksOf, userID)
 	return err
 }
 
@@ -97,7 +105,7 @@ func (q *Queries) DeleteExpiredEmailLinks(ctx context.Context, now time.Time) er
 }
 
 const getEmailLink = `-- name: GetEmailLink :one
-SELECT email, purpose FROM email_links WHERE token_hash = $1 AND expires_at > $2
+SELECT email, purpose, user_id FROM email_links WHERE token_hash = $1 AND expires_at > $2
 `
 
 type GetEmailLinkParams struct {
@@ -108,12 +116,13 @@ type GetEmailLinkParams struct {
 type GetEmailLinkRow struct {
 	Email   string
 	Purpose string
+	UserID  *uuid.UUID
 }
 
 func (q *Queries) GetEmailLink(ctx context.Context, arg GetEmailLinkParams) (GetEmailLinkRow, error) {
 	row := q.db.QueryRow(ctx, getEmailLink, arg.TokenHash, arg.Now)
 	var i GetEmailLinkRow
-	err := row.Scan(&i.Email, &i.Purpose)
+	err := row.Scan(&i.Email, &i.Purpose, &i.UserID)
 	return i, err
 }
 
@@ -135,6 +144,22 @@ func (q *Queries) GetPassword(ctx context.Context, email string) (GetPasswordRow
 	return i, err
 }
 
+const getPasswordOf = `-- name: GetPasswordOf :one
+SELECT email, hash FROM passwords WHERE user_id = $1
+`
+
+type GetPasswordOfRow struct {
+	Email string
+	Hash  string
+}
+
+func (q *Queries) GetPasswordOf(ctx context.Context, userID uuid.UUID) (GetPasswordOfRow, error) {
+	row := q.db.QueryRow(ctx, getPasswordOf, userID)
+	var i GetPasswordOfRow
+	err := row.Scan(&i.Email, &i.Hash)
+	return i, err
+}
+
 const keepPassword = `-- name: KeepPassword :one
 SELECT user_id FROM passwords WHERE user_id = $1 AND hash = $2 FOR SHARE
 `
@@ -153,7 +178,9 @@ func (q *Queries) KeepPassword(ctx context.Context, arg KeepPasswordParams) (uui
 }
 
 const setEmailLinkToken = `-- name: SetEmailLinkToken :one
-UPDATE email_links SET token_hash = $1 WHERE id = $2 AND expires_at > $3 RETURNING email, purpose
+UPDATE email_links SET token_hash = $1 WHERE email_links.id = $2 AND expires_at > $3
+    AND NOT EXISTS (SELECT FROM users WHERE users.id = email_links.user_id AND blocked_at IS NOT NULL)
+RETURNING email, purpose
 `
 
 type SetEmailLinkTokenParams struct {
@@ -167,11 +194,41 @@ type SetEmailLinkTokenRow struct {
 	Purpose string
 }
 
+// Finds nothing when the user who asked for the link is blocked.
 func (q *Queries) SetEmailLinkToken(ctx context.Context, arg SetEmailLinkTokenParams) (SetEmailLinkTokenRow, error) {
 	row := q.db.QueryRow(ctx, setEmailLinkToken, arg.TokenHash, arg.ID, arg.Now)
 	var i SetEmailLinkTokenRow
 	err := row.Scan(&i.Email, &i.Purpose)
 	return i, err
+}
+
+const setPassword = `-- name: SetPassword :exec
+UPDATE passwords SET hash = $1, changed_at = $2 WHERE user_id = $3
+`
+
+type SetPasswordParams struct {
+	Hash   string
+	Now    time.Time
+	UserID uuid.UUID
+}
+
+func (q *Queries) SetPassword(ctx context.Context, arg SetPasswordParams) error {
+	_, err := q.db.Exec(ctx, setPassword, arg.Hash, arg.Now, arg.UserID)
+	return err
+}
+
+const setPasswordAddress = `-- name: SetPasswordAddress :exec
+UPDATE passwords SET email = $1 WHERE user_id = $2
+`
+
+type SetPasswordAddressParams struct {
+	Email  string
+	UserID uuid.UUID
+}
+
+func (q *Queries) SetPasswordAddress(ctx context.Context, arg SetPasswordAddressParams) error {
+	_, err := q.db.Exec(ctx, setPasswordAddress, arg.Email, arg.UserID)
+	return err
 }
 
 const useEmailLink = `-- name: UseEmailLink :one

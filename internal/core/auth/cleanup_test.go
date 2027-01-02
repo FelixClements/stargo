@@ -30,10 +30,12 @@ func TestCleanupWaitsForNobody(t *testing.T) {
 		}
 	}
 	old := map[string]string{
-		"email_links": "INSERT INTO email_links SELECT gen_random_uuid(), 'a@example.com', 'reset', uuid_send(gen_random_uuid()), now() FROM generate_series(1, 2)",
-		"invitations": "INSERT INTO invitations SELECT gen_random_uuid(), team_id, n || '@example.com', 'member', user_id, NULL, now(), now() FROM team_members, generate_series(1, 2) AS n",
-		"attempts":    "INSERT INTO attempts SELECT uuid_send(gen_random_uuid()), 1, now() FROM generate_series(1, 2)",
-		"sessions":    "INSERT INTO sessions SELECT uuid_send(gen_random_uuid()), id, now(), now(), now() FROM users, generate_series(1, 2)",
+		"email_links":    "INSERT INTO email_links (id, email, purpose, token_hash, expires_at) SELECT gen_random_uuid(), 'a@example.com', 'reset', uuid_send(gen_random_uuid()), now() FROM generate_series(1, 2)",
+		"invitations":    "INSERT INTO invitations SELECT gen_random_uuid(), team_id, n || '@example.com', 'member', user_id, NULL, now(), now() FROM team_members, generate_series(1, 2) AS n",
+		"attempts":       "INSERT INTO attempts SELECT uuid_send(gen_random_uuid()), 1, now() FROM generate_series(1, 2)",
+		"sessions":       "INSERT INTO sessions SELECT uuid_send(gen_random_uuid()), id, now(), now(), now() FROM users, generate_series(1, 2)",
+		"sign_in_starts": "INSERT INTO sign_in_starts SELECT uuid_send(gen_random_uuid()), 'sign-in', NULL, 'n', 'v', '/', now() FROM generate_series(1, 2)",
+		"notices":        "INSERT INTO notices SELECT gen_random_uuid(), 'a@example.com', 'deleted', gen_random_uuid(), now() - interval '31 days' FROM generate_series(1, 2)",
 	}
 	inCore(func(tx db.Tx) {
 		for _, insert := range old {

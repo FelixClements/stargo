@@ -3,6 +3,8 @@ import "@typespec/openapi";
 import "@typespec/openapi3";
 import "./lib/access.tsp";
 import "./lib/common.tsp";
+import "../internal/core/auth/account.tsp";
+import "../internal/core/auth/administration.tsp";
 import "../internal/core/auth/sign_in.tsp";
 import "../internal/core/members/teams.tsp";
 import "../internal/core/users/me.tsp";

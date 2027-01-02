@@ -1,130 +1,59 @@
 package auth
 
 import (
-	"crypto/rand"
-	"crypto/rsa"
-	"encoding/base64"
-	"encoding/json"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/go-jose/go-jose/v4"
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/internal/queries"
 	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/testdb"
+	"example.com/myapp/internal/core/testdb/provider"
 	"example.com/myapp/internal/core/users"
 )
 
-// provider is a small OIDC provider. Tests change the claims it returns.
-type provider struct {
-	*httptest.Server
-	idToken, userInfo map[string]any
-	userInfoStatus    int
-	verifier          string
-}
+type testProvider struct{ *provider.Provider }
 
-func newProvider(t *testing.T) *provider {
-	t.Helper()
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: key}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := &provider{userInfoStatus: http.StatusOK}
-	mux := http.NewServeMux()
-	p.Server = httptest.NewServer(mux)
-	t.Cleanup(p.Close)
-	answer := func(path string, value func(*http.Request) any) {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			if err := json.NewEncoder(w).Encode(value(r)); err != nil {
-				t.Error(err)
-			}
-		})
-	}
-	answer("/.well-known/openid-configuration", func(*http.Request) any {
-		return map[string]any{
-			"issuer": p.URL, "authorization_endpoint": p.URL + "/authorize", "token_endpoint": p.URL + "/token",
-			"jwks_uri": p.URL + "/keys", "userinfo_endpoint": p.URL + "/userinfo",
-			"id_token_signing_alg_values_supported": []string{"RS256"},
-		}
-	})
-	answer("/keys", func(*http.Request) any {
-		return jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: key.Public(), Algorithm: "RS256", Use: "sig"}}}
-	})
-	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer a" {
-			t.Errorf("user info was asked with authorization %q", r.Header.Get("Authorization"))
-		}
-		w.WriteHeader(p.userInfoStatus)
-		if err := json.NewEncoder(w).Encode(p.userInfo); err != nil {
-			t.Error(err)
-		}
-	})
-	answer("/token", func(r *http.Request) any {
-		p.verifier = r.FormValue("code_verifier")
-		payload, err := json.Marshal(p.idToken)
-		if err != nil {
-			t.Error(err)
-		}
-		signed, err := signer.Sign(payload)
-		if err != nil {
-			t.Error(err)
-		}
-		compact, err := signed.CompactSerialize()
-		if err != nil {
-			t.Error(err)
-		}
-		return map[string]any{"access_token": "a", "token_type": "Bearer", "id_token": compact}
-	})
-	p.idToken = map[string]any{
-		"iss": p.URL, "aud": "app", "sub": "s1", "exp": time.Now().Add(time.Hour).Unix(),
-		"email": "a@example.com", "name": "A", "groups": []string{"staff"}, "nonce": "n",
-	}
-	p.userInfo = map[string]any{"sub": "s1"}
-	return p
-}
-
-func (p *provider) auth(database *db.Database) *Auth {
+func (p testProvider) auth(database *db.Database) *Auth {
 	return New(config.Config{PublicURL: "https://app.example.com"}, Config{
 		Issuer: p.URL, ClientID: "app", ClientSecret: "secret", Scopes: []string{"openid"},
 		AdminClaim: "groups", AdminValue: "admins", SSO: true, SSOSession: time.Hour,
 	}, teams.Welcome{}, database, nil)
 }
 
+var testStart = queries.SignInStart{Purpose: toSignIn, Nonce: "n", Verifier: "v"}
+
 func TestIDTokenChecks(t *testing.T) {
 	for name, test := range map[string]struct {
-		change    func(p *provider)
+		change    func(p testProvider)
 		wantError bool
 		wantAdmin bool
 	}{
-		"normal user":              {func(*provider) {}, false, false},
-		"admin in a list":          {func(p *provider) { p.idToken["groups"] = []string{"staff", "admins"} }, false, true},
-		"admin as one text":        {func(p *provider) { p.idToken["groups"] = "admins" }, false, true},
-		"only part of the text":    {func(p *provider) { p.idToken["groups"] = "admins-emea" }, false, false},
-		"admin only in user info":  {func(p *provider) { delete(p.idToken, "groups"); p.userInfo["groups"] = []string{"admins"} }, false, true},
-		"user info of someone":     {func(p *provider) { delete(p.idToken, "groups"); p.userInfo["sub"] = "s2" }, true, false},
-		"token for another app":    {func(p *provider) { p.idToken["aud"] = "other" }, true, false},
-		"token of another issuer":  {func(p *provider) { p.idToken["iss"] = "https://evil.example" }, true, false},
-		"expired token":            {func(p *provider) { p.idToken["exp"] = time.Now().Add(-time.Hour).Unix() }, true, false},
-		"token of another sign-in": {func(p *provider) { p.idToken["nonce"] = "other" }, true, false},
-		"token without nonce":      {func(p *provider) { delete(p.idToken, "nonce") }, true, false},
+		"normal user":              {func(testProvider) {}, false, false},
+		"admin in a list":          {func(p testProvider) { p.IDToken["groups"] = []string{"staff", "admins"} }, false, true},
+		"admin as one text":        {func(p testProvider) { p.IDToken["groups"] = "admins" }, false, true},
+		"only part of the text":    {func(p testProvider) { p.IDToken["groups"] = "admins-emea" }, false, false},
+		"admin only in user info":  {func(p testProvider) { delete(p.IDToken, "groups"); p.UserInfo["groups"] = []string{"admins"} }, false, true},
+		"user info of someone":     {func(p testProvider) { delete(p.IDToken, "groups"); p.UserInfo["sub"] = "s2" }, true, false},
+		"token for another app":    {func(p testProvider) { p.IDToken["aud"] = "other" }, true, false},
+		"token of another issuer":  {func(p testProvider) { p.IDToken["iss"] = "https://evil.example" }, true, false},
+		"expired token":            {func(p testProvider) { p.IDToken["exp"] = time.Now().Add(-time.Hour).Unix() }, true, false},
+		"token of another sign-in": {func(p testProvider) { p.IDToken["nonce"] = "other" }, true, false},
+		"token without nonce":      {func(p testProvider) { delete(p.IDToken, "nonce") }, true, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := newProvider(t)
+			p := testProvider{provider.New(t)}
 			test.change(p)
-			identity, err := p.auth(nil).sso.finish(t.Context(), attempt{State: "s", Nonce: "n", Verifier: "v", Next: "/"}, "code")
+			identity, _, err := p.auth(nil).sso.finish(t.Context(), testStart, "code")
 			if (err != nil) != test.wantError {
 				t.Fatalf("got error %v, want error: %v", err, test.wantError)
 			}
@@ -134,7 +63,7 @@ func TestIDTokenChecks(t *testing.T) {
 			if identity.EmailVerified != nil {
 				t.Errorf("got %v about the address, want nothing", *identity.EmailVerified)
 			}
-			if p.verifier != "v" {
+			if p.Verifier != "v" {
 				t.Errorf("the PKCE verifier was not sent")
 			}
 		})
@@ -179,10 +108,10 @@ func TestWhetherTheAddressWasChecked(t *testing.T) {
 		"the ID token wins from user info": {map[string]any{"email_verified": false}, map[string]any{"email_verified": true}, no},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := newProvider(t)
-			maps.Copy(p.idToken, test.idToken)
-			maps.Copy(p.userInfo, test.userInfo)
-			identity, err := p.auth(nil).sso.finish(t.Context(), attempt{State: "s", Nonce: "n", Verifier: "v", Next: "/"}, "code")
+			p := testProvider{provider.New(t)}
+			maps.Copy(p.IDToken, test.idToken)
+			maps.Copy(p.UserInfo, test.userInfo)
+			identity, _, err := p.auth(nil).sso.finish(t.Context(), testStart, "code")
 			if err != nil || identity.Email == "" {
 				t.Fatalf("got address %q and error %v", identity.Email, err)
 			}
@@ -197,11 +126,11 @@ func TestWhetherTheAddressWasChecked(t *testing.T) {
 // the app needs that answer to know who this is, or which rights they have.
 func TestUserInfoThatFails(t *testing.T) {
 	for missing, wantError := range map[string]bool{"email_verified": false, "email": true, "groups": true} {
-		p := newProvider(t)
-		p.userInfoStatus = http.StatusInternalServerError
-		p.idToken["email_verified"] = true
-		delete(p.idToken, missing)
-		identity, err := p.auth(nil).sso.finish(t.Context(), attempt{State: "s", Nonce: "n", Verifier: "v", Next: "/"}, "code")
+		p := testProvider{provider.New(t)}
+		p.UserInfoStatus = http.StatusInternalServerError
+		p.IDToken["email_verified"] = true
+		delete(p.IDToken, missing)
+		identity, _, err := p.auth(nil).sso.finish(t.Context(), testStart, "code")
 		if (err != nil) != wantError {
 			t.Errorf("without %s: got error %v, want error: %v", missing, err, wantError)
 		}
@@ -222,47 +151,85 @@ func visit(a *Auth, method, target string, cookies []*http.Cookie) *http.Respons
 	return w.Result()
 }
 
-func TestCallbackNeedsTheBrowserThatStarted(t *testing.T) {
-	a := newProvider(t).auth(testdb.New(t))
-	started := visit(a, "GET", "/auth/login", nil)
+// callback goes to the provider, and returns the address with which it sends the browser back.
+func (p testProvider) callback(t *testing.T, started *http.Response) string {
+	t.Helper()
 	location, err := url.Parse(started.Header.Get("Location"))
 	if err != nil || location.Query().Get("code_challenge_method") != "S256" {
 		t.Fatalf("got redirect to %v, want the provider with PKCE", location)
 	}
-	callback := "/auth/callback?code=c&state=" + location.Query().Get("state")
-	if got := visit(a, "GET", callback, nil).StatusCode; got != http.StatusBadRequest {
-		t.Errorf("without cookie: got status %d, want 400", got)
-	}
-	if got := visit(a, "GET", "/auth/callback?code=c&state=other", started.Cookies()).StatusCode; got != http.StatusBadRequest {
-		t.Errorf("with another state: got status %d, want 400", got)
-	}
-	for _, incomplete := range []attempt{{State: "s", Nonce: "", Verifier: "v", Next: "/"}, {State: "s", Nonce: "n", Verifier: "", Next: "/"}} {
-		encoded, err := json.Marshal(incomplete)
-		if err != nil {
-			t.Fatal(err)
+	p.IDToken["nonce"] = location.Query().Get("nonce")
+	return "/auth/callback?code=c&state=" + location.Query().Get("state")
+}
+
+func TestCallbackNeedsTheBrowserThatStarted(t *testing.T) {
+	p, database := testProvider{provider.New(t)}, testdb.New(t)
+	a := p.auth(database)
+	for name, test := range map[string]struct {
+		first func(callback string, cookie *http.Cookie) *http.Response // before the real one
+		want  int                                                       // of the real one
+	}{
+		"by another browser": {func(callback string, _ *http.Cookie) *http.Response {
+			return visit(a, "GET", callback, nil)
+		}, http.StatusSeeOther},
+		"with another secret": {func(callback string, cookie *http.Cookie) *http.Response {
+			return visit(a, "GET", callback, []*http.Cookie{{Name: cookie.Name, Value: cookie.Value + "x"}})
+		}, http.StatusSeeOther},
+		// A start works once, also when nothing came of it.
+		"for another sign-in": {func(_ string, cookie *http.Cookie) *http.Response {
+			return visit(a, "GET", "/auth/callback?code=c&state=other", []*http.Cookie{cookie})
+		}, http.StatusBadRequest},
+		"after a refusal": {func(callback string, cookie *http.Cookie) *http.Response {
+			return visit(a, "GET", callback+"&error=access_denied", []*http.Cookie{cookie})
+		}, http.StatusBadRequest},
+		"after an answer that is not right": {func(callback string, cookie *http.Cookie) *http.Response {
+			nonce := p.IDToken["nonce"]
+			defer func() { p.IDToken["nonce"] = nonce }()
+			p.IDToken["nonce"] = "other"
+			return visit(a, "GET", callback, []*http.Cookie{cookie})
+		}, http.StatusBadRequest},
+		"too late": {func(_ string, _ *http.Cookie) *http.Response {
+			_, err := db.InCore(t.Context(), database, func(tx db.Tx) (any, error) {
+				return tx.Exec(t.Context(), "UPDATE sign_in_starts SET expires_at = now()")
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return visit(a, "GET", "/auth/callback", nil)
+		}, http.StatusBadRequest},
+	} {
+		started := visit(a, "GET", "/auth/login", nil)
+		callback, cookie := p.callback(t, started), started.Cookies()[0]
+		if got := test.first(callback, cookie).StatusCode; got < 400 {
+			t.Errorf("%s: got status %d", name, got)
 		}
-		r := httptest.NewRequest("GET", "/auth/callback?code=c&state=s", nil)
-		r.AddCookie(a.cookie("signin", base64.RawURLEncoding.EncodeToString(encoded), time.Minute))
-		if _, err := a.readAttempt(r); err == nil {
-			t.Errorf("accepted the cookie %+v", incomplete)
+		if got := visit(a, "GET", callback, []*http.Cookie{cookie}).StatusCode; got != test.want {
+			t.Errorf("%s: then the browser that started got status %d, want %d", name, got, test.want)
+		}
+		if got := visit(a, "GET", callback, []*http.Cookie{cookie}).StatusCode; got != http.StatusBadRequest {
+			t.Errorf("%s: a second time: got status %d, want 400", name, got)
 		}
 	}
 }
 
+// Whatever a page says, it is text and never becomes a part of the page.
+func TestPageOfAnErrorIsText(t *testing.T) {
+	w := httptest.NewRecorder()
+	New(config.Config{}, Config{}, teams.Welcome{}, nil, nil).fail(w, httptest.NewRequest("GET", "/", nil), http.StatusForbidden, "<script>", errWrongPassword)
+	if strings.Contains(w.Body.String(), "<script>") {
+		t.Errorf("got %s", w.Body)
+	}
+}
+
 func TestSignInAndOut(t *testing.T) {
-	p := newProvider(t)
+	p := testProvider{provider.New(t)}
 	database := testdb.New(t)
 	a := p.auth(database)
 
 	signIn := func(cookies []*http.Cookie) (*http.Cookie, string) {
 		t.Helper()
 		started := visit(a, "GET", "/auth/login?next=/items", cookies)
-		location, err := url.Parse(started.Header.Get("Location"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		p.idToken["nonce"] = location.Query().Get("nonce")
-		done := visit(a, "GET", "/auth/callback?code=c&state="+location.Query().Get("state"), append(cookies, started.Cookies()...))
+		done := visit(a, "GET", p.callback(t, started), append(cookies, started.Cookies()...))
 		for _, cookie := range done.Cookies() {
 			if cookie.Name == "__Host-session" && cookie.Value != "" {
 				if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" {
@@ -285,7 +252,7 @@ func TestSignInAndOut(t *testing.T) {
 		return users.ActorFrom(ctx)
 	}
 
-	p.idToken["groups"] = []string{"admins"}
+	p.IDToken["groups"] = []string{"admins"}
 	first, next := signIn(nil)
 	if next != "/items" {
 		t.Errorf("got redirect to %q, want /items", next)
@@ -295,7 +262,7 @@ func TestSignInAndOut(t *testing.T) {
 	}
 
 	// The provider takes the admin group away. Older sessions lose the rights too.
-	p.idToken["groups"] = []string{"staff"}
+	p.IDToken["groups"] = []string{"staff"}
 	second, _ := signIn(nil)
 	for _, cookie := range []*http.Cookie{first, second} {
 		if actor, ok := user(cookie); !ok || actor.IsAdmin() {
@@ -328,7 +295,7 @@ func TestFirstSignInTwiceAtTheSameMoment(t *testing.T) {
 	var found [6]uuid.UUID
 	for i := range found {
 		both.Go(func() {
-			user, err := db.InCore(t.Context(), database, func(tx db.Tx) (users.Actor, error) {
+			user, err := db.InCore(t.Context(), database, func(tx db.Tx) (uuid.UUID, error) {
 				return users.SaveSignIn(t.Context(), tx, users.Identity{
 					Issuer: "i", Subject: "s", Email: "a@example.com", EmailVerified: new(true), Name: "A", IsAdmin: false,
 				}, teams.Welcome{})
@@ -336,7 +303,7 @@ func TestFirstSignInTwiceAtTheSameMoment(t *testing.T) {
 			if err != nil {
 				t.Error(err)
 			}
-			found[i] = user.UserID
+			found[i] = user
 		})
 	}
 	both.Wait()
@@ -351,11 +318,11 @@ func TestExpiredSession(t *testing.T) {
 	database := testdb.New(t)
 	user := testdb.NewUser(t, database, "user", false)
 	_, err := db.InCore(t.Context(), database, func(tx db.Tx) (struct{}, error) {
-		token, err := CreateSession(t.Context(), tx, user.UserID, 0)
+		token, err := CreateSession(t.Context(), tx, user.UserID, 0, db.Now(), "")
 		if err != nil {
 			return struct{}{}, err
 		}
-		if _, err := sessionUser(t.Context(), tx, token); err != db.ErrNotFound {
+		if _, err := New(config.Config{}, Config{}, teams.Welcome{}, database, nil).sessionUser(t.Context(), tx, token); err != db.ErrNotFound {
 			t.Errorf("got error %v, want ErrNotFound", err)
 		}
 		if count, err := deleteExpiredSessions(t.Context(), tx); err != nil || count != 1 {
@@ -373,6 +340,7 @@ func TestSafePath(t *testing.T) {
 		"/items?a=b": "/items?a=b", "": "/", "items": "/", "https://evil.example": "/", "//evil.example": "/",
 		"/\\evil.example": "/", "/\t/evil.example": "/", "javascript:alert(1)": "/", "/auth/login": "/", "/x/../auth/login": "/", "/%61uth/login": "/", "/auth": "/",
 		"/.//evil.example": "/", "/x/..//evil.example": "/", "/authors": "/authors",
+		"/" + strings.Repeat("a", 2047): "/" + strings.Repeat("a", 2047), "/" + strings.Repeat("a", 2048): "/",
 	} {
 		if got := safePath(next); got != want {
 			t.Errorf("safePath(%q) = %q, want %q", next, got, want)

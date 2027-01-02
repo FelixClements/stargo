@@ -1,4 +1,4 @@
-import { QueryCache, MutationCache, QueryClient, queryOptions } from "@tanstack/react-query";
+import { QueryCache, MutationCache, QueryClient, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api, signIn, unwrap } from "./client";
 
 function onError(error: Error) {
@@ -26,9 +26,31 @@ export const signInQuery = queryOptions({
   staleTime: Number.POSITIVE_INFINITY,
 });
 
-/** The signed-in user. */
+let shown = "";
+
+/** The signed-in user. When somebody else signed in through another tab, this one starts again. */
 export const meQuery = queryOptions({
   queryKey: ["me"],
-  queryFn: () => unwrap(api.GET("/api/v1/me")),
+  queryFn: async () => {
+    const me = await unwrap(api.GET("/api/v1/me"));
+    shown ||= me.id;
+    if (shown !== me.id) {
+      window.location.reload();
+    }
+    return me;
+  },
   staleTime: 60_000,
+  refetchOnWindowFocus: "always",
 });
+
+/** The page of the own account, also for how long this sign-in counts as recent. */
+export const accountQuery = queryOptions({
+  queryKey: ["account"],
+  queryFn: () => unwrap(api.GET("/api/v1/account")),
+});
+
+/** Changes something, and then shows how everything is now. Also after an error: maybe somebody else changed it. */
+export function useChange<T = void>(change: (value: T) => Promise<unknown>) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: change, onSettled: () => client.invalidateQueries() });
+}

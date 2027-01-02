@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -162,10 +161,14 @@ func TestAddressThatLooksTheSame(t *testing.T) {
 	app.StartJobs()
 	var people []uuid.UUID
 	for name, email := range map[string]string{"kelvin": "\u212aim@example.com", "hidden": "k\x00im@example.com"} {
-		person, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (users.Actor, error) {
-			return users.SaveSignIn(t.Context(), tx, users.Identity{
+		person, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (users.Person, error) {
+			id, err := users.SaveSignIn(t.Context(), tx, users.Identity{
 				Issuer: "test", Subject: name, Email: email, EmailVerified: new(true), Name: "K\x00im", IsAdmin: false,
 			}, teams.Welcome{})
+			if err != nil {
+				return users.Person{}, err
+			}
+			return users.Get(t.Context(), tx, id)
 		})
 		if err != nil || person.Name != "Kim" {
 			t.Fatalf("%s: got %+v and error %v", name, person, err)
@@ -355,26 +358,15 @@ func TestRightsOfTheMomentCount(t *testing.T) {
 // The same, but with a manager who is certainly too late: the owner is still busy.
 func TestChangesInATeamTakeTurns(t *testing.T) {
 	app := apptest.New(t)
-	answer := make(chan int, 1)
-	_, err := db.InCore(t.Context(), app.Database, func(tx db.Tx) (int, error) {
+	got := afterWaiting(t, app, func(tx db.Tx) error {
 		if err := teams.Lock(t.Context(), tx, app.Owner.Team); err != nil {
-			return 0, err
+			return err
 		}
-		if err := teams.SetRole(t.Context(), tx, app.Owner.Team, app.Manager.UserID, teams.RoleMember); err != nil {
-			return 0, err
-		}
-		go func() { answer <- app.Manager.Send("POST", "invitations", invite("friend@example.com", "member"), nil) }()
-		select {
-		case early := <-answer:
-			return 0, fmt.Errorf("the manager did not wait, and got answer %d", early)
-		case <-time.After(300 * time.Millisecond):
-			return 0, nil
-		}
+		return teams.SetRole(t.Context(), tx, app.Owner.Team, app.Manager.UserID, teams.RoleMember)
+	}, func() int {
+		return app.Manager.Send("POST", "invitations", invite("friend@example.com", "member"), nil)
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := <-answer; got != http.StatusForbidden {
+	if got != http.StatusForbidden {
 		t.Errorf("got answer %d to somebody who is no longer manager, want 403", got)
 	}
 }

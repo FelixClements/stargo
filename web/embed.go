@@ -15,7 +15,9 @@ var files embed.FS
 
 // Handler serves the frontend. Paths without a file get index.html, because the
 // frontend decides itself which page belongs to a path.
-func Handler() http.Handler {
+func Handler() http.Handler { return handler(files) }
+
+func handler(files fs.FS) http.Handler {
 	dist, err := fs.Sub(files, "dist")
 	if err != nil {
 		panic(err)
@@ -45,7 +47,8 @@ func Handler() http.Handler {
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
+		// After signing out, the back button must not show a page that the browser kept.
+		w.Header().Set("Cache-Control", "no-store")
 		w.Write(page)
 	})
 }

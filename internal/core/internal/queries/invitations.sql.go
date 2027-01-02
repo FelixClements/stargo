@@ -36,6 +36,24 @@ func (q *Queries) DeleteInvitation(ctx context.Context, arg DeleteInvitationPara
 	return err
 }
 
+const deleteInvitationsFor = `-- name: DeleteInvitationsFor :exec
+DELETE FROM invitations WHERE email = $1
+`
+
+func (q *Queries) DeleteInvitationsFor(ctx context.Context, email string) error {
+	_, err := q.db.Exec(ctx, deleteInvitationsFor, email)
+	return err
+}
+
+const deleteInvitationsFrom = `-- name: DeleteInvitationsFrom :exec
+DELETE FROM invitations WHERE invited_by = $1
+`
+
+func (q *Queries) DeleteInvitationsFrom(ctx context.Context, invitedBy uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteInvitationsFrom, invitedBy)
+	return err
+}
+
 const deleteInvitationsOf = `-- name: DeleteInvitationsOf :exec
 DELETE FROM invitations WHERE team_id = $1 AND invited_by = $2 AND NOT role = ANY ($3::text[])
 `

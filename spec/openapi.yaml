@@ -5,6 +5,431 @@ info:
   version: 0.0.0
 tags: []
 paths:
+  /api/v1/account:
+    get:
+      operationId: AccountApi_get
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Account'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: user
+  /api/v1/account/address:
+    post:
+      operationId: AccountApi_changeAddress
+      description: Sends a link to the new address. The answer does not tell whether somebody has it already.
+      parameters: []
+      responses:
+        '204':
+          description: The same answer for every address, so nobody can find out who has an account.
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmailAddress'
+      x-needs: email
+      x-access: user
+    put:
+      operationId: AccountApi_confirmAddress
+      parameters: []
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkToken'
+      x-needs: email
+      x-access: user
+  /api/v1/account/address/link:
+    post:
+      operationId: AccountApi_openAddress
+      description: Tells what the link is for, only to the person who asked for it.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NewAddress'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LinkToken'
+      x-needs: email
+      x-access: user
+  /api/v1/account/deletion:
+    post:
+      operationId: AccountApi_delete
+      parameters: []
+      responses:
+        '204':
+          description: The answer ends the session.
+          headers:
+            Set-Cookie:
+              required: true
+              schema:
+                type: string
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountDeletion'
+      x-access: user
+  /api/v1/account/name:
+    put:
+      operationId: AccountApi_rename
+      parameters: []
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonName'
+      x-needs: email
+      x-access: user
+  /api/v1/account/password:
+    put:
+      operationId: AccountApi_changePassword
+      description: Ends all other sessions.
+      parameters: []
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChange'
+      x-needs: email
+      x-access: user
+  /api/v1/account/proof/password:
+    post:
+      operationId: AccountApi_proveWithPassword
+      description: Shows again who is there, with the password.
+      parameters: []
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Proof'
+      x-needs: email
+      x-access: user
+  /api/v1/account/proof/sso:
+    post:
+      operationId: AccountApi_proveWithSso
+      description: Shows again who is there, at the sign-in service.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          headers:
+            Set-Cookie:
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoToSignIn'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-needs: sso
+      x-access: user
+  /api/v1/account/sessions:
+    delete:
+      operationId: AccountApi_endOtherSessions
+      description: Signs out everywhere else.
+      parameters: []
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: user
+  /api/v1/account/sessions/{id}:
+    delete:
+      operationId: AccountApi_endSession
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: user
+  /api/v1/admin/teams:
+    get:
+      operationId: OtherTeamsApi_list
+      parameters:
+        - $ref: '#/components/parameters/SearchQuery.search'
+        - $ref: '#/components/parameters/SearchQuery.page'
+        - $ref: '#/components/parameters/SearchQuery.pageSize'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TeamTable'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-needs: sharedTeam
+      x-access: admin
+  /api/v1/admin/teams/{id}:
+    delete:
+      operationId: OtherTeamsApi_delete
+      description: Deletes the team and all its data, without showing that data.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-needs: sharedTeam
+      x-access: admin
+  /api/v1/admin/users:
+    get:
+      operationId: UsersApi_list
+      description: Finds a name, an address or an ID.
+      parameters:
+        - $ref: '#/components/parameters/SearchQuery.search'
+        - $ref: '#/components/parameters/SearchQuery.page'
+        - $ref: '#/components/parameters/SearchQuery.pageSize'
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserTable'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: admin
+  /api/v1/admin/users/{id}:
+    get:
+      operationId: UsersApi_get
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetails'
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: admin
+  /api/v1/admin/users/{id}/administrator:
+    put:
+      operationId: UsersApi_makeAdministrator
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: admin
+    delete:
+      operationId: UsersApi_removeAdministrator
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: admin
+  /api/v1/admin/users/{id}/block:
+    put:
+      operationId: UsersApi_block
+      description: Ends all sessions, links and invitations of this user, and stops new ones.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: admin
+    delete:
+      operationId: UsersApi_unblock
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: admin
+  /api/v1/admin/users/{id}/sessions:
+    delete:
+      operationId: UsersApi_endSessions
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: 'There is no content to send for this request, but the headers may be useful. '
+        default:
+          description: An unexpected error response.
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+      x-access: admin
   /api/v1/invitation:
     post:
       operationId: InvitationApi_open
@@ -611,6 +1036,36 @@ components:
       schema:
         type: string
         format: uuid
+    SearchQuery.page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 10000
+        default: 1
+      explode: false
+    SearchQuery.pageSize:
+      name: pageSize
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 100
+        default: 25
+      explode: false
+    SearchQuery.search:
+      name: search
+      in: query
+      required: false
+      schema:
+        type: string
+        maxLength: 200
+      explode: false
     TableQuery.direction:
       name: direction
       in: query
@@ -655,6 +1110,73 @@ components:
         - owner
         - admin
       description: Who may call an operation.
+    Account:
+      type: object
+      required:
+        - name
+        - email
+        - hasPassword
+        - isProven
+        - teams
+        - sessions
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+        hasPassword:
+          type: boolean
+          description: Otherwise with single sign-on. Then the sign-in service decides about the name and the address.
+        isProven:
+          type: boolean
+          description: Whether this session may now do what needs a recent sign-in.
+        teams:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountTeam'
+        sessions:
+          type: array
+          items:
+            $ref: '#/components/schemas/Session'
+          description: The one that was used last comes first.
+      additionalProperties: false
+    AccountDeletion:
+      type: object
+      required:
+        - teams
+      properties:
+        teams:
+          type: array
+          items:
+            $ref: '#/components/schemas/Uuid'
+          maxItems: 1000
+          description: The teams that the page said would go too.
+      additionalProperties: false
+    AccountTeam:
+      type: object
+      required:
+        - id
+        - name
+        - role
+        - afterDeletion
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+        afterDeletion:
+          $ref: '#/components/schemas/AfterDeletion'
+      additionalProperties: false
+    AfterDeletion:
+      type: string
+      enum:
+        - stays
+        - goes
+        - needsOwner
+      description: What happens to a team when the account of this person is deleted.
     CursorQuery:
       type: object
       properties:
@@ -691,6 +1213,15 @@ components:
           type: boolean
           description: A new account needs a name and a password, and a reset only a password.
       additionalProperties: false
+    GoToSignIn:
+      type: object
+      required:
+        - url
+      properties:
+        url:
+          type: string
+      additionalProperties: false
+      description: Where to send the browser. The cookie lets only this browser come back.
     Invitation:
       type: object
       required:
@@ -900,6 +1431,7 @@ components:
         - name
         - isAdmin
         - mayMakeTeam
+        - sharedTeam
         - teams
       properties:
         id:
@@ -914,6 +1446,9 @@ components:
         mayMakeTeam:
           type: boolean
           description: Whether this user may make another team.
+        sharedTeam:
+          type: boolean
+          description: Everybody who is new joins the same team.
         teams:
           type: array
           items:
@@ -939,9 +1474,11 @@ components:
       type: string
       enum:
         - email
+        - sso
+        - sharedTeam
         - signUp
         - mail
-      description: What an app can have switched off. See SIGN_IN, SIGN_UP and SMTP_HOST in .env.example.
+      description: What an app can have switched off. See SIGN_IN, SIGN_UP, NEW_USERS and SMTP_HOST in .env.example.
     NewAccount:
       type: object
       required:
@@ -958,6 +1495,14 @@ components:
           type: string
           minLength: 1
           maxLength: 100
+      additionalProperties: false
+    NewAddress:
+      type: object
+      required:
+        - email
+      properties:
+        email:
+          type: string
       additionalProperties: false
     NewInvitation:
       type: object
@@ -1009,6 +1554,14 @@ components:
           type: string
           description: The address of the person who is signed in, if there is one.
       additionalProperties: false
+    PasswordChange:
+      type: object
+      required:
+        - password
+      properties:
+        password:
+          $ref: '#/components/schemas/NewPassword'
+      additionalProperties: false
     PasswordChoice:
       type: object
       required:
@@ -1033,6 +1586,16 @@ components:
         password:
           type: string
           maxLength: 128
+      additionalProperties: false
+    PersonName:
+      type: object
+      required:
+        - name
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
       additionalProperties: false
     Problem:
       type: object
@@ -1063,6 +1626,15 @@ components:
           description: 'With code version_conflict: the version the record has now.'
       additionalProperties: false
       description: The one error format of the API (RFC 9457). Handlers return a Go error; internal/core/contract turns it into this.
+    Proof:
+      type: object
+      required:
+        - password
+      properties:
+        password:
+          type: string
+          maxLength: 128
+      additionalProperties: false
     Role:
       type: string
       enum:
@@ -1077,6 +1649,30 @@ components:
       properties:
         role:
           $ref: '#/components/schemas/Role'
+      additionalProperties: false
+    Session:
+      type: object
+      required:
+        - id
+        - device
+        - createdAt
+        - seenAt
+        - isCurrent
+      properties:
+        id:
+          type: string
+          format: uuid
+        device:
+          type: string
+          description: Such as "Firefox on Windows", or empty when it is unknown.
+        createdAt:
+          type: string
+          format: date-time
+        seenAt:
+          type: string
+          format: date-time
+        isCurrent:
+          type: boolean
       additionalProperties: false
     SignInOptions:
       type: object
@@ -1141,3 +1737,132 @@ components:
           minLength: 1
           maxLength: 100
       additionalProperties: false
+    TeamSummary:
+      type: object
+      required:
+        - id
+        - name
+        - people
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        people:
+          type: integer
+          format: int32
+        createdAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    TeamTable:
+      type: object
+      required:
+        - teams
+        - count
+      properties:
+        teams:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeamSummary'
+        count:
+          type: integer
+          format: int32
+          description: The number of teams on all pages together.
+      additionalProperties: false
+    UserDetails:
+      type: object
+      required:
+        - id
+        - name
+        - email
+        - isAdmin
+        - isBlocked
+        - createdAt
+        - isAddressChecked
+        - hasPassword
+        - isAdminByApp
+        - isAdminBySso
+        - sessions
+        - teams
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+        isAdmin:
+          type: boolean
+        isBlocked:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        isAddressChecked:
+          type: boolean
+          description: False when the sign-in service does not say that it checked the address. It can be of somebody else.
+        hasPassword:
+          type: boolean
+          description: Otherwise with single sign-on.
+        isAdminByApp:
+          type: boolean
+          description: An administrator or a command on the server gave these rights.
+        isAdminBySso:
+          type: boolean
+          description: The sign-in service says so. When it still does at the next sign-in, these rights come back.
+        sessions:
+          type: integer
+          format: int32
+          description: The number of places where this user is signed in.
+        teams:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountTeam'
+      additionalProperties: false
+    UserSummary:
+      type: object
+      required:
+        - id
+        - name
+        - email
+        - isAdmin
+        - isBlocked
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+        isAdmin:
+          type: boolean
+        isBlocked:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+      additionalProperties: false
+    UserTable:
+      type: object
+      required:
+        - users
+        - count
+      properties:
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/UserSummary'
+        count:
+          type: integer
+          format: int32
+          description: The number of users on all pages together.
+      additionalProperties: false
+    Uuid:
+      type: string
+      format: uuid

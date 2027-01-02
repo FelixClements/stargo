@@ -168,6 +168,9 @@ func FindInvitation(ctx context.Context, tx db.Tx, token string) (Invitation, er
 // Accept uses the invitation up and puts the user in the team. Only somebody whose address was
 // checked and is the invited one can do this.
 func Accept(ctx context.Context, tx db.Tx, token string, userID uuid.UUID) (uuid.UUID, error) {
+	if err := users.Hold(ctx, tx, userID); err != nil {
+		return uuid.Nil, err
+	}
 	invitation, err := FindInvitation(ctx, tx, token)
 	if errors.Is(err, db.ErrNotFound) {
 		return uuid.Nil, ErrInvitationGone
@@ -205,6 +208,16 @@ func Accept(ctx context.Context, tx db.Tx, token string, userID uuid.UUID) (uuid
 		return invitation.teamID, teams.SetRole(ctx, tx, invitation.teamID, userID, teams.Role(role))
 	}
 	return invitation.teamID, nil
+}
+
+// WithdrawAll ends the invitations that somebody sent, in every team.
+func WithdrawAll(ctx context.Context, tx db.Tx, userID uuid.UUID) error {
+	return queries.New(tx).DeleteInvitationsFrom(ctx, userID)
+}
+
+// ForgetAddress ends the invitations for an address that somebody gave up.
+func ForgetAddress(ctx context.Context, tx db.Tx, email string) error {
+	return queries.New(tx).DeleteInvitationsFor(ctx, email)
 }
 
 // Clean removes invitations that are too old.

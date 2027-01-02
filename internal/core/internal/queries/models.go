@@ -10,10 +10,41 @@ import (
 	"github.com/google/uuid"
 )
 
-type User struct {
+type Notice struct {
 	ID        uuid.UUID
 	Email     string
-	Name      string
+	About     string
+	UserID    uuid.UUID
 	CreatedAt time.Time
-	UpdatedAt time.Time
+}
+
+type Session struct {
+	TokenHash []byte
+	UserID    uuid.UUID
+	CreatedAt time.Time
+	SeenAt    time.Time
+	ExpiresAt time.Time
+	ID        uuid.UUID
+	Device    string
+	ProvenAt  time.Time
+}
+
+type SignInStart struct {
+	TokenHash   []byte
+	Purpose     string
+	SessionHash []byte
+	Nonce       string
+	Verifier    string
+	Next        string
+	ExpiresAt   time.Time
+}
+
+type User struct {
+	ID          uuid.UUID
+	Email       string
+	Name        string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	BlockedAt   *time.Time
+	SignsInWith string
 }

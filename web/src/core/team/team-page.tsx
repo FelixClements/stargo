@@ -1,14 +1,13 @@
-import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useId } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { api, type Schemas, unwrap } from "@/core/client";
 import { ErrorMessage } from "@/core/error-message";
 import { Field, onSubmit } from "@/core/field";
-import { meQuery, signInQuery } from "@/core/queries";
+import { meQuery, signInQuery, useChange } from "@/core/queries";
+import { Section, TypeToConfirm } from "@/core/section";
 import { useTeam } from "@/core/team/team";
 import { NewTeam } from "./new-team";
 import { type Role, roleNames, rolesToGive } from "./roles";
@@ -24,15 +23,6 @@ const invitationsQuery = (teamId: string) =>
     queryKey: ["invitations", teamId],
     queryFn: () => unwrap(api.GET("/api/v1/teams/{teamId}/invitations", { params: { path: { teamId } } })),
   });
-
-/** Does something with the team, and then shows how it is now. Also after an error: maybe somebody else changed it. */
-function useChange<T>(change: (value: T) => Promise<unknown>) {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: change,
-    onSettled: () => Promise.all([["me"], ["members"], ["invitations"]].map((queryKey) => client.invalidateQueries({ queryKey }))),
-  });
-}
 
 /** The people in the team. Only pages that somebody may use are shown, but the server decides. */
 export function TeamPage() {
@@ -66,17 +56,6 @@ export function TeamPage() {
         </Section>
       )}
     </>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{title}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">{children}</CardContent>
-    </Card>
   );
 }
 
@@ -152,7 +131,7 @@ function Member({ member }: { member: Schemas["TeamMember"] }) {
             size="sm"
             aria-label={isMe ? "Leave the team" : `Remove ${member.name}`}
             disabled={remove.isPending}
-            onClick={() => window.confirm(question) && remove.mutate(undefined)}
+            onClick={() => window.confirm(question) && remove.mutate()}
           >
             {isMe ? "Leave" : "Remove"}
           </Button>
@@ -249,24 +228,15 @@ function Rename() {
 
 function DeleteTeam() {
   const team = useTeam();
-  const id = useId();
-  const [typed, setTyped] = useState("");
-  const remove = useMutation({
-    mutationFn: () => unwrap(api.DELETE("/api/v1/teams/{teamId}", { params: { path: { teamId: team.id } } })),
-    onSuccess: () => window.location.assign("/"),
-  });
   return (
-    <div className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor={id} className="leading-normal wrap-anywhere">
-          This deletes the team and all its data, for everybody, for good. Type {team.name} to confirm.
-        </Label>
-        <Input id={id} autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
-      </div>
-      <ErrorMessage error={remove.error} />
-      <Button variant="destructive" disabled={typed !== team.name || remove.isPending} onClick={() => remove.mutate()}>
-        Delete team
-      </Button>
-    </div>
+    <TypeToConfirm
+      warning="This deletes the team and all its data, for everybody, for good."
+      word={team.name}
+      button="Delete team"
+      act={async () => {
+        await unwrap(api.DELETE("/api/v1/teams/{teamId}", { params: { path: { teamId: team.id } } }));
+        window.location.assign("/");
+      }}
+    />
   );
 }

@@ -19,7 +19,7 @@ const tablesOfCore = `(` + visibleInTeam + ` OR ` + onlyForCore + ` OR relname =
 const visibleInTeam = `relname IN ('users', 'teams', 'team_members')`
 
 // These tell how people get in, and which rights they have. A team never sees them.
-const onlyForCore = `relname IN ('identities', 'passwords', 'administrators', 'sessions', 'email_links', 'invitations', 'attempts')`
+const onlyForCore = `relname IN ('identities', 'passwords', 'administrators', 'sessions', 'email_links', 'invitations', 'attempts', 'sign_in_starts', 'notices')`
 
 // ownSchema is true for everything that does not belong to Postgres itself.
 func ownSchema(column string) string {
@@ -55,6 +55,10 @@ var catalogRules = map[string]string{
 			SELECT FROM unnest(conkey, confkey) AS pair (here, there)
 			JOIN pg_attribute a ON a.attrelid = conrelid AND a.attnum = here AND a.attname = 'team_id'
 			JOIN pg_attribute b ON b.attrelid = confrelid AND b.attnum = there AND b.attname = 'team_id')`,
+	"somebody who deletes their account must not be stopped by this: REFERENCES users (id) ON DELETE SET NULL, without NOT NULL": `
+		SELECT relname || ': ' || conname FROM feature_tables JOIN pg_constraint ON conrelid = tab AND contype = 'f' AND confrelid = 'users'::regclass
+		WHERE confdeltype NOT IN ('n', 'c') OR confdeltype = 'n' AND EXISTS (
+			SELECT FROM pg_attribute WHERE attrelid = conrelid AND attnum = ANY (coalesce(confdelsetcols, conkey)) AND attnotnull)`,
 	"this would also empty team_id: write ON DELETE SET NULL (x_id)": `
 		SELECT relname || ': ' || conname FROM feature_tables JOIN pg_constraint ON conrelid = tab AND contype = 'f'
 		WHERE confdeltype IN ('n', 'd') AND cardinality(conkey) > 1 AND confdelsetcols IS NULL`,
@@ -112,6 +116,7 @@ func TestCatalogRulesFindMistakes(t *testing.T) {
 	database := testdb.NewWith(t, tables+`
 CREATE TABLE test_extra (
 	team_id   uuid, id uuid PRIMARY KEY, note_id uuid, note_team uuid,
+	made_by   uuid REFERENCES users, sent_by uuid NOT NULL REFERENCES users ON DELETE SET NULL, read_by uuid REFERENCES users ON DELETE SET NULL,
 	FOREIGN KEY (note_team, note_id) REFERENCES test_notes ON DELETE SET NULL
 );
 ALTER TABLE test_extra ENABLE ROW LEVEL SECURITY;
@@ -133,6 +138,7 @@ CREATE TABLE hidden.corner (id uuid);`)
 	want := [][]string{
 		{"corner", "test_forgotten"}, {"test_extra: open", "test_notes: also_open"}, {"corner", "test_extra", "test_forgotten"}, {"corner", "test_extra", "test_forgotten"}, {"test_extra_pkey"},
 		{"test_extra: test_extra_note_team_note_id_fkey"}, {"test_extra: test_extra_note_team_note_id_fkey"}, {"copied", "everything"}, {"peek", "switch", "switch_too"},
+		{"test_extra: test_extra_made_by_fkey", "test_extra: test_extra_sent_by_fkey"},
 		{"app_team"}, {"also"}, {"invitations"}, {"passwords: open", "sessions: team_reads"},
 	}
 	for rule, sql := range catalogRules {

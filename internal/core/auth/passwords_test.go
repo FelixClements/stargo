@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"sync"
 	"testing"
@@ -9,9 +11,14 @@ import (
 
 	"github.com/google/uuid"
 
+	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/internal/queries"
+	"example.com/myapp/internal/core/problem"
+	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/core/testdb"
+	"example.com/myapp/internal/core/users"
+	"example.com/myapp/internal/gen/api"
 )
 
 func TestPasswords(t *testing.T) {
@@ -55,6 +62,45 @@ func TestPasswords(t *testing.T) {
 	}
 }
 
+// Everybody who signs in waits for the slow work of others. So nobody gets to do it without end.
+func TestNewPasswordCountsBeforeTheSlowWork(t *testing.T) {
+	database := testdb.New(t)
+	a := New(config.Config{}, Config{}, teams.Welcome{}, database, nil)
+	try := func(userID uuid.UUID) error {
+		session, err := db.InCore(t.Context(), database, func(tx db.Tx) (string, error) {
+			return CreateSession(t.Context(), tx, userID, time.Hour, db.Now(), "")
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, stop := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer stop()
+		ctx = context.WithValue(users.WithActor(ctx, users.Actor{UserID: userID}), visitorKey{}, visitor{session: session})
+		_, err = a.AccountApiChangePassword(ctx, api.AccountApiChangePasswordRequestObject{Body: &api.PasswordChange{Password: "a long password"}})
+		return err
+	}
+	nora, err := db.InCore(t.Context(), database, func(tx db.Tx) (uuid.UUID, error) {
+		return createAccount(t.Context(), tx, "nora@example.com", "Nora", "old")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range cap(hashing) {
+		hashing <- struct{}{}
+		defer func() { <-hashing }()
+	}
+	if err := try(testdb.NewUser(t, database, "somebody", false).UserID); !errors.Is(err, errNoPassword) {
+		t.Errorf("with single sign-on: got %v, want that there is no password", err)
+	}
+	for i := range 6 {
+		var refused problem.Error
+		err := try(nora)
+		if tooMany := errors.As(err, &refused) && refused.Status == http.StatusTooManyRequests; tooMany != (i == 5) || !tooMany && !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("time %d: got %v", i+1, err)
+		}
+	}
+}
+
 // Somebody signs in with the old password, and is between checking it and starting the session
 // when the owner of the account chooses a new one. That session must end too.
 func TestNewPasswordWaitsForASignIn(t *testing.T) {
@@ -87,7 +133,7 @@ func TestNewPasswordWaitsForASignIn(t *testing.T) {
 			})
 		})
 		time.Sleep(300 * time.Millisecond)
-		_, err := CreateSession(ctx, tx, user, time.Hour)
+		_, err := CreateSession(ctx, tx, user, time.Hour, db.Now(), "")
 		return 0, err
 	})
 	reset.Wait()

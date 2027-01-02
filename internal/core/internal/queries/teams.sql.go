@@ -33,20 +33,15 @@ func (q *Queries) AddMember(ctx context.Context, arg AddMemberParams) error {
 	return err
 }
 
-const createSharedTeam = `-- name: CreateSharedTeam :exec
-INSERT INTO teams (id, name, is_shared, created_at) VALUES ($1, $2, true, $3)
-ON CONFLICT DO NOTHING
+const countOtherTeams = `-- name: CountOtherTeams :one
+SELECT count(*) FROM teams WHERE NOT is_shared AND strpos(lower(name), lower($1::text)) > 0
 `
 
-type CreateSharedTeamParams struct {
-	ID   uuid.UUID
-	Name string
-	Now  time.Time
-}
-
-func (q *Queries) CreateSharedTeam(ctx context.Context, arg CreateSharedTeamParams) error {
-	_, err := q.db.Exec(ctx, createSharedTeam, arg.ID, arg.Name, arg.Now)
-	return err
+func (q *Queries) CountOtherTeams(ctx context.Context, search string) (int64, error) {
+	row := q.db.QueryRow(ctx, countOtherTeams, search)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createTeam = `-- name: CreateTeam :exec
@@ -76,6 +71,34 @@ func (q *Queries) DeleteTeam(ctx context.Context, id uuid.UUID) (int64, error) {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteTeamOfOne = `-- name: DeleteTeamOfOne :exec
+DELETE FROM teams WHERE id = $1
+`
+
+// For the last person in it, also when it is the shared team.
+func (q *Queries) DeleteTeamOfOne(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteTeamOfOne, id)
+	return err
+}
+
+const getActiveRole = `-- name: GetActiveRole :one
+SELECT role FROM team_members JOIN users ON users.id = team_members.user_id
+WHERE team_id = $1 AND user_id = $2 AND blocked_at IS NULL
+`
+
+type GetActiveRoleParams struct {
+	TeamID uuid.UUID
+	UserID uuid.UUID
+}
+
+// The role of somebody who does something now. Nobody who is blocked has one.
+func (q *Queries) GetActiveRole(ctx context.Context, arg GetActiveRoleParams) (string, error) {
+	row := q.db.QueryRow(ctx, getActiveRole, arg.TeamID, arg.UserID)
+	var role string
+	err := row.Scan(&role)
+	return role, err
 }
 
 const getRole = `-- name: GetRole :one
@@ -144,6 +167,53 @@ func (q *Queries) ListMembers(ctx context.Context, teamID uuid.UUID) ([]ListMemb
 	return items, nil
 }
 
+const listOtherTeams = `-- name: ListOtherTeams :many
+SELECT teams.id, teams.name, teams.created_at,
+    (SELECT count(*) FROM team_members WHERE team_members.team_id = teams.id)::integer AS people
+FROM teams
+WHERE NOT is_shared AND strpos(lower(teams.name), lower($1::text)) > 0
+ORDER BY lower(teams.name), teams.id
+LIMIT $2 OFFSET $3
+`
+
+type ListOtherTeamsParams struct {
+	Search   string
+	MaxRows  int32
+	SkipRows int32
+}
+
+type ListOtherTeamsRow struct {
+	ID        uuid.UUID
+	Name      string
+	CreatedAt time.Time
+	People    int32
+}
+
+func (q *Queries) ListOtherTeams(ctx context.Context, arg ListOtherTeamsParams) ([]ListOtherTeamsRow, error) {
+	rows, err := q.db.Query(ctx, listOtherTeams, arg.Search, arg.MaxRows, arg.SkipRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListOtherTeamsRow{}
+	for rows.Next() {
+		var i ListOtherTeamsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.CreatedAt,
+			&i.People,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTeamIDs = `-- name: ListTeamIDs :many
 SELECT id FROM teams ORDER BY id
 `
@@ -169,16 +239,21 @@ func (q *Queries) ListTeamIDs(ctx context.Context) ([]uuid.UUID, error) {
 }
 
 const listTeamsOfUser = `-- name: ListTeamsOfUser :many
-SELECT teams.id, teams.name, team_members.role FROM team_members
+SELECT teams.id, teams.name, team_members.role,
+    NOT EXISTS (SELECT FROM team_members AS other WHERE other.team_id = teams.id AND other.user_id <> team_members.user_id) AS is_alone,
+    NOT EXISTS (SELECT FROM team_members AS other WHERE other.team_id = teams.id AND other.user_id <> team_members.user_id AND other.role = 'owner') AS is_only_owner
+FROM team_members
 JOIN teams ON teams.id = team_members.team_id
 WHERE team_members.user_id = $1
 ORDER BY lower(teams.name), teams.id
 `
 
 type ListTeamsOfUserRow struct {
-	ID   uuid.UUID
-	Name string
-	Role string
+	ID          uuid.UUID
+	Name        string
+	Role        string
+	IsAlone     bool
+	IsOnlyOwner bool
 }
 
 func (q *Queries) ListTeamsOfUser(ctx context.Context, userID uuid.UUID) ([]ListTeamsOfUserRow, error) {
@@ -190,7 +265,13 @@ func (q *Queries) ListTeamsOfUser(ctx context.Context, userID uuid.UUID) ([]List
 	items := []ListTeamsOfUserRow{}
 	for rows.Next() {
 		var i ListTeamsOfUserRow
-		if err := rows.Scan(&i.ID, &i.Name, &i.Role); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Role,
+			&i.IsAlone,
+			&i.IsOnlyOwner,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -199,17 +280,6 @@ func (q *Queries) ListTeamsOfUser(ctx context.Context, userID uuid.UUID) ([]List
 		return nil, err
 	}
 	return items, nil
-}
-
-const lockSharedTeam = `-- name: LockSharedTeam :one
-SELECT id FROM teams WHERE is_shared FOR UPDATE
-`
-
-func (q *Queries) LockSharedTeam(ctx context.Context) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, lockSharedTeam)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
 }
 
 const lockTeam = `-- name: LockTeam :one
@@ -249,6 +319,26 @@ type RenameTeamParams struct {
 func (q *Queries) RenameTeam(ctx context.Context, arg RenameTeamParams) error {
 	_, err := q.db.Exec(ctx, renameTeam, arg.Name, arg.ID)
 	return err
+}
+
+const saveSharedTeam = `-- name: SaveSharedTeam :one
+INSERT INTO teams (id, name, is_shared, created_at) VALUES ($1, $2, true, $3)
+ON CONFLICT (is_shared) WHERE is_shared DO UPDATE SET name = teams.name
+RETURNING id
+`
+
+type SaveSharedTeamParams struct {
+	ID   uuid.UUID
+	Name string
+	Now  time.Time
+}
+
+// Makes the shared team, or locks the one that exists.
+func (q *Queries) SaveSharedTeam(ctx context.Context, arg SaveSharedTeamParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, saveSharedTeam, arg.ID, arg.Name, arg.Now)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const setRole = `-- name: SetRole :exec

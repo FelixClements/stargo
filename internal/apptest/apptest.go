@@ -52,7 +52,10 @@ type Person struct {
 }
 
 // Everything is an app with every way to sign in.
-var Everything = auth.Config{SSO: true, Email: true, SignUp: true, Mail: true, SSOSession: time.Hour, EmailSession: time.Hour}
+var Everything = auth.Config{
+	SSO: true, Issuer: testdb.Issuer, AdminClaim: "groups", AdminValue: "admins",
+	Email: true, SignUp: true, Mail: true, SSOSession: time.Hour, EmailSession: time.Hour,
+}
 
 func New(t *testing.T) App { return NewWith(t, Everything, teams.Welcome{}) }
 
@@ -78,7 +81,7 @@ func NewWith(t *testing.T, who auth.Config, welcome teams.Welcome) App {
 					return "", err
 				}
 			}
-			return auth.CreateSession(t.Context(), tx, user.UserID, time.Hour)
+			return auth.CreateSession(t.Context(), tx, user.UserID, time.Hour, time.Now(), "")
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -202,9 +205,33 @@ func (p Person) Want(status int, method, path, body string, result any) {
 	}
 }
 
-// Status is for addresses outside the contract, whose errors are not a Problem.
-func (p Person) Status(method, path string) int {
+// Visit goes to an address outside the contract, as a browser with this session and these cookies.
+func (p Person) Visit(method, path string, cookies ...*http.Cookie) *http.Response {
+	r := httptest.NewRequestWithContext(p.t.Context(), method, path, nil)
+	if p.session != "" {
+		r.AddCookie(&http.Cookie{Name: "session", Value: p.session})
+	}
+	for _, cookie := range cookies {
+		r.AddCookie(cookie)
+	}
 	w := httptest.NewRecorder()
-	p.handler.ServeHTTP(w, httptest.NewRequestWithContext(p.t.Context(), method, path, nil))
-	return w.Code
+	p.handler.ServeHTTP(w, r)
+	return w.Result()
+}
+
+// At returns the person who has the session of a cookie.
+func (p Person) At(session *http.Cookie) Person {
+	p.session = session.Value
+	return p
+}
+
+// Start sends a request that leads to the sign-in service, and returns that address and the cookies.
+func (p Person) Start(path string) (string, []*http.Cookie) {
+	p.t.Helper()
+	w := p.do("POST", path, "")
+	var answer struct{ URL string }
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != http.StatusOK {
+		p.t.Fatalf("POST %s: got status %d: %s", path, w.Code, w.Body)
+	}
+	return answer.URL, w.Result().Cookies()
 }

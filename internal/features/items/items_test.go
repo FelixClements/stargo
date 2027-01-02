@@ -56,6 +56,19 @@ func TestOnlyAuthorAndManagersChangeAnItem(t *testing.T) {
 	app.Owner.Want(http.StatusNoContent, "DELETE", path, "", nil)
 }
 
+func TestItemStaysWithoutItsAuthor(t *testing.T) {
+	app := apptest.New(t)
+	path := "items/" + create(app.Member, "Lamp").Id.String()
+	var me api.Me
+	app.Member.Want(http.StatusOK, "GET", "/api/v1/me", "", &me)
+	app.Member.Want(http.StatusNoContent, "POST", "/api/v1/account/deletion", fmt.Sprintf(`{"teams":[%q,%q]}`, me.Teams[0].Id, me.Teams[1].Id), nil)
+	var item api.Item
+	app.Colleague.Want(http.StatusOK, "GET", path, "", &item)
+	if item.Name != "Lamp" || item.AuthorName != nil {
+		t.Errorf("got %+v, want the lamp without an author", item)
+	}
+}
+
 func TestOtherTeamsSeeNothing(t *testing.T) {
 	app := apptest.New(t)
 	path := "items/" + create(app.Member, "Secret").Id.String()

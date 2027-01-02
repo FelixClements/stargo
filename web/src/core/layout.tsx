@@ -36,7 +36,7 @@ export function Layout() {
             myapp
           </Link>
           {team && teams.length > 1 && <TeamChoice teams={teams} current={team.id} />}
-          <nav className="flex flex-1 flex-wrap gap-4 text-sm">
+          <nav className="order-last flex w-full flex-wrap gap-4 text-sm sm:order-none sm:w-auto sm:flex-1">
             {pages.map(({ path, nav }) => (
               <Link
                 key={path}
@@ -47,7 +47,9 @@ export function Layout() {
               </Link>
             ))}
           </nav>
-          <span className="text-muted-foreground text-sm">{name}</span>
+          <Link to="/account" title="Your account" className="text-muted-foreground hover:text-foreground ml-auto text-sm wrap-anywhere">
+            {name}
+          </Link>
           <Button variant="outline" size="sm" onClick={() => leave.mutate()} disabled={leave.isPending}>
             Sign out
           </Button>

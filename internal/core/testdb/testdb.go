@@ -76,13 +76,20 @@ func NewWith(t *testing.T, statements string) *db.Database {
 	return database
 }
 
+// Issuer is the sign-in service of the people that NewUser makes.
+const Issuer = "test"
+
 // NewUser saves a user with a team of their own, as a sign-in would.
-func NewUser(t *testing.T, database *db.Database, name string, isAdmin bool) users.Actor {
+func NewUser(t *testing.T, database *db.Database, name string, isAdmin bool) users.Person {
 	t.Helper()
-	user, err := db.InCore(t.Context(), database, func(tx db.Tx) (users.Actor, error) {
-		return users.SaveSignIn(t.Context(), tx, users.Identity{
-			Issuer: "test", Subject: name, Email: name + "@example.com", EmailVerified: new(true), Name: name, IsAdmin: isAdmin,
+	user, err := db.InCore(t.Context(), database, func(tx db.Tx) (users.Person, error) {
+		id, err := users.SaveSignIn(t.Context(), tx, users.Identity{
+			Issuer: Issuer, Subject: name, Email: name + "@example.com", EmailVerified: new(true), Name: name, IsAdmin: isAdmin,
 		}, teams.Welcome{})
+		if err != nil {
+			return users.Person{}, err
+		}
+		return users.Get(t.Context(), tx, id)
 	})
 	if err != nil {
 		t.Fatalf("create user: %v", err)

@@ -34,7 +34,10 @@ var (
 	emailsFromSite       = limits.Limit{Name: "emails from a site for an address", Max: 3, Per: time.Hour}
 	emailsFromNetwork    = limits.Limit{Name: "emails from a network", Max: 30, Per: time.Hour}
 	emailsForAddress     = limits.Limit{Name: "emails for an address", Max: 20, Per: time.Hour}
-	linksFromNetwork     = limits.Limit{Name: "links from a network", Max: 100, Per: 15 * time.Minute}
+	// For a new password, and as many for another address.
+	changesOfUser = limits.Limit{Name: "changes of a user", Max: 5, Per: time.Hour}
+	// Nobody can guess a link. This one only stops a flood, so an office never notices it.
+	linksFromNetwork = limits.Limit{Name: "links from a network", Max: 500, Per: 15 * time.Minute}
 )
 
 // What an email link is for.
@@ -42,12 +45,15 @@ const (
 	forNewAccount    = "sign-up"
 	forAdministrator = "administrator"
 	forNewPassword   = "reset"
+	forAddress       = "address"
 )
+
+// How long a link works.
+var linkLifetimes = map[string]time.Duration{forNewAccount: 24 * time.Hour, forNewPassword: time.Hour, forAddress: time.Hour}
 
 var (
 	errWrongPassword = problem.New(http.StatusForbidden, "wrong_password", "The email address or the password is not right.")
 	errLinkGone      = problem.New(http.StatusNotFound, "link_gone", "This link does not work any more. It is too old, or was used before. Ask for a new one.")
-	errHasAccount    = problem.New(http.StatusConflict, "has_account", "This address already has an account. Sign in, or choose a new password if you forgot it.")
 )
 
 func (a *Auth) SignInApiOptions(context.Context, api.SignInApiOptionsRequestObject) (api.SignInApiOptionsResponseObject, error) {
@@ -57,89 +63,56 @@ func (a *Auth) SignInApiOptions(context.Context, api.SignInApiOptionsRequestObje
 }
 
 func (a *Auth) SignInApiWithPassword(ctx context.Context, request api.SignInApiWithPasswordRequestObject) (api.SignInApiWithPasswordResponseObject, error) {
-	from := visitorOf(ctx)
 	email, err := users.CleanEmail(request.Body.Email)
 	if err != nil {
 		return nil, err
 	}
-	mine, ofNetwork, ofAccount := passwordsFromSite.By(from.site+"\n"+email), passwordsFromNetwork.By(from.network), passwordsForAccount.By(email)
-	err = limits.Count(ctx, a.database, mine, ofNetwork, ofAccount)
-	if err != nil {
-		return nil, err
-	}
-
-	// An address without an account goes through the same steps, so it takes the same time.
-	account, err := db.InCore(ctx, a.database, func(tx db.Tx) (queries.GetPasswordRow, error) { return queries.New(tx).GetPassword(ctx, email) })
-	err = db.Found(err, "get password")
-	unknown := errors.Is(err, db.ErrNotFound)
-	if unknown {
-		account.Hash = noAccount
-	} else if err != nil {
-		return nil, err
-	}
-	fits, err := passwordFits(ctx, request.Body.Password, account.Hash)
-	if err != nil {
-		return nil, err
-	}
-	if unknown || !fits {
-		return nil, errWrongPassword
-	}
-
-	cookie, err := db.InCore(ctx, a.database, func(tx db.Tx) (*http.Cookie, error) {
-		// Somebody may just have chosen a new password, which ends all sessions. This one must not escape.
-		_, err := queries.New(tx).KeepPassword(ctx, queries.KeepPasswordParams(account))
-		if err := db.Found(err, "keep password"); errors.Is(err, db.ErrNotFound) {
-			return nil, errWrongPassword
-		} else if err != nil {
-			return nil, err
-		}
-		// In the order of Count, so that these cannot wait for each other.
-		if err := limits.Forget(ctx, tx, mine); err != nil {
-			return nil, err
-		}
-		if err := limits.TakeBack(ctx, tx, ofNetwork, ofAccount); err != nil {
-			return nil, err
-		}
-		return a.newSession(ctx, tx, from, account.UserID, a.config.EmailSession)
+	cookie, err := withPassword(ctx, a, email, request.Body.Password, func(tx db.Tx, userID uuid.UUID) (*http.Cookie, error) {
+		slog.InfoContext(ctx, "signed in", "user_id", userID)
+		return a.newSession(ctx, tx, visitorOf(ctx), userID, a.config.EmailSession, db.Now())
 	})
 	if err != nil {
 		return nil, err
 	}
-	slog.InfoContext(ctx, "signed in", "user_id", account.UserID)
 	return api.SignInApiWithPassword204Response{Headers: api.SignInApiWithPassword204ResponseHeaders{SetCookie: cookie.String()}}, nil
 }
 
 func (a *Auth) SignInApiSignUp(ctx context.Context, request api.SignInApiSignUpRequestObject) (api.SignInApiSignUpResponseObject, error) {
-	return api.SignInApiSignUp204Response{}, a.requestLink(ctx, request.Body.Email, forNewAccount, 24*time.Hour)
+	return api.SignInApiSignUp204Response{}, a.requestLink(ctx, request.Body.Email, forNewAccount)
 }
 
 func (a *Auth) SignInApiForgotPassword(ctx context.Context, request api.SignInApiForgotPasswordRequestObject) (api.SignInApiForgotPasswordResponseObject, error) {
-	return api.SignInApiForgotPassword204Response{}, a.requestLink(ctx, request.Body.Email, forNewPassword, time.Hour)
+	return api.SignInApiForgotPassword204Response{}, a.requestLink(ctx, request.Body.Email, forNewPassword)
 }
 
 // requestLink does the same for every address. Only the job looks whether there is an account.
-func (a *Auth) requestLink(ctx context.Context, typed, purpose string, lifetime time.Duration) error {
+func (a *Auth) requestLink(ctx context.Context, typed, purpose string) error {
 	email, err := users.CleanEmail(typed)
 	if err != nil {
 		return err
 	}
-	// A purpose has its own count, so that nobody can stop a new password by asking for accounts.
-	from, about := visitorOf(ctx), purpose+"\n"+email
-	err = limits.Count(ctx, a.database, emailsFromSite.By(from.site+"\n"+about), emailsFromNetwork.By(from.network), emailsForAddress.By(about))
-	if err != nil {
+	if err := limits.Count(ctx, a.database, emailLimits(ctx, email, purpose)...); err != nil {
 		return err
 	}
-	_, err = db.InCore(ctx, a.database, func(tx db.Tx) (struct{}, error) {
-		id := db.NewID()
-		err := queries.New(tx).CreateEmailLink(ctx, queries.CreateEmailLinkParams{
-			ID: id, Email: email, Purpose: purpose, TokenHash: nil, ExpiresAt: db.Now().Add(lifetime),
-		})
-		if err != nil {
-			return struct{}{}, fmt.Errorf("create link: %w", err)
-		}
-		return struct{}{}, a.queue.Enqueue(ctx, tx, linkRequested{LinkID: id})
-	})
+	_, err = db.InCore(ctx, a.database, func(tx db.Tx) (none, error) { return none{}, a.saveLink(ctx, tx, email, purpose, nil) })
 	return err
+}
+
+// emailLimits has a count for each purpose, so that nobody can stop a new password by asking for accounts.
+func emailLimits(ctx context.Context, email, purpose string) []limits.Attempt {
+	from, about := visitorOf(ctx), purpose+"\n"+email
+	return []limits.Attempt{emailsFromSite.By(from.site + "\n" + about), emailsFromNetwork.By(from.network), emailsForAddress.By(about)}
+}
+
+func (a *Auth) saveLink(ctx context.Context, tx db.Tx, email, purpose string, userID *uuid.UUID) error {
+	id := db.NewID()
+	err := queries.New(tx).CreateEmailLink(ctx, queries.CreateEmailLinkParams{
+		ID: id, Email: email, Purpose: purpose, TokenHash: nil, ExpiresAt: db.Now().Add(linkLifetimes[purpose]), UserID: userID,
+	})
+	if err != nil {
+		return fmt.Errorf("create link: %w", err)
+	}
+	return a.queue.Enqueue(ctx, tx, linkRequested{LinkID: id})
 }
 
 // linkRequested sends the link. Only the job makes the secret, so it is never stored.
@@ -153,14 +126,14 @@ func init() { jobs.RegisterCore(sendLink) }
 
 func sendLink(ctx context.Context, deps jobs.Deps, args linkRequested) error {
 	token, hash := secret.New()
-	var hasAccount bool
+	var use users.UseOfAddress
 	link, err := db.InCore(ctx, deps.Database, func(tx db.Tx) (queries.SetEmailLinkTokenRow, error) {
 		q := queries.New(tx)
 		link, err := q.SetEmailLinkToken(ctx, queries.SetEmailLinkTokenParams{ID: args.LinkID, TokenHash: hash, Now: db.Now()})
 		if err := db.Found(err, "set secret of link"); err != nil {
 			return link, err
 		}
-		hasAccount, err = accountExists(ctx, tx, link.Email)
+		use, err = users.FindUseOfAddress(ctx, tx, link.Email)
 		return link, err
 	})
 	if errors.Is(err, db.ErrNotFound) {
@@ -169,9 +142,16 @@ func sendLink(ctx context.Context, deps jobs.Deps, args linkRequested) error {
 	if err != nil {
 		return err
 	}
+	isBlocked := use.IsBlocked
+	if link.Purpose == forNewPassword {
+		isBlocked = use.IsPasswordBlocked // and not another account, which may be of somebody else
+	}
 	message := mail.Message{Link: deps.PublicURL + "/link#" + token}
 	switch {
-	case link.Purpose == forNewAccount && hasAccount:
+	case isBlocked:
+		message.Subject, message.Link = "Your account is blocked", ""
+		message.Text = []mail.Line{"Somebody, probably you, wanted to use this address to sign in. But it belongs to an account that is blocked. Ask the people who run this app."}
+	case link.Purpose == forNewAccount && use.HasPassword:
 		message.Subject, message.Link = "You already have an account", deps.PublicURL+"/sign-in"
 		message.Text = []mail.Line{
 			"Somebody, probably you, wanted to make an account with this address. But you already have one.",
@@ -183,7 +163,19 @@ func sendLink(ctx context.Context, deps jobs.Deps, args linkRequested) error {
 			"Was this not you? Then you can ignore this email.",
 			"To finish your account, open this link. It works for 24 hours:",
 		}
-	case link.Purpose == forNewPassword && hasAccount:
+	case link.Purpose == forAddress && use.HasPassword:
+		message.Subject, message.Link = "This address already belongs to an account", deps.PublicURL+"/sign-in"
+		message.Text = []mail.Line{
+			"Somebody, probably you, wanted to use this address for another account. But it already belongs to one, so nothing changed.",
+			"To use it for the other account, first give this one another address, or delete it. You can sign in to it here:",
+		}
+	case link.Purpose == forAddress:
+		message.Subject, message.Link = "Confirm your email address", deps.PublicURL+"/new-address#"+token
+		message.Text = []mail.Line{
+			"Somebody wants to use this address for their account. Was this not you? Then ignore this email. Do not open the link.",
+			"To confirm it, open this link in the browser in which you are signed in. It works for 1 hour:",
+		}
+	case link.Purpose == forNewPassword && use.HasPassword:
 		message.Subject = "Choose a new password"
 		message.Text = []mail.Line{
 			"Was this not you? Then you can ignore this email. Your password stays the same.",
@@ -193,15 +185,6 @@ func sendLink(ctx context.Context, deps jobs.Deps, args linkRequested) error {
 		return nil // nobody has this address here
 	}
 	return deps.Mail.Send(ctx, link.Email, message)
-}
-
-func accountExists(ctx context.Context, tx db.Tx, email string) (bool, error) {
-	_, err := queries.New(tx).GetPassword(ctx, email)
-	err = db.Found(err, "find account")
-	if errors.Is(err, db.ErrNotFound) {
-		return false, nil
-	}
-	return err == nil, err
 }
 
 // findLink does not use the link up. A link to make an account stops working when the app no
@@ -221,6 +204,9 @@ func (a *Auth) findLink(ctx context.Context, token string) (queries.GetEmailLink
 
 func (a *Auth) SignInApiOpenLink(ctx context.Context, request api.SignInApiOpenLinkRequestObject) (api.SignInApiOpenLinkResponseObject, error) {
 	link, err := a.findLink(ctx, request.Body.Token)
+	if link.Purpose == forAddress {
+		return nil, errLinkGone
+	}
 	return api.SignInApiOpenLink200JSONResponse{Email: link.Email, NewAccount: link.Purpose != forNewPassword}, err
 }
 
@@ -230,7 +216,7 @@ func (a *Auth) SignInApiCreateAccount(ctx context.Context, request api.SignInApi
 		return nil, err
 	}
 	cookie, err := a.useLink(ctx, request.Body.Token, request.Body.Password, func(tx db.Tx, email, purpose, hash string) (uuid.UUID, error) {
-		if purpose == forNewPassword {
+		if purpose != forNewAccount && purpose != forAdministrator {
 			return uuid.Nil, errLinkGone
 		}
 		userID, err := createAccount(ctx, tx, email, name, hash)
@@ -261,6 +247,10 @@ func (a *Auth) SignInApiChoosePassword(ctx context.Context, request api.SignInAp
 		} else if err != nil {
 			return uuid.Nil, err
 		}
+		// Also a link to move the account to another address, which somebody else may have asked for.
+		if err := queries.New(tx).DeleteEmailLinksOf(ctx, &userID); err != nil {
+			return uuid.Nil, err
+		}
 		if _, err := DeleteUserSessions(ctx, tx, userID); err != nil {
 			return uuid.Nil, err
 		}
@@ -289,6 +279,13 @@ func (a *Auth) useLink(ctx context.Context, token, password string, do func(tx d
 		if err := users.Lock(ctx, tx, link.Email); err != nil {
 			return nil, err
 		}
+		if account, err := q.GetPassword(ctx, link.Email); err == nil {
+			if err := users.HoldForChange(ctx, tx, account.UserID); err != nil {
+				return nil, err
+			}
+		} else if err := db.Found(err, "find account"); !errors.Is(err, db.ErrNotFound) {
+			return nil, err
+		}
 		purpose, err := q.UseEmailLink(ctx, queries.UseEmailLinkParams{TokenHash: secret.Hash(token), Now: db.Now()})
 		if err := db.Found(err, "use link"); errors.Is(err, db.ErrNotFound) {
 			return nil, errLinkGone // somebody was faster
@@ -304,22 +301,18 @@ func (a *Auth) useLink(ctx context.Context, token, password string, do func(tx d
 			return nil, fmt.Errorf("delete links: %w", err)
 		}
 		slog.InfoContext(ctx, "signed in with a link", "user_id", userID)
-		return a.newSession(ctx, tx, visitorOf(ctx), userID, a.config.EmailSession)
+		return a.newSession(ctx, tx, visitorOf(ctx), userID, a.config.EmailSession, db.Now())
 	})
 }
 
 // createAccount makes a user who signs in with a password. Somebody checked that the address is theirs.
 func createAccount(ctx context.Context, tx db.Tx, email, name, hash string) (uuid.UUID, error) {
-	userID, err := users.Create(ctx, tx, email, name)
+	userID, err := users.Create(ctx, tx, email, name, users.WithPassword)
 	if err != nil {
 		return uuid.Nil, err
 	}
-	count, err := queries.New(tx).CreatePassword(ctx, queries.CreatePasswordParams{UserID: userID, Email: email, Hash: hash, Now: db.Now()})
-	if err != nil {
+	if err := queries.New(tx).CreatePassword(ctx, queries.CreatePasswordParams{UserID: userID, Email: email, Hash: hash, Now: db.Now()}); err != nil {
 		return uuid.Nil, fmt.Errorf("save password: %w", err)
-	}
-	if count == 0 {
-		return uuid.Nil, errHasAccount
 	}
 	return userID, nil
 }
@@ -343,19 +336,19 @@ func (a *Auth) findInvitation(ctx context.Context, token string) (members.Invita
 	if err := limits.Count(ctx, a.database, linksFromNetwork.By(visitorOf(ctx).network)); err != nil {
 		return members.Invitation{}, false, err
 	}
-	var hasAccount bool
+	var use users.UseOfAddress
 	invitation, err := db.InCore(ctx, a.database, func(tx db.Tx) (members.Invitation, error) {
 		invitation, err := members.FindInvitation(ctx, tx, token)
 		if err != nil {
 			return invitation, err
 		}
-		hasAccount, err = accountExists(ctx, tx, invitation.Email)
+		use, err = users.FindUseOfAddress(ctx, tx, invitation.Email)
 		return invitation, err
 	})
 	if errors.Is(err, db.ErrNotFound) {
 		err = members.ErrInvitationGone
 	}
-	return invitation, hasAccount, err
+	return invitation, use.HasPassword, err
 }
 
 func (a *Auth) InvitationApiAccept(ctx context.Context, request api.InvitationApiAcceptRequestObject) (api.InvitationApiAcceptResponseObject, error) {
@@ -378,7 +371,7 @@ func (a *Auth) InvitationApiCreateAccount(ctx context.Context, request api.Invit
 		return nil, err
 	}
 	if hasAccount {
-		return nil, errHasAccount
+		return nil, users.ErrHasAccount
 	}
 	hash, err := hashPassword(ctx, request.Body.Password)
 	if err != nil {
@@ -401,7 +394,7 @@ func (a *Auth) InvitationApiCreateAccount(ctx context.Context, request api.Invit
 		if err := queries.New(tx).DeleteEmailLinks(ctx, invitation.Email); err != nil {
 			return nil, fmt.Errorf("delete links: %w", err)
 		}
-		return a.newSession(ctx, tx, visitorOf(ctx), userID, a.config.EmailSession)
+		return a.newSession(ctx, tx, visitorOf(ctx), userID, a.config.EmailSession, db.Now())
 	})
 	if err != nil {
 		return nil, err
@@ -418,13 +411,13 @@ func CreateAdministrator(ctx context.Context, database *db.Database, publicURL, 
 	}
 	token, hash := secret.New()
 	_, err = db.InCore(ctx, database, func(tx db.Tx) (struct{}, error) {
-		if exists, err := accountExists(ctx, tx, email); err != nil {
+		if use, err := users.FindUseOfAddress(ctx, tx, email); err != nil {
 			return struct{}{}, err
-		} else if exists {
+		} else if use.HasPassword {
 			return struct{}{}, errors.New("this address already has an account. To make it an administrator, run: admin grant " + email)
 		}
 		return struct{}{}, queries.New(tx).CreateEmailLink(ctx, queries.CreateEmailLinkParams{
-			ID: db.NewID(), Email: email, Purpose: forAdministrator, TokenHash: hash, ExpiresAt: db.Now().Add(24 * time.Hour),
+			ID: db.NewID(), Email: email, Purpose: forAdministrator, TokenHash: hash, ExpiresAt: db.Now().Add(24 * time.Hour), UserID: nil,
 		})
 	})
 	return publicURL + "/link#" + token, err

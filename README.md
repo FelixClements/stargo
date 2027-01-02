@@ -8,8 +8,8 @@ A GitHub template for web apps that are built with coding agents such as Claude 
 
 | Works now | Not built yet |
 |---|---|
-| Sign-in by email with a password, single sign-on (OpenID Connect), or both | Account page, and managing users as administrator |
-| Teams with roles and invitations. Postgres itself refuses the data of other teams | |
+| Sign-in by email with a password, single sign-on (OpenID Connect), or both. A page for your own account | |
+| Teams with roles and invitations. Postgres itself refuses the data of other teams. Administrators find and block users | |
 | Typed API with validation, jobs, email, logs, metrics | File uploads, Excel export, history of changes |
 | Example pages: a table with search and pages, and a form | More ready-made parts for pages, a menu for phones |
 | `make feature`, `make check` and a hook that keeps an agent from finishing with failing checks | |

@@ -27,6 +27,8 @@ test.each([
   ["/%5Cevil.example", "/"],
   ["/%09/evil.example", "/"],
   ["/%", "/"],
+  [`/${"a".repeat(2047)}`, `/${"a".repeat(2047)}`],
+  [`/${"a".repeat(2048)}`, "/"],
 ])("after signing in, %j goes to %s", (next, want) => {
   expect(safePath(next)).toBe(want);
 });

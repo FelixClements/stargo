@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ErrorMessage } from "@/core/error-message";
 import { formatMoney } from "@/core/money";
+import { Pages } from "@/core/pages";
 import { useTeam } from "@/core/team/team";
 import { ItemForm } from "./item-form";
 import { type Item, itemsQuery, type TableQuery, useDeleteItem } from "./queries";
@@ -20,7 +21,6 @@ export function ItemsPage() {
   const team = useTeam();
   const [query, setQuery] = useState<TableQuery>({ sort: "createdAt", direction: "desc", page: 1, pageSize: 25, search: "" });
   const items = useQuery(itemsQuery(team.id, query));
-  const pages = Math.max(1, Math.ceil((items.data?.count ?? 0) / query.pageSize));
 
   function sortBy(sort: TableQuery["sort"]) {
     const direction = query.sort === sort && query.direction === "asc" ? "desc" : "asc";
@@ -75,17 +75,7 @@ export function ItemsPage() {
           </TableBody>
         </Table>
       )}
-      {pages > 1 && (
-        <div className="flex items-center gap-3 text-sm">
-          <Button variant="outline" size="sm" disabled={query.page <= 1} onClick={() => setQuery({ ...query, page: query.page - 1 })}>
-            Previous
-          </Button>
-          Page {query.page} of {pages}
-          <Button variant="outline" size="sm" disabled={query.page >= pages} onClick={() => setQuery({ ...query, page: query.page + 1 })}>
-            Next
-          </Button>
-        </div>
-      )}
+      <Pages count={items.data?.count ?? 0} query={query} show={(page) => setQuery({ ...query, page })} />
     </>
   );
 }

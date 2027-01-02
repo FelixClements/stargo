@@ -27,6 +27,8 @@ Every record of a feature belongs to a team. Somebody who works alone is a team 
 
 People join a team with an invitation, and everybody can make another team. With `NEW_USERS=shared-team`, only administrators can. `internal/core/members` and the page `/t/<team>/team` do this, for every app.
 
+Somebody can delete their account, and what they made for the team stays, without an author. So a column for a person is `uuid REFERENCES users (id) ON DELETE SET NULL`, without `NOT NULL`, and a page shows something sensible when it is empty. `make check` looks at this.
+
 | Role | In code | May |
 |---|---|---|
 | Owner | `teams.RoleOwner` | Everything of a manager, and rename or delete the team. Each team has at least one |
