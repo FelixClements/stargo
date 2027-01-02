@@ -16,6 +16,18 @@ export const itemsQuery = (teamId: string, query: TableQuery) =>
     placeholderData: keepPreviousData,
   });
 
+export const itemQuery = (teamId: string, id: string) =>
+  queryOptions({
+    queryKey: ["items", teamId, id],
+    queryFn: () => unwrap(api.GET("/api/v1/teams/{teamId}/items/{id}", { params: { path: { teamId, id } } })),
+  });
+
+export const itemFilesQuery = (teamId: string, id: string) =>
+  queryOptions({
+    queryKey: ["items", teamId, id, "files"],
+    queryFn: () => unwrap(api.GET("/api/v1/teams/{teamId}/items/{id}/files", { params: { path: { teamId, id } } })),
+  });
+
 /** Creates an item, or changes it when `item` is given. */
 export function useSaveItem(item?: Item) {
   const client = useQueryClient();

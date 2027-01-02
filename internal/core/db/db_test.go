@@ -33,14 +33,16 @@ CREATE TABLE test_comments (
 	FOREIGN KEY (team_id, note_id) REFERENCES test_notes
 );
 CREATE TABLE test_forgotten (team_id uuid NOT NULL, body text NOT NULL);
-SELECT separate_teams('test_notes'), separate_teams('test_comments');`
+SELECT separate_teams('test_notes'), separate_teams('test_comments'), keep_history('test_notes'), keep_history('test_comments', 'note_id');`
 
 // theirs is the note of team B, which team A tries to reach.
 var theirs = uuid.New()
 
-func twoTeams(t *testing.T) (database *db.Database, a, b db.Team) {
+func twoTeams(t *testing.T) (database *db.Database, a, b db.Team) { return twoTeamsWith(t, "") }
+
+func twoTeamsWith(t *testing.T, more string) (database *db.Database, a, b db.Team) {
 	t.Helper()
-	database = testdb.NewWith(t, tables)
+	database = testdb.NewWith(t, tables+more)
 	team := func(name string) db.Team {
 		user := testdb.NewUser(t, database, name, false).UserID
 		id, err := db.InCore(t.Context(), database, func(tx db.Tx) (uuid.UUID, error) {
@@ -89,6 +91,7 @@ func TestQueriesReachOnlyTheirTeam(t *testing.T) {
 		"delete":                 {"DELETE FROM test_notes WHERE id = $1", []any{theirs}, 0},
 		"users of other teams":   {"SELECT * FROM users", nil, 1},
 		"members of other teams": {"SELECT * FROM team_members", nil, 1},
+		"history of other teams": {"SELECT * FROM history", nil, 1},
 		"other teams":            {"SELECT * FROM teams", nil, 1},
 		"name of a person":       {"UPDATE users SET name = 'x'", nil, 0},
 		"role in the team":       {"UPDATE team_members SET role = 'owner'", nil, 0},
@@ -155,6 +158,9 @@ func TestPostgresRefuses(t *testing.T) {
 		"table without a policy":        {"SELECT * FROM test_forgotten", nil, "permission denied"},
 		"new person in the team":        {"INSERT INTO team_members (team_id, user_id, role, created_at) SELECT team_id, user_id, 'owner', now() FROM team_members", nil, "row-level security"},
 		"administrator of the app":      {"INSERT INTO administrators SELECT id, now() FROM users", nil, "row-level security"},
+		"history that did not happen":   {"INSERT INTO history SELECT team_id, $1, 'x', id, NULL, 'created', '{}', NULL, true, now() FROM test_notes", []any{uuid.New()}, "permission denied"},
+		"history changed":               {"UPDATE history SET changes = '{}'", nil, "permission denied"},
+		"history deleted":               {"DELETE FROM history", nil, "permission denied"},
 		"everything at once":            {"TRUNCATE test_notes", nil, "permission denied"},
 		"policy switched off":           {"ALTER TABLE test_notes DISABLE ROW LEVEL SECURITY", nil, "must be owner"},
 		"policy skipped":                {"SET LOCAL row_security = off; SELECT * FROM test_notes", nil, "row-level security"},
@@ -225,4 +231,71 @@ func TestAppRefusesPowerfulRoles(t *testing.T) {
 	if err := db.Migrate(t.Context(), same); err == nil {
 		t.Error("the owner of the tables can also be the role of the app")
 	}
+}
+
+// The history says what happened, and nothing of it gets in the way when a team or a person goes.
+func TestHistory(t *testing.T) {
+	database, a, _ := twoTeams(t)
+	read := func() string {
+		t.Helper()
+		all, err := db.InTx(t.Context(), a, func(tx db.Tx) (string, error) {
+			var all string
+			err := tx.QueryRow(t.Context(), `SELECT string_agg(concat_ws(' ', table_name, action, changes, user_id IS NOT NULL, by_app), E'\n' ORDER BY id) FROM history`).Scan(&all)
+			return all, err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return all
+	}
+	mustRun(t, a, "UPDATE test_notes SET body = 'new'")
+	mustRun(t, a, "UPDATE test_notes SET body = 'new'") // nothing changed
+	mustRun(t, database.Team(a.ID(), uuid.Nil), "DELETE FROM test_notes")
+	want := `test_notes created {"body": [null, "ours"]} t f
+test_notes changed {"body": ["ours", "new"]} t f
+test_notes deleted {"body": ["new", null]} f t`
+	if got := read(); got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+
+	inCore := func(statement string) {
+		t.Helper()
+		err := db.DoInCore(t.Context(), database, func(tx db.Tx) error { _, err := tx.Exec(t.Context(), statement); return err })
+		if err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	other := testdb.NewUser(t, database, "other", false).UserID
+	if err := db.DoInCore(t.Context(), database, func(tx db.Tx) error { return teams.Add(t.Context(), tx, a.ID(), other, teams.RoleOwner) }); err != nil {
+		t.Fatal(err)
+	}
+	inCore("DELETE FROM teams WHERE id <> '" + a.ID().String() + "'; DELETE FROM users WHERE name = 'a'")
+	a = database.Team(a.ID(), other)
+	if got := read(); got != strings.ReplaceAll(want, " t f", " f f") {
+		t.Errorf("without the person: got\n%s", got)
+	}
+	inCore("DELETE FROM teams")
+}
+
+// What may not stay readable after somebody deletes it is a hidden column.
+func TestHiddenColumn(t *testing.T) {
+	_, a, _ := twoTeamsWith(t, `CREATE TABLE test_patients (
+		team_id uuid NOT NULL DEFAULT app_team() REFERENCES teams (id) ON DELETE CASCADE, id uuid NOT NULL, name text, illness text, PRIMARY KEY (team_id, id));
+		SELECT separate_teams('test_patients'), keep_history('test_patients', hidden => '{name,illness}');`)
+	mustRun(t, a, "INSERT INTO test_patients (id, name, illness) VALUES ($1, 'Secret', 'Secret')", uuid.New())
+	mustRun(t, a, "UPDATE test_patients SET illness = 'Secret too'")
+	mustRun(t, a, `SELECT FROM history WHERE table_name = 'test_patients' AND changes = '{"illness": null}'`)
+	if count, err := run(t, a, "SELECT FROM history WHERE history::text LIKE '%Secret%'"); err != nil || count != 0 {
+		t.Errorf("got %d rows with the secret and error %v, want none", count, err)
+	}
+}
+
+func TestHistoryStaysForAYear(t *testing.T) {
+	_, a, _ := twoTeamsWith(t, `CREATE FUNCTION long_ago() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			NEW.created_at := now() - CASE NEW.action WHEN 'created' THEN interval '367 days' ELSE interval '364 days' END; RETURN NEW; END $$;
+		CREATE TRIGGER long_ago BEFORE INSERT ON history FOR EACH ROW EXECUTE FUNCTION long_ago();`)
+	mustRun(t, a, "UPDATE test_notes SET body = 'new'")
+	mustRun(t, a, "SELECT forget_history()")
+	mustRun(t, a, "SELECT FROM history")
+	mustRun(t, a, "SELECT FROM history WHERE action = 'changed'")
 }

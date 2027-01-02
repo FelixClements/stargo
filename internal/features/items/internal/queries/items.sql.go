@@ -12,11 +12,29 @@ import (
 	"github.com/google/uuid"
 )
 
-const countItems = `-- name: CountItems :one
-SELECT count(*) FROM items WHERE strpos(lower(name), lower($1::text)) > 0
+const addItemFile = `-- name: AddItemFile :execrows
+INSERT INTO item_files (item_id, file_id) SELECT id, $1::uuid FROM items WHERE id = $2 FOR KEY SHARE
 `
 
-func (q *Queries) CountItems(ctx context.Context, search string) (int64, error) {
+type AddItemFileParams struct {
+	FileID uuid.UUID
+	ItemID uuid.UUID
+}
+
+// Nothing when somebody else deletes the item at this moment.
+func (q *Queries) AddItemFile(ctx context.Context, arg AddItemFileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addItemFile, arg.FileID, arg.ItemID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const countItems = `-- name: CountItems :one
+SELECT count(*) FROM items WHERE strpos(lower(name), lower(coalesce($1::text, ''))) > 0
+`
+
+func (q *Queries) CountItems(ctx context.Context, search *string) (int64, error) {
 	row := q.db.QueryRow(ctx, countItems, search)
 	var count int64
 	err := row.Scan(&count)
@@ -40,7 +58,7 @@ type CreateItemParams struct {
 	Now             time.Time
 }
 
-// owns: items
+// owns: items, item_files
 func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (Item, error) {
 	row := q.db.QueryRow(ctx, createItem,
 		arg.ID,
@@ -80,6 +98,23 @@ func (q *Queries) DeleteItem(ctx context.Context, id uuid.UUID) (int64, error) {
 	return result.RowsAffected(), nil
 }
 
+const deleteItemFile = `-- name: DeleteItemFile :execrows
+DELETE FROM item_files WHERE item_id = $1 AND file_id = $2
+`
+
+type DeleteItemFileParams struct {
+	ItemID uuid.UUID
+	FileID uuid.UUID
+}
+
+func (q *Queries) DeleteItemFile(ctx context.Context, arg DeleteItemFileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteItemFile, arg.ItemID, arg.FileID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getItem = `-- name: GetItem :one
 SELECT items.team_id, items.id, items.name, items.note, items.quantity, items.unit_price_cents, items.discount_percent, items.created_by, items.version, items.created_at, items.updated_at, users.name AS author_name FROM items
 LEFT JOIN users ON users.id = items.created_by
@@ -112,10 +147,74 @@ func (q *Queries) GetItem(ctx context.Context, id uuid.UUID) (GetItemRow, error)
 	return i, err
 }
 
+const getItemFile = `-- name: GetItemFile :one
+SELECT files.team_id, files.id, files.name, files.type, files.size, files.created_at FROM item_files JOIN files ON files.id = item_files.file_id
+WHERE item_id = $1 AND file_id = $2
+`
+
+type GetItemFileParams struct {
+	ItemID uuid.UUID
+	FileID uuid.UUID
+}
+
+type GetItemFileRow struct {
+	File File
+}
+
+func (q *Queries) GetItemFile(ctx context.Context, arg GetItemFileParams) (GetItemFileRow, error) {
+	row := q.db.QueryRow(ctx, getItemFile, arg.ItemID, arg.FileID)
+	var i GetItemFileRow
+	err := row.Scan(
+		&i.File.TeamID,
+		&i.File.ID,
+		&i.File.Name,
+		&i.File.Type,
+		&i.File.Size,
+		&i.File.CreatedAt,
+	)
+	return i, err
+}
+
+const listItemFiles = `-- name: ListItemFiles :many
+SELECT files.team_id, files.id, files.name, files.type, files.size, files.created_at FROM item_files JOIN files ON files.id = item_files.file_id
+WHERE item_id = $1 ORDER BY files.id
+`
+
+type ListItemFilesRow struct {
+	File File
+}
+
+func (q *Queries) ListItemFiles(ctx context.Context, itemID uuid.UUID) ([]ListItemFilesRow, error) {
+	rows, err := q.db.Query(ctx, listItemFiles, itemID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListItemFilesRow{}
+	for rows.Next() {
+		var i ListItemFilesRow
+		if err := rows.Scan(
+			&i.File.TeamID,
+			&i.File.ID,
+			&i.File.Name,
+			&i.File.Type,
+			&i.File.Size,
+			&i.File.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listItems = `-- name: ListItems :many
 SELECT items.team_id, items.id, items.name, items.note, items.quantity, items.unit_price_cents, items.discount_percent, items.created_by, items.version, items.created_at, items.updated_at, users.name AS author_name FROM items
 LEFT JOIN users ON users.id = items.created_by
-WHERE strpos(lower(items.name), lower($1::text)) > 0
+WHERE strpos(lower(items.name), lower(coalesce($1::text, ''))) > 0
 ORDER BY
   CASE WHEN $2::text = 'name' AND NOT $3::boolean THEN lower(items.name) END ASC,
   CASE WHEN $2::text = 'name' AND $3::boolean THEN lower(items.name) END DESC,
@@ -128,7 +227,7 @@ LIMIT $4 OFFSET $5
 `
 
 type ListItemsParams struct {
-	Search     string
+	Search     *string
 	Sort       string
 	Descending bool
 	MaxRows    int32

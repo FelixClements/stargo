@@ -19,6 +19,7 @@ import (
 	"example.com/myapp/internal/core/auth"
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/files"
 	"example.com/myapp/internal/core/jobs"
 	"example.com/myapp/internal/core/mail"
 	"example.com/myapp/internal/core/teams"
@@ -89,7 +90,7 @@ func serve(ctx context.Context) error {
 	env := config.NewEnv()
 	settings, mailConfig := config.LoadConfig(env), mail.LoadConfig(env)
 	welcome, databaseURL := teams.LoadConfig(env), db.LoadConfig(env)
-	authConfig := auth.LoadConfig(env, welcome, mailConfig)
+	authConfig, filesConfig := auth.LoadConfig(env, welcome, mailConfig), files.LoadConfig(env)
 	if err := env.Err(); err != nil {
 		return fmt.Errorf("settings:\n%w", err)
 	}
@@ -105,11 +106,15 @@ func serve(ctx context.Context) error {
 	if err := database.CheckSchema(ctx); err != nil {
 		return err
 	}
-	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailConfig, settings.PublicURL), PublicURL: settings.PublicURL})
+	store, err := files.Open(filesConfig, database)
 	if err != nil {
 		return err
 	}
-	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, welcome, database, queue), welcome, queue)
+	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailConfig, settings.PublicURL), Files: store, PublicURL: settings.PublicURL})
+	if err != nil {
+		return err
+	}
+	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, welcome, database, queue), welcome, queue, store)
 	if err != nil {
 		return err
 	}

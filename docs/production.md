@@ -73,15 +73,17 @@ All four ways create three users in Postgres. You need this section only when yo
 
 ## Backups
 
-A backup is made daily. Docker also makes one at every start, and the other two ways at every update. Backups older than 14 days are deleted (`BACKUP_DAYS`).
+A backup is made daily, of the data and of the files that people added. The files do not change, so the folder `files` in the folder with the backups has one copy of each, for all backups together. Docker also makes one at every start, and the other two ways at every update. Backups older than 14 days are deleted (`BACKUP_DAYS`).
 
-**These files are on the same server as the app. Copy them to another place regularly**, or you lose them together with the server. They contain all data, so keep them private.
+**These files are on the same server as the app. Copy the whole folder to another place regularly**, or you lose them together with the server. They contain all data, so keep them private.
 
 | Way | Folder | Restore |
 |---|---|---|
 | Docker | `./backups` | `sudo scripts/restore.sh backups/<file>` |
 | Linux | `/opt/myapp/backups` | `sudo /opt/myapp/server.sh restore <file>` |
 | Windows | `C:\Program Files\myapp\backups` | `powershell -ExecutionPolicy Bypass -File "C:\Program Files\myapp\server.ps1" restore <file>` |
+
+A restore takes the files from the folder `files` next to the backup. Keep the two together.
 
 Restoring replaces all data. The replaced data stays in a second database, whose name ends with `before_restore`, until the next restore. A restore also brings back sign-in sessions from the time of the backup.
 

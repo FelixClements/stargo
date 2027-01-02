@@ -3,27 +3,32 @@ package items
 
 import (
 	"context"
+	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/excel"
+	"example.com/myapp/internal/core/files"
+	"example.com/myapp/internal/core/history"
 	"example.com/myapp/internal/core/jobs"
 	"example.com/myapp/internal/core/teams"
 	"example.com/myapp/internal/gen/api"
 )
 
 // Items answers the operations of items.tsp.
-type Items struct{ Queue *jobs.Queue }
+type Items struct {
+	Queue *jobs.Queue
+	Files *files.Store
+	Zone  *time.Location
+}
 
 func (h Items) ItemsList(ctx context.Context, request api.ItemsListRequestObject) (api.ItemsListResponseObject, error) {
 	member, params := teams.Current(ctx), request.Params
-	search := ""
-	if params.Search != nil {
-		search = *params.Search
-	}
 	found, err := db.InTx(ctx, member.Team, func(tx db.Tx) (table, error) {
 		return list(ctx, tx, tableQuery{
-			Search: search, Sort: string(*params.Sort), Descending: *params.Direction == api.ItemsListParamsDirectionDesc,
+			Search: params.Search, Sort: string(*params.Sort), Descending: *params.Direction == api.ItemsListParamsDirectionDesc,
 			Page: *params.Page, PageSize: *params.PageSize,
 		})
 	})
@@ -89,6 +94,110 @@ func (h Items) ItemsDelete(ctx context.Context, request api.ItemsDeleteRequestOb
 			return api.ItemsDelete204Response{}, err
 		}
 		return api.ItemsDelete204Response{}, remove(ctx, tx, request.Id)
+	})
+}
+
+type exportAnswer struct{ excel.File }
+
+func (a exportAnswer) VisitItemsExportResponse(w http.ResponseWriter) error { return a.Send(w) }
+
+func (h Items) ItemsExport(ctx context.Context, request api.ItemsExportRequestObject) (api.ItemsExportResponseObject, error) {
+	params := request.Params
+	found, err := db.InTx(ctx, teams.Current(ctx).Team, func(tx db.Tx) (table, error) {
+		return list(ctx, tx, tableQuery{
+			Search: params.Search, Sort: string(*params.Sort), Descending: *params.Direction == api.ItemsExportParamsDirectionDesc,
+			Page: 1, PageSize: excel.MaxRows + 1,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	file, err := excel.New("Items", columns(h.Zone), found.Items)
+	return exportAnswer{file}, err
+}
+
+func columns(zone *time.Location) []excel.Column[item] {
+	return []excel.Column[item]{
+		excel.Text("Name", func(i item) string { return i.Fields.Name }),
+		excel.Number("Quantity", func(i item) int32 { return i.Fields.Quantity }),
+		excel.Money("Price", func(i item) int64 { return i.Fields.UnitPriceCents }),
+		excel.Percent("Discount", func(i item) int32 { return i.Fields.DiscountPercent }),
+		excel.Money("Total", func(i item) int64 {
+			return totalCents(i.Fields.Quantity, i.Fields.UnitPriceCents, i.Fields.DiscountPercent)
+		}),
+		excel.Text("Added by", func(i item) string {
+			if i.AuthorName == nil {
+				return ""
+			}
+			return *i.AuthorName
+		}),
+		excel.Time("Added", zone, func(i item) time.Time { return i.CreatedAt }),
+		excel.Text("Note", func(i item) string { return i.Fields.Note }),
+	}
+}
+
+func (h Items) ItemsHistory(ctx context.Context, request api.ItemsHistoryRequestObject) (api.ItemsHistoryResponseObject, error) {
+	page, err := db.InTx(ctx, teams.Current(ctx).Team, func(tx db.Tx) (api.HistoryPage, error) {
+		if _, err := get(ctx, tx, request.Id); err != nil {
+			return api.HistoryPage{}, err
+		}
+		return history.OfRecord(ctx, tx, request.Id, request.Params.Cursor, *request.Params.Limit)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.ItemsHistory200JSONResponse(page), nil
+}
+
+func (h Items) ItemsFiles(ctx context.Context, request api.ItemsFilesRequestObject) (api.ItemsFilesResponseObject, error) {
+	found, err := db.InTx(ctx, teams.Current(ctx).Team, func(tx db.Tx) ([]files.File, error) { return listFiles(ctx, tx, request.Id) })
+	if err != nil {
+		return nil, err
+	}
+	response := api.ItemsFiles200JSONResponse{Files: make([]api.File, len(found))}
+	for i, file := range found {
+		response.Files[i] = files.Response(file)
+	}
+	return response, nil
+}
+
+func (h Items) ItemsAddFile(ctx context.Context, request api.ItemsAddFileRequestObject) (api.ItemsAddFileResponseObject, error) {
+	member := teams.Current(ctx)
+	file, err := h.Files.Add(ctx, member, request.Params.Name, request.Body, func(tx db.Tx, file files.File) error {
+		if err := checkMayChange(ctx, tx, member, request.Id); err != nil {
+			return err
+		}
+		return addFile(ctx, tx, request.Id, file.ID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return api.ItemsAddFile201JSONResponse(files.Response(file)), nil
+}
+
+type fileAnswer struct{ files.Content }
+
+func (a fileAnswer) VisitItemsGetFileResponse(w http.ResponseWriter) error { return a.Send(w) }
+
+func (h Items) ItemsGetFile(ctx context.Context, request api.ItemsGetFileRequestObject) (api.ItemsGetFileResponseObject, error) {
+	file, err := db.InTx(ctx, teams.Current(ctx).Team, func(tx db.Tx) (files.File, error) { return getFile(ctx, tx, request.Id, request.FileId) })
+	if err != nil {
+		return nil, err
+	}
+	content, err := h.Files.Open(ctx, file)
+	if err != nil {
+		return nil, err
+	}
+	return fileAnswer{content}, nil
+}
+
+func (h Items) ItemsDeleteFile(ctx context.Context, request api.ItemsDeleteFileRequestObject) (api.ItemsDeleteFileResponseObject, error) {
+	member := teams.Current(ctx)
+	return db.InTx(ctx, member.Team, func(tx db.Tx) (api.ItemsDeleteFile204Response, error) {
+		if err := checkMayChange(ctx, tx, member, request.Id); err != nil {
+			return api.ItemsDeleteFile204Response{}, err
+		}
+		return api.ItemsDeleteFile204Response{}, removeFile(ctx, tx, request.Id, request.FileId)
 	})
 }
 

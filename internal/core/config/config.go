@@ -5,6 +5,8 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"time"
+	_ "time/tzdata" // a Windows server does not have the time zones
 )
 
 // Config holds the settings of the server itself.
@@ -17,6 +19,8 @@ type Config struct {
 	PublicURL string
 	// TrustedProxies are the networks whose X-Forwarded-For header is believed.
 	TrustedProxies []netip.Prefix
+	// TimeZone is that of the people who use the app. A date in a file or an email is in it.
+	TimeZone *time.Location
 }
 
 // Secure reports whether browsers reach the app over HTTPS.
@@ -27,6 +31,10 @@ func LoadConfig(env *Env) Config {
 		Addr:        env.Optional("ADDR", ":8080"),
 		MetricsAddr: env.Optional("METRICS_ADDR", ""),
 		PublicURL:   strings.TrimSuffix(env.Required("PUBLIC_URL"), "/"),
+	}
+	var err error
+	if config.TimeZone, err = time.LoadLocation(env.Optional("TIME_ZONE", "UTC")); err != nil {
+		env.Fail("TIME_ZONE", "must be a time zone such as Europe/Amsterdam")
 	}
 	if u, err := url.Parse(config.PublicURL); err != nil || u.Host == "" || u.Path != "" {
 		env.Fail("PUBLIC_URL", "must look like https://app.example.com")

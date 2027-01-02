@@ -101,7 +101,7 @@ my-app/
 │   ├── core/               # From the template: ready, tested, rarely changed
 │   │   ├── auth/           # Sign-in, sessions, passwords
 │   │   ├── teams/  users/  # Teams, members, invitations, administration
-│   │   ├── files/  export/  history/
+│   │   ├── files/  excel/  history/
 │   │   ├── jobs/  mail/  alerts/  money/
 │   │   └── db/  contract/  server/  config/  logfile/
 │   ├── features/           # What the app is about, one folder per feature
@@ -413,19 +413,24 @@ A feature uses these from core. Each has a short example at the top of its packa
 ### Files
 
 - A feature adds a file to a record with one function and one component. Files belong to a team, as all other data.
-- They are stored in a folder on the server, or in S3-compatible storage. The choice is a setting. Backups include the folder.
+- They are stored in a folder on the server. Backups include the folder. Storage such as S3 is not built: a backup and a restore would then need a second way of working, in all four ways to run the app, and few apps of this kind need it. Only `internal/core/files` knows where the files are, so an app that grows out of its server can change it there.
 - The name on disk is random. The name that the user gave is only data, so it cannot point to another folder.
-- There is a list of allowed types, checked by content and not only by name, and a maximum size (default: 25 MB).
-- The app itself serves each file after the access check, as a download. Only common image types are shown in the page.
-- A scheduled job deletes files that no record uses anymore.
+- There is a list of allowed types, checked by content and not only by name. HTML and SVG are not on it, because a browser can run them. A file can be 25 MB, and the server counts while it comes in. A team has space for 5 GB (`FILES_PER_TEAM_GB`).
+- The app itself serves each file after the access check for its record, as a download. Only PNG, JPEG, WebP and GIF are shown in the page.
+- The content is saved before the record, and deleted after it. So when something fails halfway, there can be content without a record, and never a record without content. A scheduled job deletes such content, and that of deleted records, after two days. By then it has been in a backup.
 
 ### Excel export
 
-One function takes columns with a type and writes a real `.xlsx` file: numbers are numbers and dates are dates. Text is always text, so a value that starts with `=` never becomes a formula. The export uses the same filters as the table on the screen. There is no CSV export, because opening CSV in Excel is unsafe and depends on the language of the computer.
+One function takes columns with a type and writes a real `.xlsx` file: numbers are numbers and dates are dates. Text is always text, so a value that starts with `=` never becomes a formula. The export uses the same filters as the table on the screen. Times are in the time zone of the app (`TIME_ZONE`), because Excel knows no time zones. A file has at most 25,000 rows. There is no CSV export, because opening CSV in Excel is unsafe and depends on the language of the computer.
 
 ### History
 
-A database trigger on each table of a feature records who changed what and when, with the old and new values, in the same transaction. A feature cannot forget it, because the catalog test in section 5 requires the trigger. Managers can see the history of the team, and each record can show its own. Entries are deleted after a configurable time (default: one year).
+A database trigger on each table of a feature records who changed what and when, with the old and new values, in the same transaction. A feature cannot forget it, because the catalog test in section 5 requires the trigger. Managers can see the history of the team, and each record can show its own. The app can read the history, and Postgres refuses every change of it by the app.
+
+- **What is not in it:** tables of core, so no passwords, sessions or links. A column with data that must really be gone after somebody deletes it, such as medical data, is a hidden column: the history then only tells that it changed.
+- **People:** the history has the ID of the person, not the name. After somebody deletes their account, what they did stays, without who did it. A job works for the person who caused it, and that person is in the history. A job at a fixed time is "the app".
+- **A team that is deleted** takes its history with it.
+- Entries are deleted after one year. This is not a setting, because Postgres itself limits what the app can delete. A migration can change it.
 
 ### Screens
 

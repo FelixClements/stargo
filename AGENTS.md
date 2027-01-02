@@ -44,6 +44,9 @@ For a smaller change, edit the same files in the same order. `items` is the comp
 | A person in the team | `users.Get(ctx, tx, id)` |
 | Work in the background, also at fixed times | `jobs.Register`, `Queue.Enqueue` and `jobs.EveryTeam`: see the top of `internal/core/jobs/jobs.go` |
 | Email | `job.Mail.Send`, only in a job. Text that a user typed goes through `mail.Text`, and the link in `Message.Link` starts with `job.PublicURL` |
+| Files with a record | A table with `SELECT owns_files(...)`, `files.Store`, and `<Files>` in `web/src/core/files.tsx`. Copy `item_files` of the example |
+| An Excel file | `excel.New`, and `save` in `web/src/core/files.tsx` |
+| Who changed what | `SELECT keep_history(...)` in the migration, required for each table. `history.OfRecord` and `<History>` show it |
 | Money | Whole cents: `money.Percent`, and `web/src/core/money.ts` |
 | Lists | `...TableQuery` for a table that people sort, `...CursorQuery` with `db.DecodeCursor` for a long list |
 | The team and errors in a page | `useTeam()`, `<ErrorMessage>` |

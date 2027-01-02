@@ -29,6 +29,7 @@ first_administrator() {
     -d "{\"token\":\"${link#*#}\",\"name\":\"First\",\"password\":\"a long password\"}" http://127.0.0.1/api/v1/sign-in/link/new-account
   [[ $(owner 'SELECT count(*) FROM administrators') == 1 ]]
 }
+file=files/00000000-0000-0000-0000-00000000000f
 as_app() { runuser -u myapp -- "$@"; }
 eventually() { for _ in {1..20}; do "$@" && return; sleep 0.5; done; return 1; }
 
@@ -46,6 +47,8 @@ systemctl restart nginx
 
 check "nginx serves the frontend" status 200 /
 check "API asks to sign in" status 401 /api/v1/me
+head -c 25M /dev/zero >"$work/large"
+check "nginx lets a file of 25 MB through" bash -c "[ \$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: app.example.com' -H 'Content-Type: application/octet-stream' --data-binary '@$work/large' http://127.0.0.1/api/v1/teams) = 401 ]"
 check "sign-in goes to the provider" bash -c "curl -s -o /dev/null -w '%{redirect_url}' -H 'Host: app.example.com' http://127.0.0.1/auth/login | grep -q '^https://sign-in.example.com/start?'"
 own_address=$(hostname -I | cut -d' ' -f1)
 curl -s -o /dev/null -H 'Host: app.example.com' -H 'X-Forwarded-For: 1.2.3.4' "http://$own_address/from-outside"
@@ -67,15 +70,19 @@ check "the first administrator gets a link" first_administrator
 systemctl kill -s KILL myapp
 check "app starts again after a crash" eventually status 401 /api/v1/me
 check "daily backup is planned" systemctl is-active myapp-backup.timer
-rm $app/backups/*
+as_app bash -c "echo text >$app/$file"
+rm -r $app/backups/*
 check "backup works" systemctl start myapp-backup.service
 backup=$(ls $app/backups/*.dump)
 owner 'DELETE FROM teams'
+rm $app/$file
 head -c 2000 "$backup" >"$work/damaged.dump"
 check "a damaged backup is refused" refuses $app/server.sh restore "$work/damaged.dump" --yes
 check "app works after a refused backup" eventually status 401 /api/v1/me
 check "restore works" $app/server.sh restore "$backup" --yes
 check "data of both teams is back after restoring" records 2
+check "the app can read the file again" bash -c "[ \"\$(runuser -u myapp -- cat $app/$file)\" = text ]"
+check "other users cannot read the files" refuses runuser -u nobody -- cat $app/$file
 check "app role still sees one team at a time" sees_one_team
 check "app works after restoring" status 401 /api/v1/me
 check "app role is still restricted" refuses sql 'CREATE TABLE x (y int)'

@@ -42,7 +42,12 @@ model CursorQuery {
 
 /** Query parameters for a sortable table with page numbers. */
 model TableQuery {
+  ...SortQuery;
   @query @minValue(1) @maxValue(10000) page?: int32 = 1;
   @query @minValue(1) @maxValue(100) pageSize?: int32 = 25;
+}
+
+/** The part of TableQuery that also counts when somebody saves the whole table as an Excel file. */
+model SortQuery {
   @query direction?: "asc" | "desc" = "asc";
 }

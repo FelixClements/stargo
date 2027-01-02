@@ -1,4 +1,4 @@
--- owns: items
+-- owns: items, item_files
 
 -- name: CreateItem :one
 INSERT INTO items (id, name, note, quantity, unit_price_cents, discount_percent, version, created_at, updated_at)
@@ -16,7 +16,7 @@ WHERE items.id = @id;
 -- name: ListItems :many
 SELECT sqlc.embed(items), users.name AS author_name FROM items
 LEFT JOIN users ON users.id = items.created_by
-WHERE strpos(lower(items.name), lower(@search::text)) > 0
+WHERE strpos(lower(items.name), lower(coalesce(sqlc.narg('search')::text, ''))) > 0
 ORDER BY
   CASE WHEN @sort::text = 'name' AND NOT @descending::boolean THEN lower(items.name) END ASC,
   CASE WHEN @sort::text = 'name' AND @descending::boolean THEN lower(items.name) END DESC,
@@ -28,7 +28,7 @@ ORDER BY
 LIMIT @max_rows OFFSET @skip_rows;
 
 -- name: CountItems :one
-SELECT count(*) FROM items WHERE strpos(lower(name), lower(@search::text)) > 0;
+SELECT count(*) FROM items WHERE strpos(lower(name), lower(coalesce(sqlc.narg('search')::text, ''))) > 0;
 
 -- name: UpdateItem :execrows
 UPDATE items
@@ -38,3 +38,18 @@ WHERE id = @id AND version = @version;
 
 -- name: DeleteItem :execrows
 DELETE FROM items WHERE id = @id;
+
+-- Nothing when somebody else deletes the item at this moment.
+-- name: AddItemFile :execrows
+INSERT INTO item_files (item_id, file_id) SELECT id, @file_id::uuid FROM items WHERE id = @item_id FOR KEY SHARE;
+
+-- name: ListItemFiles :many
+SELECT sqlc.embed(files) FROM item_files JOIN files ON files.id = item_files.file_id
+WHERE item_id = @item_id ORDER BY files.id;
+
+-- name: GetItemFile :one
+SELECT sqlc.embed(files) FROM item_files JOIN files ON files.id = item_files.file_id
+WHERE item_id = @item_id AND file_id = @file_id;
+
+-- name: DeleteItemFile :execrows
+DELETE FROM item_files WHERE item_id = @item_id AND file_id = @file_id;

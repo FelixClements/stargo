@@ -33,6 +33,7 @@ import (
 	"github.com/riverqueue/river"
 
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/files"
 	"example.com/myapp/internal/core/mail"
 	"example.com/myapp/internal/core/teams"
 )
@@ -41,6 +42,7 @@ import (
 type Deps struct {
 	Database  *db.Database
 	Mail      *mail.Mailer
+	Files     *files.Store
 	PublicURL string
 }
 

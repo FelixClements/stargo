@@ -44,17 +44,29 @@ model ItemTable {
   count: int32;
 }
 
+/** Which items the table shows, and in which order. */
+model ItemFilter {
+  @query @maxLength(200) search?: string;
+  @query sort?: "name" | "author" | "createdAt" = "createdAt";
+}
+
+model ItemFiles {
+  /** The oldest first. */
+  files: File[];
+}
+
 @route("/api/v1/teams/{teamId}/items")
 interface Items {
   /** The items of the team, as a table. */
   @access(Access.member)
   @get
-  list(
-    ...InTeam,
-    ...TableQuery,
-    @query @maxLength(200) search?: string,
-    @query sort?: "name" | "author" | "createdAt" = "createdAt",
-  ): ItemTable | Problem;
+  list(...InTeam, ...TableQuery, ...ItemFilter): ItemTable | Problem;
+
+  /** The same table, with all pages together, as an Excel file. */
+  @access(Access.member)
+  @route("/export")
+  @get
+  export(...InTeam, ...SortQuery, ...ItemFilter): FileDownload | Problem;
 
   @access(Access.member)
   @post
@@ -76,6 +88,39 @@ interface Items {
   @access(Access.member)
   @delete
   delete(...InTeam, @path @format("uuid") id: string): {
+    @statusCode _: 204;
+  } | Problem;
+
+  /** Who changed what in this item and its files, newest first. */
+  @access(Access.member)
+  @route("/{id}/history")
+  @get
+  history(...InTeam, @path @format("uuid") id: string, ...CursorQuery): HistoryPage | Problem;
+
+  @access(Access.member)
+  @route("/{id}/files")
+  @get
+  files(...InTeam, @path @format("uuid") id: string): ItemFiles | Problem;
+
+  /** Only the author of the item or a manager. */
+  @access(Access.member)
+  @route("/{id}/files")
+  @post
+  addFile(...InTeam, @path @format("uuid") id: string, ...FileUpload): {
+    @statusCode _: 201;
+    @body file: File;
+  } | Problem;
+
+  @access(Access.member)
+  @route("/{id}/files/{fileId}")
+  @get
+  getFile(...InTeam, @path @format("uuid") id: string, @path @format("uuid") fileId: string): FileDownload | Problem;
+
+  /** Only the author of the item or a manager. */
+  @access(Access.member)
+  @route("/{id}/files/{fileId}")
+  @delete
+  deleteFile(...InTeam, @path @format("uuid") id: string, @path @format("uuid") fileId: string): {
     @statusCode _: 204;
   } | Problem;
 }

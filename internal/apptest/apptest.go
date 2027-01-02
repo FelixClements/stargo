@@ -9,6 +9,7 @@ package apptest
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 	"example.com/myapp/internal/core/auth"
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
+	"example.com/myapp/internal/core/files"
 	"example.com/myapp/internal/core/jobs"
 	"example.com/myapp/internal/core/mail"
 	"example.com/myapp/internal/core/teams"
@@ -38,6 +40,7 @@ type App struct {
 	SignIn   *auth.Auth
 	Queue    *jobs.Queue
 	Mail     *Mailbox
+	Files    string // the folder
 }
 
 // Person sends requests as one user.
@@ -62,13 +65,18 @@ func New(t *testing.T) App { return NewWith(t, Everything, teams.Welcome{}) }
 func NewWith(t *testing.T, who auth.Config, welcome teams.Welcome) App {
 	t.Helper()
 	database, mailbox := testdb.New(t), newMailbox(t)
-	settings := config.Config{PublicURL: "http://localhost"}
-	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailbox.config, settings.PublicURL), PublicURL: settings.PublicURL})
+	settings := config.Config{PublicURL: "http://localhost", TimeZone: time.UTC}
+	folder := t.TempDir()
+	store, err := files.Open(files.Config{Folder: folder, PerTeam: 30 << 20}, database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailbox.config, settings.PublicURL), Files: store, PublicURL: settings.PublicURL})
 	if err != nil {
 		t.Fatal(err)
 	}
 	signIn := auth.New(settings, who, welcome, database, queue)
-	handler, err := app.NewHandler(settings, database, signIn, welcome, queue)
+	handler, err := app.NewHandler(settings, database, signIn, welcome, queue, store)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +106,7 @@ func NewWith(t *testing.T, who auth.Config, welcome teams.Welcome) App {
 		Stranger:  newPerson("stranger", false, owner.Team, ""),
 		Admin:     newPerson("admin", true, owner.Team, ""),
 		Visitor:   Person{UserID: uuid.Nil, Team: owner.Team, t: t, handler: handler, session: "", address: ""},
-		Database:  database, SignIn: signIn, Queue: queue, Mail: mailbox,
+		Database:  database, SignIn: signIn, Queue: queue, Mail: mailbox, Files: folder,
 	}
 }
 
@@ -165,7 +173,23 @@ func (p Person) From(address string) Person {
 // that does not start with / is one of the team: "items" is /api/v1/teams/<team>/items.
 func (p Person) Send(method, path, body string, result any) int {
 	p.t.Helper()
-	w := p.do(method, path, body)
+	return p.read(p.do(method, path, body), method, path, result)
+}
+
+// Upload sends a file, and returns the status and the answer as Send does.
+func (p Person) Upload(path string, content io.Reader, result any) int {
+	p.t.Helper()
+	return p.read(p.send("POST", path, "application/octet-stream", content), "POST", path, result)
+}
+
+// Download returns the whole answer.
+func (p Person) Download(path string) *httptest.ResponseRecorder {
+	p.t.Helper()
+	return p.do("GET", path, "")
+}
+
+func (p Person) read(w *httptest.ResponseRecorder, method, path string, result any) int {
+	p.t.Helper()
 	if result != nil {
 		if err := json.Unmarshal(w.Body.Bytes(), result); err != nil {
 			p.t.Fatalf("%s %s: status %d, answer is not JSON: %s", method, path, w.Code, w.Body)
@@ -176,12 +200,21 @@ func (p Person) Send(method, path, body string, result any) int {
 
 func (p Person) do(method, path, body string) *httptest.ResponseRecorder {
 	p.t.Helper()
+	kind := ""
+	if body != "" {
+		kind = "application/json"
+	}
+	return p.send(method, path, kind, strings.NewReader(body))
+}
+
+func (p Person) send(method, path, kind string, body io.Reader) *httptest.ResponseRecorder {
+	p.t.Helper()
 	if !strings.HasPrefix(path, "/") {
 		path = "/api/v1/teams/" + p.Team.String() + "/" + path
 	}
-	r := httptest.NewRequestWithContext(p.t.Context(), method, path, strings.NewReader(body))
-	if body != "" {
-		r.Header.Set("Content-Type", "application/json")
+	r := httptest.NewRequestWithContext(p.t.Context(), method, path, body)
+	if kind != "" {
+		r.Header.Set("Content-Type", kind)
 	}
 	if p.session != "" {
 		r.AddCookie(&http.Cookie{Name: "session", Value: p.session})

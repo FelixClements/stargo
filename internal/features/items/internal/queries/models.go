@@ -10,6 +10,15 @@ import (
 	"github.com/google/uuid"
 )
 
+type File struct {
+	TeamID    uuid.UUID
+	ID        uuid.UUID
+	Name      string
+	Type      string
+	Size      int64
+	CreatedAt time.Time
+}
+
 type Item struct {
 	TeamID          uuid.UUID
 	ID              uuid.UUID

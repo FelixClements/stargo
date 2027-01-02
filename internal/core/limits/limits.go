@@ -90,7 +90,10 @@ func Clean(ctx context.Context, tx db.Tx) error {
 func (a Attempt) key() []byte { return secret.Hash(a.limit.Name + "\n" + a.who) }
 
 func minutes(wait time.Duration) string {
-	if n := int(math.Ceil(wait.Round(time.Second).Minutes())); n > 1 {
+	switch n := int(math.Ceil(wait.Round(time.Second).Minutes())); {
+	case n > 120:
+		return fmt.Sprintf("%d hours", int(math.Ceil(float64(n)/60)))
+	case n > 1:
 		return fmt.Sprintf("%d minutes", n)
 	}
 	return "a minute"

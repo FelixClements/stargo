@@ -6,3 +6,5 @@ generate:
   models: true
 compatibility:
   always-prefix-enum-values: true
+output-options:
+  skip-prune: true # core uses types such as File, also when no operation of the app has them yet

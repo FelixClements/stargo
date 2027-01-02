@@ -63,9 +63,26 @@ CREATE TABLE invoices (
 );
 CREATE INDEX invoices_customer ON invoices (team_id, customer_id);
 SELECT separate_teams('invoices');
+SELECT keep_history('invoices');
 ```
 
 A reference that may become empty needs `ON DELETE SET NULL (customer_id)`, with the column. A view needs `WITH (security_invoker = true)`.
+
+## History
+
+Postgres itself writes who changed what in a table with `keep_history`, in the same transaction as the change. The app can only read it. Managers see the history of the team, and a page can show that of one record.
+
+The history keeps the old and new values for a year, also of what somebody deleted. Use a hidden column for what must really be gone: `SELECT keep_history('patients', hidden => '{illness,medicine}')`. The history then only tells that it changed. For a table with parts of another record, such as the lines of an invoice, give the column with that record: `SELECT keep_history('invoice_lines', 'invoice_id')`.
+
+## Files
+
+The content of a file is in a folder (`FILES_FOLDER`), under a random name. The table `files` has its name, type and size. A feature connects files to its records in a table of its own, and `owns_files` sees to it that a file goes together with its record.
+
+- **Adding:** `files.Store.Add` checks the size, the type and the space of the team while the file comes in. Then it saves the file and the connection in one transaction. The function that the feature gives decides whether this person may change the record.
+- **Reading:** the feature finds the file through its record, and `files.Store.Open` gives the content. So whoever may not see the record, cannot get the file.
+- **Deleting:** the record goes at once, and the content after two days, with the daily job in `internal/app/cleanup.go`. It removes every file that the database does not know, so each app needs a folder of its own.
+
+An operation that accepts a file has `...FileUpload` in the contract. `internal/core/contract` then does not read the request in memory, and lets it be larger and take longer.
 
 ## Jobs
 

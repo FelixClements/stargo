@@ -10,12 +10,43 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
+
+// Defines values for Access.
+const (
+	AccessAdmin   Access = "admin"
+	AccessManager Access = "manager"
+	AccessMember  Access = "member"
+	AccessOwner   Access = "owner"
+	AccessPublic  Access = "public"
+	AccessUser    Access = "user"
+)
+
+// Valid indicates whether the value is a known member of the Access enum.
+func (e Access) Valid() bool {
+	switch e {
+	case AccessAdmin:
+		return true
+	case AccessManager:
+		return true
+	case AccessMember:
+		return true
+	case AccessOwner:
+		return true
+	case AccessPublic:
+		return true
+	case AccessUser:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for AfterDeletion.
 const (
@@ -32,6 +63,54 @@ func (e AfterDeletion) Valid() bool {
 	case AfterDeletionNeedsOwner:
 		return true
 	case AfterDeletionStays:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HistoryEntryAction.
+const (
+	HistoryEntryActionChanged HistoryEntryAction = "changed"
+	HistoryEntryActionCreated HistoryEntryAction = "created"
+	HistoryEntryActionDeleted HistoryEntryAction = "deleted"
+)
+
+// Valid indicates whether the value is a known member of the HistoryEntryAction enum.
+func (e HistoryEntryAction) Valid() bool {
+	switch e {
+	case HistoryEntryActionChanged:
+		return true
+	case HistoryEntryActionCreated:
+		return true
+	case HistoryEntryActionDeleted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for Needs.
+const (
+	NeedsEmail      Needs = "email"
+	NeedsMail       Needs = "mail"
+	NeedsSharedTeam Needs = "sharedTeam"
+	NeedsSignUp     Needs = "signUp"
+	NeedsSso        Needs = "sso"
+)
+
+// Valid indicates whether the value is a known member of the Needs enum.
+func (e Needs) Valid() bool {
+	switch e {
+	case NeedsEmail:
+		return true
+	case NeedsMail:
+		return true
+	case NeedsSharedTeam:
+		return true
+	case NeedsSignUp:
+		return true
+	case NeedsSso:
 		return true
 	default:
 		return false
@@ -59,18 +138,39 @@ func (e Role) Valid() bool {
 	}
 }
 
-// Defines values for TableQueryDirection.
+// Defines values for ItemFilterSort.
 const (
-	TableQueryDirectionAsc  TableQueryDirection = "asc"
-	TableQueryDirectionDesc TableQueryDirection = "desc"
+	ItemFilterSortAuthor    ItemFilterSort = "author"
+	ItemFilterSortCreatedAt ItemFilterSort = "createdAt"
+	ItemFilterSortName      ItemFilterSort = "name"
 )
 
-// Valid indicates whether the value is a known member of the TableQueryDirection enum.
-func (e TableQueryDirection) Valid() bool {
+// Valid indicates whether the value is a known member of the ItemFilterSort enum.
+func (e ItemFilterSort) Valid() bool {
 	switch e {
-	case TableQueryDirectionAsc:
+	case ItemFilterSortAuthor:
 		return true
-	case TableQueryDirectionDesc:
+	case ItemFilterSortCreatedAt:
+		return true
+	case ItemFilterSortName:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SortQuery.
+const (
+	SortQueryAsc  SortQuery = "asc"
+	SortQueryDesc SortQuery = "desc"
+)
+
+// Valid indicates whether the value is a known member of the SortQuery enum.
+func (e SortQuery) Valid() bool {
+	switch e {
+	case SortQueryAsc:
+		return true
+	case SortQueryDesc:
 		return true
 	default:
 		return false
@@ -115,6 +215,48 @@ func (e ItemsListParamsSort) Valid() bool {
 		return false
 	}
 }
+
+// Defines values for ItemsExportParamsDirection.
+const (
+	ItemsExportParamsDirectionAsc  ItemsExportParamsDirection = "asc"
+	ItemsExportParamsDirectionDesc ItemsExportParamsDirection = "desc"
+)
+
+// Valid indicates whether the value is a known member of the ItemsExportParamsDirection enum.
+func (e ItemsExportParamsDirection) Valid() bool {
+	switch e {
+	case ItemsExportParamsDirectionAsc:
+		return true
+	case ItemsExportParamsDirectionDesc:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ItemsExportParamsSort.
+const (
+	ItemsExportParamsSortAuthor    ItemsExportParamsSort = "author"
+	ItemsExportParamsSortCreatedAt ItemsExportParamsSort = "createdAt"
+	ItemsExportParamsSortName      ItemsExportParamsSort = "name"
+)
+
+// Valid indicates whether the value is a known member of the ItemsExportParamsSort enum.
+func (e ItemsExportParamsSort) Valid() bool {
+	switch e {
+	case ItemsExportParamsSortAuthor:
+		return true
+	case ItemsExportParamsSortCreatedAt:
+		return true
+	case ItemsExportParamsSortName:
+		return true
+	default:
+		return false
+	}
+}
+
+// Access Who may call an operation.
+type Access string
 
 // Account defines model for Account.
 type Account struct {
@@ -165,9 +307,64 @@ type EmailLink struct {
 	NewAccount bool `json:"newAccount"`
 }
 
+// File What people see of a file. Each feature has its own operations for the files of its records.
+type File struct {
+	CreatedAt time.Time          `json:"createdAt"`
+	Id        openapi_types.UUID `json:"id"`
+	Name      string             `json:"name"`
+
+	// Size In bytes.
+	Size int64 `json:"size"`
+
+	// Type What is in it. The page shows only the types that start with image/.
+	Type string `json:"type"`
+}
+
 // GoToSignIn Where to send the browser. The cookie lets only this browser come back.
 type GoToSignIn struct {
 	Url string `json:"url"`
+}
+
+// HistoryChange defines model for HistoryChange.
+type HistoryChange struct {
+	After  any `json:"after,omitempty"`
+	Before any `json:"before,omitempty"`
+
+	// Field The name of the column.
+	Field string `json:"field"`
+
+	// Hidden The history does not keep the values of this column.
+	Hidden bool `json:"hidden"`
+}
+
+// HistoryEntry One change of one record.
+type HistoryEntry struct {
+	Action HistoryEntryAction `json:"action"`
+
+	// ByApp The app did it by itself, at a fixed time.
+	ByApp     bool               `json:"byApp"`
+	Changes   []HistoryChange    `json:"changes"`
+	CreatedAt time.Time          `json:"createdAt"`
+	Id        openapi_types.UUID `json:"id"`
+
+	// PersonName Who did it. Missing when that person is no longer in the team.
+	PersonName *string            `json:"personName,omitempty"`
+	RecordId   openapi_types.UUID `json:"recordId"`
+
+	// RecordName The name that the record had then, if it has one.
+	RecordName *string `json:"recordName,omitempty"`
+
+	// Table The kind of record: the name of its table.
+	Table string `json:"table"`
+}
+
+// HistoryEntryAction defines model for HistoryEntry.Action.
+type HistoryEntryAction string
+
+// HistoryPage defines model for HistoryPage.
+type HistoryPage struct {
+	Entries    []HistoryEntry `json:"entries"`
+	NextCursor *string        `json:"nextCursor,omitempty"`
 }
 
 // Invitation defines model for Invitation.
@@ -220,6 +417,12 @@ type ItemFields struct {
 	Note            string `json:"note"`
 	Quantity        int32  `json:"quantity"`
 	UnitPriceCents  int64  `json:"unitPriceCents"`
+}
+
+// ItemFiles defines model for ItemFiles.
+type ItemFiles struct {
+	// Files The oldest first.
+	Files []File `json:"files"`
 }
 
 // ItemTable defines model for ItemTable.
@@ -276,6 +479,9 @@ type MyTeam struct {
 	// Role What somebody may do in a team.
 	Role Role `json:"role"`
 }
+
+// Needs What an app can have switched off. See SIGN_IN, SIGN_UP, NEW_USERS and SMTP_HOST in .env.example.
+type Needs string
 
 // NewAccount defines model for NewAccount.
 type NewAccount struct {
@@ -488,8 +694,23 @@ type UserTable struct {
 // Uuid defines model for Uuid.
 type Uuid = openapi_types.UUID
 
+// CursorQueryCursor defines model for CursorQuery.cursor.
+type CursorQueryCursor = string
+
+// CursorQueryLimit defines model for CursorQuery.limit.
+type CursorQueryLimit = int32
+
+// FileUploadName defines model for FileUpload.name.
+type FileUploadName = string
+
 // InTeam defines model for InTeam.
 type InTeam = openapi_types.UUID
+
+// ItemFilterSearch defines model for ItemFilter.search.
+type ItemFilterSearch = string
+
+// ItemFilterSort defines model for ItemFilter.sort.
+type ItemFilterSort string
 
 // SearchQueryPage defines model for SearchQuery.page.
 type SearchQueryPage = int32
@@ -500,8 +721,8 @@ type SearchQueryPageSize = int32
 // SearchQuerySearch defines model for SearchQuery.search.
 type SearchQuerySearch = string
 
-// TableQueryDirection defines model for TableQuery.direction.
-type TableQueryDirection string
+// SortQuery defines model for SortQuery.
+type SortQuery string
 
 // TableQueryPage defines model for TableQuery.page.
 type TableQueryPage = int32
@@ -523,12 +744,19 @@ type UsersApiListParams struct {
 	PageSize *SearchQueryPageSize `form:"pageSize,omitempty" json:"pageSize,omitempty"`
 }
 
+// HistoryApiListParams defines parameters for HistoryApiList.
+type HistoryApiListParams struct {
+	// Cursor `nextCursor` from the previous page. Do not build or read this value.
+	Cursor *CursorQueryCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *CursorQueryLimit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // ItemsListParams defines parameters for ItemsList.
 type ItemsListParams struct {
+	Direction *ItemsListParamsDirection `form:"direction,omitempty" json:"direction,omitempty"`
 	Page      *TableQueryPage           `form:"page,omitempty" json:"page,omitempty"`
 	PageSize  *TableQueryPageSize       `form:"pageSize,omitempty" json:"pageSize,omitempty"`
-	Direction *ItemsListParamsDirection `form:"direction,omitempty" json:"direction,omitempty"`
-	Search    *string                   `form:"search,omitempty" json:"search,omitempty"`
+	Search    *ItemFilterSearch         `form:"search,omitempty" json:"search,omitempty"`
 	Sort      *ItemsListParamsSort      `form:"sort,omitempty" json:"sort,omitempty"`
 }
 
@@ -537,6 +765,31 @@ type ItemsListParamsDirection string
 
 // ItemsListParamsSort defines parameters for ItemsList.
 type ItemsListParamsSort string
+
+// ItemsExportParams defines parameters for ItemsExport.
+type ItemsExportParams struct {
+	Direction *ItemsExportParamsDirection `form:"direction,omitempty" json:"direction,omitempty"`
+	Search    *ItemFilterSearch           `form:"search,omitempty" json:"search,omitempty"`
+	Sort      *ItemsExportParamsSort      `form:"sort,omitempty" json:"sort,omitempty"`
+}
+
+// ItemsExportParamsDirection defines parameters for ItemsExport.
+type ItemsExportParamsDirection string
+
+// ItemsExportParamsSort defines parameters for ItemsExport.
+type ItemsExportParamsSort string
+
+// ItemsAddFileParams defines parameters for ItemsAddFile.
+type ItemsAddFileParams struct {
+	Name FileUploadName `form:"name" json:"name"`
+}
+
+// ItemsHistoryParams defines parameters for ItemsHistory.
+type ItemsHistoryParams struct {
+	// Cursor `nextCursor` from the previous page. Do not build or read this value.
+	Cursor *CursorQueryCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
+	Limit  *CursorQueryLimit  `form:"limit,omitempty" json:"limit,omitempty"`
+}
 
 // AccountApiChangeAddressJSONRequestBody defines body for AccountApiChangeAddress for application/json ContentType.
 type AccountApiChangeAddressJSONRequestBody = EmailAddress
@@ -709,6 +962,9 @@ type ServerInterface interface {
 	// (PUT /api/v1/teams/{teamId})
 	TeamsApiRename(w http.ResponseWriter, r *http.Request, teamId InTeam)
 
+	// (GET /api/v1/teams/{teamId}/history)
+	HistoryApiList(w http.ResponseWriter, r *http.Request, teamId InTeam, params HistoryApiListParams)
+
 	// (GET /api/v1/teams/{teamId}/invitations)
 	InvitationsApiList(w http.ResponseWriter, r *http.Request, teamId InTeam)
 
@@ -724,6 +980,9 @@ type ServerInterface interface {
 	// (POST /api/v1/teams/{teamId}/items)
 	ItemsCreate(w http.ResponseWriter, r *http.Request, teamId InTeam)
 
+	// (GET /api/v1/teams/{teamId}/items/export)
+	ItemsExport(w http.ResponseWriter, r *http.Request, teamId InTeam, params ItemsExportParams)
+
 	// (DELETE /api/v1/teams/{teamId}/items/{id})
 	ItemsDelete(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID)
 
@@ -732,6 +991,21 @@ type ServerInterface interface {
 
 	// (PUT /api/v1/teams/{teamId}/items/{id})
 	ItemsUpdate(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID)
+
+	// (GET /api/v1/teams/{teamId}/items/{id}/files)
+	ItemsFiles(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID)
+
+	// (POST /api/v1/teams/{teamId}/items/{id}/files)
+	ItemsAddFile(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID, params ItemsAddFileParams)
+
+	// (DELETE /api/v1/teams/{teamId}/items/{id}/files/{fileId})
+	ItemsDeleteFile(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID, fileId openapi_types.UUID)
+
+	// (GET /api/v1/teams/{teamId}/items/{id}/files/{fileId})
+	ItemsGetFile(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID, fileId openapi_types.UUID)
+
+	// (GET /api/v1/teams/{teamId}/items/{id}/history)
+	ItemsHistory(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID, params ItemsHistoryParams)
 
 	// (GET /api/v1/teams/{teamId}/members)
 	MembersApiList(w http.ResponseWriter, r *http.Request, teamId InTeam)
@@ -1438,6 +1712,61 @@ func (siw *ServerInterfaceWrapper) TeamsApiRename(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// HistoryApiList operation middleware
+func (siw *ServerInterfaceWrapper) HistoryApiList(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params HistoryApiListParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.HistoryApiList(w, r, teamId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // InvitationsApiList operation middleware
 func (siw *ServerInterfaceWrapper) InvitationsApiList(w http.ResponseWriter, r *http.Request) {
 
@@ -1543,6 +1872,19 @@ func (siw *ServerInterfaceWrapper) ItemsList(w http.ResponseWriter, r *http.Requ
 	// Parameter object where we will unmarshal all parameters from the context
 	var params ItemsListParams
 
+	// ------------- Optional query parameter "direction" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "direction", r.URL.Query(), &params.Direction, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "direction"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "direction", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "page" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", false, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
@@ -1565,19 +1907,6 @@ func (siw *ServerInterfaceWrapper) ItemsList(w http.ResponseWriter, r *http.Requ
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "pageSize"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "pageSize", Err: err})
-		}
-		return
-	}
-
-	// ------------- Optional query parameter "direction" -------------
-
-	err = runtime.BindQueryParameterWithOptions("form", false, false, "direction", r.URL.Query(), &params.Direction, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
-	if err != nil {
-		var requiredError *runtime.RequiredParameterError
-		if errors.As(err, &requiredError) {
-			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "direction"})
-		} else {
-			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "direction", Err: err})
 		}
 		return
 	}
@@ -1636,6 +1965,74 @@ func (siw *ServerInterfaceWrapper) ItemsCreate(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ItemsCreate(w, r, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ItemsExport operation middleware
+func (siw *ServerInterfaceWrapper) ItemsExport(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ItemsExportParams
+
+	// ------------- Optional query parameter "direction" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "direction", r.URL.Query(), &params.Direction, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "direction"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "direction", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "search" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "search", r.URL.Query(), &params.Search, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "search"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "search", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "sort", r.URL.Query(), &params.Sort, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sort"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ItemsExport(w, r, teamId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1741,6 +2138,244 @@ func (siw *ServerInterfaceWrapper) ItemsUpdate(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ItemsUpdate(w, r, teamId, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ItemsFiles operation middleware
+func (siw *ServerInterfaceWrapper) ItemsFiles(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ItemsFiles(w, r, teamId, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ItemsAddFile operation middleware
+func (siw *ServerInterfaceWrapper) ItemsAddFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ItemsAddFileParams
+
+	// ------------- Required query parameter "name" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, true, "name", r.URL.Query(), &params.Name, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "name"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ItemsAddFile(w, r, teamId, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ItemsDeleteFile operation middleware
+func (siw *ServerInterfaceWrapper) ItemsDeleteFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "fileId" -------------
+	var fileId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "fileId", r.PathValue("fileId"), &fileId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fileId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ItemsDeleteFile(w, r, teamId, id, fileId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ItemsGetFile operation middleware
+func (siw *ServerInterfaceWrapper) ItemsGetFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "fileId" -------------
+	var fileId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "fileId", r.PathValue("fileId"), &fileId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "fileId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ItemsGetFile(w, r, teamId, id, fileId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ItemsHistory operation middleware
+func (siw *ServerInterfaceWrapper) ItemsHistory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId InTeam
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "id" -------------
+	var id openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ItemsHistoryParams
+
+	// ------------- Optional query parameter "cursor" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "cursor", r.URL.Query(), &params.Cursor, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "cursor"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "cursor", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: "int32"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ItemsHistory(w, r, teamId, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2000,14 +2635,21 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/teams", wrapper.TeamsApiCreate)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/teams/{teamId}", wrapper.TeamsApiDelete)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/teams/{teamId}", wrapper.TeamsApiRename)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/history", wrapper.HistoryApiList)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/invitations", wrapper.InvitationsApiList)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/teams/{teamId}/invitations", wrapper.InvitationsApiCreate)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/teams/{teamId}/invitations/{id}", wrapper.InvitationsApiDelete)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/items", wrapper.ItemsList)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/teams/{teamId}/items", wrapper.ItemsCreate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/export", wrapper.ItemsExport)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}", wrapper.ItemsDelete)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}", wrapper.ItemsGet)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}", wrapper.ItemsUpdate)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}/files", wrapper.ItemsFiles)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}/files", wrapper.ItemsAddFile)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}/files/{fileId}", wrapper.ItemsDeleteFile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}/files/{fileId}", wrapper.ItemsGetFile)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/items/{id}/history", wrapper.ItemsHistory)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/teams/{teamId}/members", wrapper.MembersApiList)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/teams/{teamId}/members/{id}", wrapper.MembersApiRemove)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/teams/{teamId}/members/{id}", wrapper.MembersApiChangeRole)
@@ -3279,6 +3921,46 @@ func (response TeamsApiRenamedefaultApplicationProblemPlusJSONResponse) VisitTea
 	return err
 }
 
+type HistoryApiListRequestObject struct {
+	TeamId InTeam `json:"teamId"`
+	Params HistoryApiListParams
+}
+
+type HistoryApiListResponseObject interface {
+	VisitHistoryApiListResponse(w http.ResponseWriter) error
+}
+
+type HistoryApiList200JSONResponse HistoryPage
+
+func (response HistoryApiList200JSONResponse) VisitHistoryApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type HistoryApiListdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response HistoryApiListdefaultApplicationProblemPlusJSONResponse) VisitHistoryApiListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type InvitationsApiListRequestObject struct {
 	TeamId InTeam `json:"teamId"`
 }
@@ -3466,6 +4148,52 @@ func (response ItemsCreatedefaultApplicationProblemPlusJSONResponse) VisitItemsC
 	return err
 }
 
+type ItemsExportRequestObject struct {
+	TeamId InTeam `json:"teamId"`
+	Params ItemsExportParams
+}
+
+type ItemsExportResponseObject interface {
+	VisitItemsExportResponse(w http.ResponseWriter) error
+}
+
+type ItemsExport200ApplicationoctetStreamResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ItemsExport200ApplicationoctetStreamResponse) VisitItemsExportResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ItemsExportdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ItemsExportdefaultApplicationProblemPlusJSONResponse) VisitItemsExportResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ItemsDeleteRequestObject struct {
 	TeamId InTeam             `json:"teamId"`
 	Id     openapi_types.UUID `json:"id"`
@@ -3570,6 +4298,211 @@ type ItemsUpdatedefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response ItemsUpdatedefaultApplicationProblemPlusJSONResponse) VisitItemsUpdateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ItemsFilesRequestObject struct {
+	TeamId InTeam             `json:"teamId"`
+	Id     openapi_types.UUID `json:"id"`
+}
+
+type ItemsFilesResponseObject interface {
+	VisitItemsFilesResponse(w http.ResponseWriter) error
+}
+
+type ItemsFiles200JSONResponse ItemFiles
+
+func (response ItemsFiles200JSONResponse) VisitItemsFilesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ItemsFilesdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ItemsFilesdefaultApplicationProblemPlusJSONResponse) VisitItemsFilesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ItemsAddFileRequestObject struct {
+	TeamId InTeam             `json:"teamId"`
+	Id     openapi_types.UUID `json:"id"`
+	Params ItemsAddFileParams
+	Body   io.Reader
+}
+
+type ItemsAddFileResponseObject interface {
+	VisitItemsAddFileResponse(w http.ResponseWriter) error
+}
+
+type ItemsAddFile201JSONResponse File
+
+func (response ItemsAddFile201JSONResponse) VisitItemsAddFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ItemsAddFiledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ItemsAddFiledefaultApplicationProblemPlusJSONResponse) VisitItemsAddFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ItemsDeleteFileRequestObject struct {
+	TeamId InTeam             `json:"teamId"`
+	Id     openapi_types.UUID `json:"id"`
+	FileId openapi_types.UUID `json:"fileId"`
+}
+
+type ItemsDeleteFileResponseObject interface {
+	VisitItemsDeleteFileResponse(w http.ResponseWriter) error
+}
+
+type ItemsDeleteFile204Response struct {
+}
+
+func (response ItemsDeleteFile204Response) VisitItemsDeleteFileResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ItemsDeleteFiledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ItemsDeleteFiledefaultApplicationProblemPlusJSONResponse) VisitItemsDeleteFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ItemsGetFileRequestObject struct {
+	TeamId InTeam             `json:"teamId"`
+	Id     openapi_types.UUID `json:"id"`
+	FileId openapi_types.UUID `json:"fileId"`
+}
+
+type ItemsGetFileResponseObject interface {
+	VisitItemsGetFileResponse(w http.ResponseWriter) error
+}
+
+type ItemsGetFile200ApplicationoctetStreamResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response ItemsGetFile200ApplicationoctetStreamResponse) VisitItemsGetFileResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type ItemsGetFiledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ItemsGetFiledefaultApplicationProblemPlusJSONResponse) VisitItemsGetFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ItemsHistoryRequestObject struct {
+	TeamId InTeam             `json:"teamId"`
+	Id     openapi_types.UUID `json:"id"`
+	Params ItemsHistoryParams
+}
+
+type ItemsHistoryResponseObject interface {
+	VisitItemsHistoryResponse(w http.ResponseWriter) error
+}
+
+type ItemsHistory200JSONResponse HistoryPage
+
+func (response ItemsHistory200JSONResponse) VisitItemsHistoryResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ItemsHistorydefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ItemsHistorydefaultApplicationProblemPlusJSONResponse) VisitItemsHistoryResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -3794,6 +4727,9 @@ type StrictServerInterface interface {
 	// (PUT /api/v1/teams/{teamId})
 	TeamsApiRename(ctx context.Context, request TeamsApiRenameRequestObject) (TeamsApiRenameResponseObject, error)
 
+	// (GET /api/v1/teams/{teamId}/history)
+	HistoryApiList(ctx context.Context, request HistoryApiListRequestObject) (HistoryApiListResponseObject, error)
+
 	// (GET /api/v1/teams/{teamId}/invitations)
 	InvitationsApiList(ctx context.Context, request InvitationsApiListRequestObject) (InvitationsApiListResponseObject, error)
 
@@ -3809,6 +4745,9 @@ type StrictServerInterface interface {
 	// (POST /api/v1/teams/{teamId}/items)
 	ItemsCreate(ctx context.Context, request ItemsCreateRequestObject) (ItemsCreateResponseObject, error)
 
+	// (GET /api/v1/teams/{teamId}/items/export)
+	ItemsExport(ctx context.Context, request ItemsExportRequestObject) (ItemsExportResponseObject, error)
+
 	// (DELETE /api/v1/teams/{teamId}/items/{id})
 	ItemsDelete(ctx context.Context, request ItemsDeleteRequestObject) (ItemsDeleteResponseObject, error)
 
@@ -3817,6 +4756,21 @@ type StrictServerInterface interface {
 
 	// (PUT /api/v1/teams/{teamId}/items/{id})
 	ItemsUpdate(ctx context.Context, request ItemsUpdateRequestObject) (ItemsUpdateResponseObject, error)
+
+	// (GET /api/v1/teams/{teamId}/items/{id}/files)
+	ItemsFiles(ctx context.Context, request ItemsFilesRequestObject) (ItemsFilesResponseObject, error)
+
+	// (POST /api/v1/teams/{teamId}/items/{id}/files)
+	ItemsAddFile(ctx context.Context, request ItemsAddFileRequestObject) (ItemsAddFileResponseObject, error)
+
+	// (DELETE /api/v1/teams/{teamId}/items/{id}/files/{fileId})
+	ItemsDeleteFile(ctx context.Context, request ItemsDeleteFileRequestObject) (ItemsDeleteFileResponseObject, error)
+
+	// (GET /api/v1/teams/{teamId}/items/{id}/files/{fileId})
+	ItemsGetFile(ctx context.Context, request ItemsGetFileRequestObject) (ItemsGetFileResponseObject, error)
+
+	// (GET /api/v1/teams/{teamId}/items/{id}/history)
+	ItemsHistory(ctx context.Context, request ItemsHistoryRequestObject) (ItemsHistoryResponseObject, error)
 
 	// (GET /api/v1/teams/{teamId}/members)
 	MembersApiList(ctx context.Context, request MembersApiListRequestObject) (MembersApiListResponseObject, error)
@@ -4836,6 +5790,33 @@ func (sh *strictHandler) TeamsApiRename(w http.ResponseWriter, r *http.Request, 
 	}
 }
 
+// HistoryApiList operation middleware
+func (sh *strictHandler) HistoryApiList(w http.ResponseWriter, r *http.Request, teamId InTeam, params HistoryApiListParams) {
+	var request HistoryApiListRequestObject
+
+	request.TeamId = teamId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.HistoryApiList(ctx, request.(HistoryApiListRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "HistoryApiList")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(HistoryApiListResponseObject); ok {
+		if err := validResponse.VisitHistoryApiListResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // InvitationsApiList operation middleware
 func (sh *strictHandler) InvitationsApiList(w http.ResponseWriter, r *http.Request, teamId InTeam) {
 	var request InvitationsApiListRequestObject
@@ -4982,6 +5963,33 @@ func (sh *strictHandler) ItemsCreate(w http.ResponseWriter, r *http.Request, tea
 	}
 }
 
+// ItemsExport operation middleware
+func (sh *strictHandler) ItemsExport(w http.ResponseWriter, r *http.Request, teamId InTeam, params ItemsExportParams) {
+	var request ItemsExportRequestObject
+
+	request.TeamId = teamId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ItemsExport(ctx, request.(ItemsExportRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ItemsExport")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ItemsExportResponseObject); ok {
+		if err := validResponse.VisitItemsExportResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ItemsDelete operation middleware
 func (sh *strictHandler) ItemsDelete(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID) {
 	var request ItemsDeleteRequestObject
@@ -5063,6 +6071,147 @@ func (sh *strictHandler) ItemsUpdate(w http.ResponseWriter, r *http.Request, tea
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ItemsUpdateResponseObject); ok {
 		if err := validResponse.VisitItemsUpdateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ItemsFiles operation middleware
+func (sh *strictHandler) ItemsFiles(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID) {
+	var request ItemsFilesRequestObject
+
+	request.TeamId = teamId
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ItemsFiles(ctx, request.(ItemsFilesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ItemsFiles")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ItemsFilesResponseObject); ok {
+		if err := validResponse.VisitItemsFilesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ItemsAddFile operation middleware
+func (sh *strictHandler) ItemsAddFile(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID, params ItemsAddFileParams) {
+	var request ItemsAddFileRequestObject
+
+	request.TeamId = teamId
+	request.Id = id
+	request.Params = params
+
+	request.Body = r.Body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ItemsAddFile(ctx, request.(ItemsAddFileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ItemsAddFile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ItemsAddFileResponseObject); ok {
+		if err := validResponse.VisitItemsAddFileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ItemsDeleteFile operation middleware
+func (sh *strictHandler) ItemsDeleteFile(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID, fileId openapi_types.UUID) {
+	var request ItemsDeleteFileRequestObject
+
+	request.TeamId = teamId
+	request.Id = id
+	request.FileId = fileId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ItemsDeleteFile(ctx, request.(ItemsDeleteFileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ItemsDeleteFile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ItemsDeleteFileResponseObject); ok {
+		if err := validResponse.VisitItemsDeleteFileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ItemsGetFile operation middleware
+func (sh *strictHandler) ItemsGetFile(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID, fileId openapi_types.UUID) {
+	var request ItemsGetFileRequestObject
+
+	request.TeamId = teamId
+	request.Id = id
+	request.FileId = fileId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ItemsGetFile(ctx, request.(ItemsGetFileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ItemsGetFile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ItemsGetFileResponseObject); ok {
+		if err := validResponse.VisitItemsGetFileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ItemsHistory operation middleware
+func (sh *strictHandler) ItemsHistory(w http.ResponseWriter, r *http.Request, teamId InTeam, id openapi_types.UUID, params ItemsHistoryParams) {
+	var request ItemsHistoryRequestObject
+
+	request.TeamId = teamId
+	request.Id = id
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ItemsHistory(ctx, request.(ItemsHistoryRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ItemsHistory")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ItemsHistoryResponseObject); ok {
+		if err := validResponse.VisitItemsHistoryResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
