@@ -1,4 +1,4 @@
-// Package mail sends email. Use it only inside a background job.
+// Package mail sends email. Use it only inside a background job. Only an alert does without one.
 package mail
 
 import (

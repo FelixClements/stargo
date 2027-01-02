@@ -291,6 +291,22 @@ type AccountTeam struct {
 // AfterDeletion What happens to a team when the account of this person is deleted.
 type AfterDeletion string
 
+// BrowserError A mistake in a page, for the log of the app. It is text of the app itself, never what somebody
+// typed or what was on the screen. The patterns also leave no room for an email address or an ID.
+type BrowserError struct {
+	// Message What went wrong, when the browser wrote that itself.
+	Message string `json:"message"`
+
+	// Name The kind, such as TypeError.
+	Name string `json:"name"`
+
+	// Page Which page, without the IDs in its address.
+	Page string `json:"page"`
+
+	// Stack Where in the code: one place in a file for each line.
+	Stack string `json:"stack"`
+}
+
 // EmailAddress defines model for EmailAddress.
 type EmailAddress struct {
 	Email string `json:"email"`
@@ -790,6 +806,9 @@ type AccountApiChangePasswordJSONRequestBody = PasswordChange
 // AccountApiProveWithPasswordJSONRequestBody defines body for AccountApiProveWithPassword for application/json ContentType.
 type AccountApiProveWithPasswordJSONRequestBody = Proof
 
+// BrowserErrorsReportJSONRequestBody defines body for BrowserErrorsReport for application/json ContentType.
+type BrowserErrorsReportJSONRequestBody = BrowserError
+
 // InvitationApiOpenJSONRequestBody defines body for InvitationApiOpen for application/json ContentType.
 type InvitationApiOpenJSONRequestBody = LinkToken
 
@@ -888,6 +907,9 @@ type ServerInterface interface {
 
 	// (DELETE /api/v1/admin/users/{id}/sessions)
 	UsersApiEndSessions(w http.ResponseWriter, r *http.Request, id openapi_types.UUID)
+
+	// (POST /api/v1/browser-errors)
+	BrowserErrorsReport(w http.ResponseWriter, r *http.Request)
 
 	// (POST /api/v1/invitation)
 	InvitationApiOpen(w http.ResponseWriter, r *http.Request)
@@ -1341,6 +1363,20 @@ func (siw *ServerInterfaceWrapper) UsersApiEndSessions(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UsersApiEndSessions(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// BrowserErrorsReport operation middleware
+func (siw *ServerInterfaceWrapper) BrowserErrorsReport(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.BrowserErrorsReport(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2476,6 +2512,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/admin/users/{id}/block", wrapper.UsersApiUnblock)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/admin/users/{id}/block", wrapper.UsersApiBlock)
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/admin/users/{id}/sessions", wrapper.UsersApiEndSessions)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/browser-errors", wrapper.BrowserErrorsReport)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/invitation", wrapper.InvitationApiOpen)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/invitation/accept", wrapper.InvitationApiAccept)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/invitation/new-account", wrapper.InvitationApiCreateAccount)
@@ -3115,6 +3152,39 @@ type UsersApiEndSessionsdefaultApplicationProblemPlusJSONResponse struct {
 }
 
 func (response UsersApiEndSessionsdefaultApplicationProblemPlusJSONResponse) VisitUsersApiEndSessionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type BrowserErrorsReportRequestObject struct {
+	Body *BrowserErrorsReportJSONRequestBody
+}
+
+type BrowserErrorsReportResponseObject interface {
+	VisitBrowserErrorsReportResponse(w http.ResponseWriter) error
+}
+
+type BrowserErrorsReport204Response struct {
+}
+
+func (response BrowserErrorsReport204Response) VisitBrowserErrorsReportResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type BrowserErrorsReportdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response BrowserErrorsReportdefaultApplicationProblemPlusJSONResponse) VisitBrowserErrorsReportResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
@@ -4426,6 +4496,9 @@ type StrictServerInterface interface {
 	// (DELETE /api/v1/admin/users/{id}/sessions)
 	UsersApiEndSessions(ctx context.Context, request UsersApiEndSessionsRequestObject) (UsersApiEndSessionsResponseObject, error)
 
+	// (POST /api/v1/browser-errors)
+	BrowserErrorsReport(ctx context.Context, request BrowserErrorsReportRequestObject) (BrowserErrorsReportResponseObject, error)
+
 	// (POST /api/v1/invitation)
 	InvitationApiOpen(ctx context.Context, request InvitationApiOpenRequestObject) (InvitationApiOpenResponseObject, error)
 
@@ -5029,6 +5102,37 @@ func (sh *strictHandler) UsersApiEndSessions(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UsersApiEndSessionsResponseObject); ok {
 		if err := validResponse.VisitUsersApiEndSessionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// BrowserErrorsReport operation middleware
+func (sh *strictHandler) BrowserErrorsReport(w http.ResponseWriter, r *http.Request) {
+	var request BrowserErrorsReportRequestObject
+
+	var body BrowserErrorsReportJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.BrowserErrorsReport(ctx, request.(BrowserErrorsReportRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "BrowserErrorsReport")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(BrowserErrorsReportResponseObject); ok {
+		if err := validResponse.VisitBrowserErrorsReportResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

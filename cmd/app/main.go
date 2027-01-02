@@ -16,6 +16,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"example.com/myapp/internal/app"
+	"example.com/myapp/internal/core/alerts"
 	"example.com/myapp/internal/core/auth"
 	"example.com/myapp/internal/core/config"
 	"example.com/myapp/internal/core/db"
@@ -32,6 +33,7 @@ const usage = `Usage: app <command>
   serve                          Run the server
   migrate                        Bring the database up to date
   health                         Exit with 0 when the server is ready
+  alert                          Send an alert to see whether it arrives
   admin create <email address>   Print a link to make the account of an administrator
   admin grant <user>             Make a user administrator (user ID or email address)
   admin revoke <user>            Take that away again, also from the last administrator
@@ -67,6 +69,14 @@ func run(ctx context.Context, args []string) error {
 		return db.Migrate(ctx, settings)
 	case command == "health" && len(args) == 1:
 		return health(ctx)
+	case command == "alert" && len(args) == 1:
+		env := config.NewEnv()
+		mailConfig, publicURL := mail.LoadConfig(env), config.LoadConfig(env).PublicURL
+		settings := alerts.LoadConfig(env, mailConfig)
+		if err := env.Err(); err != nil {
+			return err
+		}
+		return alerts.New(settings, mail.New(mailConfig, publicURL), publicURL).Test(ctx)
 	case command == "admin" && len(args) == 3 && args[1] == "create":
 		return createAdministrator(ctx, args[2])
 	case command == "admin" && len(args) == 3 && args[1] == "grant":
@@ -91,7 +101,7 @@ func serve(ctx context.Context) error {
 	env := config.NewEnv()
 	settings, mailConfig := config.LoadConfig(env), mail.LoadConfig(env)
 	welcome, databaseURL := teams.LoadConfig(env), db.LoadConfig(env)
-	authConfig, filesConfig := auth.LoadConfig(env, welcome, mailConfig), files.LoadConfig(env)
+	authConfig, filesConfig, alertsConfig := auth.LoadConfig(env, welcome, mailConfig), files.LoadConfig(env), alerts.LoadConfig(env, mailConfig)
 	if err := env.Err(); err != nil {
 		return fmt.Errorf("settings:\n%w", err)
 	}
@@ -114,11 +124,13 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mail.New(mailConfig, settings.PublicURL), Files: store, PublicURL: settings.PublicURL})
+	mailer := mail.New(mailConfig, settings.PublicURL)
+	alarm := alerts.New(alertsConfig, mailer, settings.PublicURL)
+	queue, err := jobs.New(jobs.Deps{Database: database, Mail: mailer, Files: store, PublicURL: settings.PublicURL, Alerts: alarm})
 	if err != nil {
 		return err
 	}
-	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, welcome, database, queue), welcome, queue, store)
+	handler, err := app.NewHandler(settings, database, auth.New(settings, authConfig, welcome, database, queue), welcome, queue, store, alarm)
 	if err != nil {
 		return err
 	}
@@ -126,6 +138,8 @@ func serve(ctx context.Context) error {
 	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
 		return fmt.Errorf("start jobs: %w", err)
 	}
+
+	go alarm.Watch(ctx)
 
 	servers := []*http.Server{newServer(settings.Addr, handler)}
 	if settings.MetricsAddr != "" {

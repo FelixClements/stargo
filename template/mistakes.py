@@ -856,6 +856,43 @@ def _(app):
     app.append("internal/core/users/users.go", "\nfunc CountPeople(ctx context.Context, tx db.Tx) (int64, error) { return queries.New(tx).CountPeople(ctx) }\n")
 
 
+# --- Alerts and errors in the browser
+
+@mistake("job that fails and nobody hears it", r"FAIL.*(TestAlertForAJobThatFails|TestWhichFailuresAreNews)")
+def _(app):
+    app.replace("internal/core/jobs/jobs.go", "return job.Attempt == 10 || job.Attempt == job.MaxAttempts", "return job.Attempt == 10")
+
+
+@mistake("backup that fails and nobody hears it", r"FAIL.*TestBackups")
+def _(app):
+    app.replace("internal/core/alerts/alerts.go", 'text != "ok"', 'text == ""')
+
+
+@mistake("secret address of the alerts in the log", r"FAIL.*TestAddressStaysOutOfTheLog")
+def _(app):
+    app.replace("internal/core/alerts/alerts.go", "			err = problem.Err\n", "			_ = problem\n")
+
+
+@mistake("log that a visitor can fill", r"FAIL.*TestBrowserErrors")
+def _(app):
+    app.replace("internal/core/browsererrors/browser_errors.go", "ofVisitor.By(server.Network(server.VisitorIP(ctx)))", "ofAll.By(server.RequestID(ctx))")
+
+
+@mistake("text of a request in the log", r"Body may not be in the log")
+def _(app):
+    app.replace("internal/core/browsererrors/browser_errors.go", '"cause", place,', '"cause", request.Body.Stack,')
+
+
+@mistake("email address in the log as a mistake in a page", r"FAIL.*TestBrowserErrors")
+def _(app):
+    app.replace("internal/core/browsererrors/browser_errors.tsp", "@maxLength(200) @pattern(\"^[\\\\w $.,#()'\\\"]*$\") message", "@maxLength(200) message")
+
+
+@mistake("what somebody typed in the log", r"FAIL.*sends nothing that somebody typed or saw")
+def _(app):
+    app.replace("web/src/core/browser-errors.ts", '.find(Boolean) ?? "";', ".find(Boolean) ?? error.message;")
+
+
 # --- Files, Excel and history
 
 @mistake("file of another record", r"FAIL.*TestFileOfAnItem")

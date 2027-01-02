@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"testing"
@@ -40,6 +41,17 @@ func TestNetwork(t *testing.T) {
 	for ip, want := range map[string]string{"203.0.113.9": "203.0.113.9", "2001:db8:1:2::1": "2001:db8:1::/48", "2001:db8:1:ffff::1": "2001:db8:1::/48"} {
 		if got := Site(netip.MustParseAddr(ip)); got != want {
 			t.Errorf("Site(%s) = %s, want %s", ip, got, want)
+		}
+	}
+}
+
+func TestOnlyFailuresOfTheAppCount(t *testing.T) {
+	for status, want := range map[int]int{http.StatusOK: 0, http.StatusNotFound: 0, http.StatusInternalServerError: 1, http.StatusServiceUnavailable: 1} {
+		failed := 0
+		handler := Observe(nil, func() { failed++ }, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+		if failed != want {
+			t.Errorf("status %d counts %d times, want %d", status, failed, want)
 		}
 	}
 }

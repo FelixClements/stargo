@@ -24,6 +24,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 26 }
       - run: ${{ matrix.prepare }}
+      # The limit is for the template, and check (true) counts it. The sample feature is not part of it.
+      - if: startsWith(matrix.prepare, 'make feature')
+        run: sed -i '/template\/size.sh/d' scripts/check.sh
       - run: npm --prefix e2e ci && cd e2e && npx playwright install-deps chromium
       - run: make check
       - name: Fast checks again, now that everything is downloaded, goal is under 60 seconds

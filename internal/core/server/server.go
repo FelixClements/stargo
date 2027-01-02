@@ -19,10 +19,18 @@ import (
 
 type requestIDKey struct{}
 
+type visitorKey struct{}
+
 // RequestID returns the ID that also appears in the log and in error answers.
 func RequestID(ctx context.Context) string {
 	id, _ := ctx.Value(requestIDKey{}).(string)
 	return id
+}
+
+// VisitorIP returns the address of the person who sent the request.
+func VisitorIP(ctx context.Context) netip.Addr {
+	ip, _ := ctx.Value(visitorKey{}).(netip.Addr)
+	return ip
 }
 
 var requestSeconds = promauto.NewHistogramVec(prometheus.HistogramOpts{
@@ -30,14 +38,15 @@ var requestSeconds = promauto.NewHistogramVec(prometheus.HistogramOpts{
 	Help: "Time to answer HTTP requests.",
 }, []string{"method", "status"})
 
-// Observe gives each request an ID, then logs and measures it.
-func Observe(proxies []netip.Prefix, next http.Handler) http.Handler {
+// Observe gives each request an ID, then logs and measures it. It calls failed when the app itself is
+// the reason that a request fails.
+func Observe(proxies []netip.Prefix, failed func(), next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
-		id := uuid.NewString()
+		id, ip := uuid.NewString(), ClientIP(r, proxies)
 		w.Header().Set("X-Request-Id", id)
 		recorder := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-		next.ServeHTTP(recorder, r.WithContext(context.WithValue(r.Context(), requestIDKey{}, id)))
+		next.ServeHTTP(recorder, r.WithContext(context.WithValue(context.WithValue(r.Context(), requestIDKey{}, id), visitorKey{}, ip)))
 
 		elapsed := time.Since(start)
 		requestSeconds.WithLabelValues(method(r), strconv.Itoa(recorder.status)).Observe(elapsed.Seconds())
@@ -47,7 +56,10 @@ func Observe(proxies []netip.Prefix, next http.Handler) http.Handler {
 		}
 		// The query is left out on purpose: it can contain sign-in codes.
 		slog.Log(r.Context(), level, "request", "request_id", id, "method", r.Method, "path", r.URL.Path,
-			"status", recorder.status, "ms", elapsed.Milliseconds(), "ip", ClientIP(r, proxies).String())
+			"status", recorder.status, "ms", elapsed.Milliseconds(), "ip", ip.String())
+		if recorder.status >= http.StatusInternalServerError {
+			failed()
+		}
 	})
 }
 

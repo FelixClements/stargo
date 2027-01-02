@@ -31,7 +31,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
+	"example.com/myapp/internal/core/alerts"
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/files"
 	"example.com/myapp/internal/core/mail"
@@ -44,6 +46,7 @@ type Deps struct {
 	Mail      *mail.Mailer
 	Files     *files.Store
 	PublicURL string
+	Alerts    *alerts.Alerts
 }
 
 // Job is what the work of a feature receives.
@@ -185,6 +188,7 @@ func New(deps Deps) (*Queue, error) {
 		Workers:      workers,
 		Queues:       map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
 		PeriodicJobs: scheduled,
+		ErrorHandler: failures{deps.Alerts},
 		Logger:       slog.Default(),
 		// Rebuilding indexes needs the owner role, which the running app does not have.
 		ReindexerSchedule: river.NeverSchedule(),
@@ -193,6 +197,23 @@ func New(deps Deps) (*Queue, error) {
 		return nil, fmt.Errorf("set up job queue: %w", err)
 	}
 	return &Queue{client}, nil
+}
+
+// failures tells about a job that fails for about four hours, and about one that fails for the last
+// time, after three weeks. Something that is away for a moment is no news.
+type failures struct{ alerts *alerts.Alerts }
+
+func (f failures) HandleError(_ context.Context, job *rivertype.JobRow, _ error) *river.ErrorHandlerResult {
+	if isNews(job) {
+		f.alerts.JobFailed(job.Kind, job.Attempt, job.Attempt == job.MaxAttempts)
+	}
+	return nil
+}
+
+func isNews(job *rivertype.JobRow) bool { return job.Attempt == 10 || job.Attempt == job.MaxAttempts }
+
+func (f failures) HandlePanic(ctx context.Context, job *rivertype.JobRow, _ any, _ string) *river.ErrorHandlerResult {
+	return f.HandleError(ctx, job, nil)
 }
 
 // Enqueue adds a job in the transaction of tx, for the same team. The job runs only if the

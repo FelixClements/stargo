@@ -464,8 +464,8 @@ Emails are always sent through a job, over SMTP with TLS, with one layout. SMTP 
 ### Errors and alerts
 
 - JSON logs with request IDs, and Prometheus metrics on a separate port that is not published.
-- Errors in the browser are sent to the app and end up in the same log, limited in size and number, without what the user typed.
-- An alert goes to an email address or a web address when a job fails for the last time, when many requests fail, or when a backup fails or is missing. The same alert is sent at most once an hour.
+- Errors in the browser are sent to the app and end up in the same log, limited in size and number, without what the user typed. The app sends only messages that browsers write themselves about a mistake in the code. Of other errors, it sends the kind and the place in the code. Everybody can send these errors, because pages without signing in also break, so there is a limit for each visitor and one for all.
+- An alert goes to an email address or a web address when a job goes on failing (after 10 attempts, and after the last one), when many requests fail, or when a backup fails or is missing. The same alert is sent at most once an hour, and one about backups once a day.
 - An app that is down cannot send an alert. `docs/production.md` explains how to watch `/readyz` from another place.
 
 ## 9. Production
@@ -487,7 +487,7 @@ The Compose file runs:
 
 1. **Migrate**: runs `app migrate` once. The app starts only if it succeeds.
 2. **App**: refuses to start if the app's or River's migrations are behind.
-3. **Caddy**: provides HTTPS.
+3. **Caddy**: provides HTTPS. Its network also has IPv6. Otherwise Docker replaces the address of every visitor over IPv6 with its own, and all of them share one rate limit.
 4. **Postgres**, with a role that owns the tables, one for the app and one for backups.
 5. **Backup**: a separate container with the matching Postgres client, on a schedule. Its role can only read, but reads every team. Otherwise, a backup would be empty or fail.
 
@@ -574,9 +574,9 @@ GitHub signs in to the server with a key that can only run the deployment script
 
 `make check` fails when the app has more than 13,500 lines written by hand. That is what somebody has to read to understand it and change it. Generated code and the shadcn/ui components do not count.
 
-Tests, their helpers and the folder `template/` are counted and shown, but have no limit. Otherwise a test for security would have to compete with the code that it protects.
+Tests, their helpers and the folder `template/` are counted and shown, but have no limit. Otherwise a test for security would have to compete with the code that it protects. `.github/` of the template has no limit either, because `make setup` removes it: no app gets it.
 
-This is how the limit came about. After everything that could go was gone, the app had 10,933 lines. Files, history, Excel and the screens of step 4 added 1,586, and step 5 needs about 400. A new feature of `make feature` must still fit, and has about 450. After `make setup`, the limit is gone.
+This is how the limit came about. After everything that could go was gone, the app had 10,933 lines. Files, history, Excel and the screens of step 4 added 1,586, and step 5 needs about 400. The limit is for the template itself. So GitHub counts the template as it is, and not again in the job that first adds a sample feature of about 450 lines. After `make setup`, the limit is gone.
 
 ### Guidance for agents
 

@@ -2,12 +2,17 @@ package jobs
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
+	"example.com/myapp/internal/core/alerts"
 	"example.com/myapp/internal/core/db"
 	"example.com/myapp/internal/core/mail"
 	"example.com/myapp/internal/core/teams"
@@ -22,6 +27,10 @@ type testJob struct {
 }
 
 func (testJob) Kind() string { return "test_job" }
+
+type brokenJob struct{}
+
+func (brokenJob) Kind() string { return "test_broken" }
 
 type everyTeamJob struct{}
 
@@ -53,6 +62,7 @@ func report[T river.JobArgs](ctx context.Context, job Job, args T) error {
 
 func init() {
 	Register(report[testJob])
+	RegisterCore(func(context.Context, Deps, brokenJob) error { panic("broken") })
 	Register(report[everyTeamJob])
 	EveryTeam(river.PeriodicInterval(time.Hour), everyTeamJob{})
 }
@@ -204,4 +214,54 @@ func TestArgumentsAreOnlyIDs(t *testing.T) {
 		}
 	}()
 	Register(report[leakyJob])
+}
+
+// A job that fails for the last time reaches the people who run the app.
+func TestAlertForAJobThatFails(t *testing.T) {
+	alerted := make(chan string, 10)
+	receiver := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		alerted <- string(body)
+	}))
+	defer receiver.Close()
+	database, alarm := testdb.New(t), alerts.New(alerts.Config{Email: "", URL: receiver.URL, BackupStatus: ""}, nil, "")
+	queue, err := New(Deps{Database: database, Mail: nil, Files: nil, PublicURL: "", Alerts: alarm})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.InCore(t.Context(), database, func(tx db.Tx) (struct{}, error) {
+		raw, _, _ := tx.ForJobs()
+		_, err := queue.client.InsertTx(t.Context(), raw, brokenJob{}, &river.InsertOpts{MaxAttempts: 1})
+		return struct{}{}, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Start(context.WithoutCancel(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := queue.Stop(context.Background()); err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case got := <-alerted:
+		if want := `{"text":": The job test_broken failed 1 times. The app stops trying."}`; got != want {
+			t.Errorf("got alert %s, want %s", got, want)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("nobody heard about the job")
+	}
+}
+
+func TestWhichFailuresAreNews(t *testing.T) {
+	for attempt, want := range map[int]bool{1: false, 9: false, 10: true, 11: false, 24: false, 25: true} {
+		if got := isNews(&rivertype.JobRow{Attempt: attempt, MaxAttempts: 25}); got != want {
+			t.Errorf("attempt %d: got %t, want %t", attempt, got, want)
+		}
+	}
 }

@@ -73,6 +73,8 @@ CREATE DATABASE $database OWNER ${database}_owner;
   $settings = @"
 # Settings of the app. After a change: Restart-Service $name
 ADDR=127.0.0.1:8080
+# How the last backup went. The app sends an alert when it is not "ok".
+BACKUP_STATUS=$folder\last-backup
 # IIS on this computer may tell the app the address of the visitor.
 TRUSTED_PROXIES=127.0.0.1/32 ::1/128
 DATABASE_URL=postgres://${database}_app:$appPassword@127.0.0.1:$port/$database
@@ -130,6 +132,7 @@ function Install-App {
   Invoke-Program icacls @($folder, '/grant:r', "NT SERVICE\${name}:(RX)", '/q') | Out-Null
   Invoke-Program icacls @($app, '/grant:r', "NT SERVICE\${name}:(RX)", '/q') | Out-Null
   Invoke-Program icacls @("$folder\app.env", '/grant:r', "NT SERVICE\${name}:(R)", '/q') | Out-Null
+  Invoke-Program icacls @("$folder\last-backup", '/grant:r', "NT SERVICE\${name}:(R)", '/q') | Out-Null
   Invoke-Program icacls @("$folder\logs", '/grant:r', "NT SERVICE\${name}:(OI)(CI)M", '/q') | Out-Null
   Invoke-Program icacls @("$folder\files", '/grant:r', "NT SERVICE\${name}:(OI)(CI)M", '/q') | Out-Null
   Start-Service $name
@@ -157,7 +160,12 @@ function Copy-Files([string]$From, [string]$To) {
   }
 }
 
+# The app reads this file, and sends an alert when it is not "ok".
 function Backup-Database {
+  try { New-Backup; Set-Content "$folder\last-backup" 'ok' } catch { Set-Content "$folder\last-backup" "$_"; throw }
+}
+
+function New-Backup {
   $file = "$folder\backups\$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHHmmssZ')).dump"
   Invoke-Program (Get-PostgresProgram pg_dump) @('-U', "${database}_backup", '-d', $database, '--format=custom', "--file=$file.part")
   # After the database: then the files are at least those that it knows.

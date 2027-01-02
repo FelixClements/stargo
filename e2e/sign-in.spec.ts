@@ -71,6 +71,16 @@ test("a link to another website does not work after signing in", async ({ page }
   }
 });
 
+test("a mistake in a page reaches the log of the server, without what is on the screen", async ({ page }) => {
+  await page.goto("/sign-in?next=/secret");
+  const sent = page.waitForResponse("**/api/v1/browser-errors");
+  await page.evaluate(() => setTimeout(() => Promise.reject(new TypeError("my secret is not valid"))));
+  const answer = await sent;
+  expect(answer.status()).toBe(204);
+  expect(answer.request().postDataJSON()).toMatchObject({ name: "TypeError", message: "", page: "/sign-in" });
+  expect(answer.request().postData()).not.toContain("secret");
+});
+
 test("single sign-on returns to the app", async ({ page }) => {
   const problems = problemsOn(page);
   await page.goto("/");
